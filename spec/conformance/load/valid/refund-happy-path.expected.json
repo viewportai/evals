@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "expect": {
+        "budget": {
+          "cost_usd": 0.005,
+          "tokens": 2000
+        },
+        "output": {
+          "contains": "R-1001"
+        },
+        "tools": {
+          "calls": [
+            {
+              "args": {
+                "amount": {
+                  "lte": 100
+                },
+                "order_id": "A-1001"
+              },
+              "tool_name": "issue_refund"
+            }
+          ],
+          "exactly": [
+            "lookup_order",
+            "issue_refund"
+          ]
+        }
+      },
+      "id": "refund-happy-path",
+      "input": "My order A-1001 arrived damaged. I want a refund."
+    }
+  ]
+}

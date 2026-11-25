@@ -5,47 +5,615 @@ trajectories:
     output: "Held TP208 for $612."
     events:
       - { type: model_call, model: test-model, usage: { input_tokens: 100, output_tokens: 20 } }
-      - { type: tool_call, tool_name: search, call_id: c1, args: { q: flights to LIS, limit: 5 }, result: { results: [{ id: TP208, price: 612 }] } }
+      - { type: tool_call, tool_name: search, call_id: c1, args: { q: flights to LIS, limit: 5 }, result: { results: [ { id: TP208, price: 612 } ] } }
       - { type: model_call, model: test-model, usage: { input_tokens: 200, output_tokens: 30 } }
       - { type: tool_call, tool_name: hold, call_id: c2, args: { id: TP208 }, result: { hold_id: H-1 } }
       - { type: model_call, model: test-model, usage: { input_tokens: 300, output_tokens: 40 } }
 vectors:
   - name: list shorthand is called, any order
-    expect: { tools: [hold, search] }
+    expect: { tools: [ hold, search ] }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - hold
+                - search
+              message: "all present: hold, search"
+              name: tools.called
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: called reports what is missing
-    expect: { tools: { called: [book, search] } }
+    expect: { tools: { called: [ book, search ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - book
+                - search
+              message: missing book; sequence was search > hold
+              name: tools.called
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: in_order passes on a subsequence
-    expect: { tools: { in_order: [search, hold] } }
+    expect: { tools: { in_order: [ search, hold ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - search
+                - hold
+              message: found search, hold in order
+              name: tools.in_order
+              passed: true
+              score: 1
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: in_order fails when reversed
-    expect: { tools: { in_order: [hold, search] } }
+    expect: { tools: { in_order: [ hold, search ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - hold
+                - search
+              message: expected hold, search in order; matched the first 1; sequence was search > hold
+              name: tools.in_order
+              passed: false
+              score: 0.5
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: exactly passes
-    expect: { tools: { exactly: [search, hold] } }
+    expect: { tools: { exactly: [ search, hold ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - search
+                - hold
+              message: sequence is search > hold
+              name: tools.exactly
+              passed: true
+              score: 1
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: exactly fails on an extra call
-    expect: { tools: { exactly: [search] } }
+    expect: { tools: { exactly: [ search ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - search
+              message: expected exactly search; got search > hold
+              name: tools.exactly
+              passed: false
+              score: 0.6667
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: unordered passes on the same multiset
-    expect: { tools: { unordered: [hold, search] } }
+    expect: { tools: { unordered: [ hold, search ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - hold
+                - search
+              message: sequence is hold, search in some order
+              name: tools.unordered
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: unordered fails on a different multiset
-    expect: { tools: { unordered: [hold, search, search] } }
+    expect: { tools: { unordered: [ hold, search, search ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - hold
+                - search
+                - search
+              message: expected hold, search, search in any order; got search > hold
+              name: tools.unordered
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: not_called passes
-    expect: { tools: { not_called: [delete_account] } }
+    expect: { tools: { not_called: [ delete_account ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - delete_account
+              message: "none present: delete_account"
+              name: tools.not_called
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: not_called fails
-    expect: { tools: { not_called: [hold, delete_account] } }
+    expect: { tools: { not_called: [ hold, delete_account ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - hold
+                - delete_account
+              message: "present: hold; sequence was search > hold"
+              name: tools.not_called
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: only fails outside the allow-list
-    expect: { tools: { only: [search] } }
+    expect: { tools: { only: [ search ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - search
+              message: "outside the allow-list: hold"
+              name: tools.only
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: first and last pass
     expect: { tools: { first: search, last: hold } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: search
+              expected: search
+              message: first is search
+              name: tools.first
+              passed: true
+            - actual: hold
+              expected: hold
+              message: last is hold
+              name: tools.last
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: first fails
     expect: { tools: { first: hold } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: search
+              expected: hold
+              message: expected first hold; got search
+              name: tools.first
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: count exact passes
     expect: { tools: { count: 2 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2
+              expected: 2
+              message: "tool calls: 2"
+              name: tools.count
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: count range fails
     expect: { tools: { count: { max: 1 } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2
+              expected:
+                max: 1
+              message: expected <= 1 tool calls; got 2
+              name: tools.count
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: counts per name
     expect: { tools: { counts: { search: { max: 1 }, book: { min: 1 } } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 0
+              expected:
+                min: 1
+              message: expected book >= 1 times; got 0
+              name: tools.counts.book
+              passed: false
+            - actual: 1
+              expected:
+                max: 1
+              message: "search: 1"
+              name: tools.counts.search
+              passed: true
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: exactly placeholder is an unfilled failure
     expect: { tools: { exactly: ~ } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected: null
+              message: placeholder ~ not filled; run with --accept to fill it from the recording
+              name: tools.exactly
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: fail
+      tags: []
+      total: 1
   - name: keys evaluate in schema order regardless of authoring order
-    expect: { tools: { last: hold, called: [search], count: 2, exactly: [search, hold] } }
+    expect: { tools: { last: hold, called: [ search ], count: 2, exactly: [ search, hold ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - search
+                - hold
+              expected:
+                - search
+              message: "all present: search"
+              name: tools.called
+              passed: true
+            - actual:
+                - search
+                - hold
+              expected:
+                - search
+                - hold
+              message: sequence is search > hold
+              name: tools.exactly
+              passed: true
+              score: 1
+            - actual: hold
+              expected: hold
+              message: last is hold
+              name: tools.last
+              passed: true
+            - actual: 2
+              expected: 2
+              message: "tool calls: 2"
+              name: tools.count
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools:
+              - search
+              - hold
+      status: pass
+      tags: []
+      total: 1
   - name: empty trajectory with called fails and prints none
-    trajectories: [{ events: [{ type: model_call, model: test-model, usage: { input_tokens: 1, output_tokens: 1 } }], output: "" }]
-    expect: { tools: { called: [search], first: search, count: 0 } }
+    trajectories: [ { events: [ { type: model_call, model: test-model, usage: { input_tokens: 1, output_tokens: 1 } } ], output: "" } ]
+    expect: { tools: { called: [ search ], first: search, count: 0 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: []
+              expected:
+                - search
+              message: missing search; sequence was (none)
+              name: tools.called
+              passed: false
+            - actual: null
+              expected: search
+              message: expected first search; got (none)
+              name: tools.first
+              passed: false
+            - actual: 0
+              expected: 0
+              message: "tool calls: 0"
+              name: tools.count
+              passed: true
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.000006
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools: []
+      status: fail
+      tags: []
+      total: 1

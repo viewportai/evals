@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "code": "duplicate_id",
+      "column": 9,
+      "line": 6,
+      "message": "duplicate case id \"dup\" (also cases[0])",
+      "path": "cases[2].id"
+    }
+  ]
+}

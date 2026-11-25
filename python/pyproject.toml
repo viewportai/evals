@@ -34,8 +34,9 @@ viewport_evals = "viewportai.evals.pytest_plugin"
 
 [project.urls]
 Homepage = "https://getviewport.com"
-Documentation = "https://docs.getviewport.com/test"
-Repository = "https://github.com/viewportai/test"
+Documentation = "https://docs.getviewport.com/evals"
+Repository = "https://github.com/viewportai/evals"
+Issues = "https://github.com/viewportai/evals/issues"
 
 [build-system]
 requires = ["hatchling"]
@@ -64,7 +65,7 @@ asyncio_default_fixture_loop_scope = "function"
 addopts = "-p no:viewport_evals"
 
 [tool.ruff]
-line-length = 110
+line-length = 120  # same width as biome on the TypeScript side
 target-version = "py311"
 src = ["src", "tests"]
 
@@ -74,10 +75,15 @@ ignore = [
   "PLR0913",  # option-rich public functions take keyword-only arguments by design
   "PLR2004",  # magic values are fine in a test framework's own formatting code
   "S101",     # assert is the product
+  "ANN401",   # agent inputs, outputs and tool payloads are user data: Any is the honest type
+  "PLR0917",  # result(name, passed, message, expected, actual, score) mirrors the wire shape positionally
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["ANN", "PLR", "S"]
+"tests/**" = ["ANN", "PLR", "S", "PT018", "PLC0415", "TC", "SLF001"]
+# Faithful ports of the TypeScript engine: one flat function per group keeps the two implementations diffable.
+"src/viewportai/evals/_expect/*.py" = ["PLR0911", "PLR0912", "PLR0915"]
+"src/viewportai/evals/_run/runner.py" = ["PLR0911", "PLR0912", "PLR0915"]
 
 [tool.pyright]
 include = ["src", "tests"]
@@ -87,7 +93,7 @@ pythonVersion = "3.11"
 [tool.mypy]
 strict = true
 python_version = "3.11"
-files = ["src/viewportai/test"]
+files = ["src/viewportai/evals"]
 namespace_packages = true
 explicit_package_bases = true
 mypy_path = "src"

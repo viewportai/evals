@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from viewportai.core import JudgeVerdict, emit
+
+from fake_upstream import FakeUpstream
+from viewportai.evals import MemoryFixtureStore, ViewportEvalsError, judge, lte, trace, trace_fixture
+from viewportai.evals._dedupe import SOURCE_ATTRIBUTE, dedupe_model_calls
+from viewportai.evals._instrument import instrument, reset_instrumentation
+from viewportai.evals._trace import slug
+from viewportai.evals.testing import reply, script, tool_call
+
+
+def run_agent() -> str:
+    emit({"type": "agent", "id": "a1", "name": "support"})
+    emit(
+        {
+            "type": "model_call",
+            "parent_id": "a1",
+            "model": "claude-opus-5-5",
+            "usage": {"input_tokens": 800, "output_tokens": 100},
+        }
+    )
+    emit({"type": "tool_call", "parent_id": "a1", "tool_name": "lookup_order", "args": {"order_id": "A-1001"}})
+    emit(
+        {
+            "type": "tool_call",
+            "parent_id": "a1",
+            "tool_name": "issue_refund",
+            "args": {"order_id": "A-1001", "amount": 142.5},
+        }
+    )
+    emit({"type": "approval", "tool_name": "issue_refund", "decision": "allow"})
+    emit({"type": "skill_load", "skill": "refunds", "tokens": 10})
+    return "Refund R-1001 issued."
+
+
+def test_trace_queries_and_checks() -> None:
+    with trace(fixture=False) as t:
+        t.output = run_agent()
+    assert t.tool_names == ["lookup_order", "issue_refund"]
+    assert t.called("lookup_order")
+    assert t.called("issue_refund", order_id="A-1001")
+    miss = t.called("issue_refund", amount=lte(100))
+    assert not miss
+    assert "args.amount: expected <= 100, got 142.5" in repr(miss)
+    assert not t.called("delete_account")
+    assert t.usage.tokens == 900 and t.usage.input_tokens == 800
+    assert t.usage.cost_usd > 0
+    assert len(t.calls("issue_refund")) == 1
+    assert [a.tool_name for a in t.approvals] == ["issue_refund"]
+    assert [s.skill for s in t.skills] == ["refunds"]
+    assert [a.name for a in t.agents] == ["support"]
+    assert len(t.model_calls) == 1 and len(t.events) == 6
+    assert t.error is None and t.id is not None and t.latency_ms >= 0
+    assert t.to_json()["output"] == "Refund R-1001 issued."
+    assert t.to_trajectory().output == "Refund R-1001 issued."
+    v = t.meets(
+        {"tools": {"exactly": ["lookup_order", "issue_refund"]}, "approvals": {"status": {"issue_refund": "approved"}}}
+    )
+    assert v, repr(v)
+    bad = t.meets({"model_calls": 2})
+    assert not bad and "model_calls" in repr(bad)
+    sub = t.within("support")
+    assert sub.tool_names == ["lookup_order", "issue_refund"]
+    assert "issue_refund" in repr(t)
+    with pytest.raises(Exception, match="unknown key"):
+        t.meets({"tool": ["x"]})
+
+
+async def test_async_trace_errors_and_judges() -> None:
+    async def slow_judge(_req: object) -> JudgeVerdict:
+        await asyncio.sleep(0)
+        return JudgeVerdict(passed=True, score=0.7)
+
+    t = trace(fixture=False, judge=slow_judge)
+
+    async def fail() -> None:
+        async with t:
+            emit({"type": "model_call", "model": "unknown-model"})
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        await fail()
+    assert t.error is not None and t.error.type == "RuntimeError"
+    with pytest.raises(ViewportEvalsError, match="unknown-model"):
+        _ = t.usage.cost_usd
+    async with trace(fixture=False, judge=slow_judge, allow_empty=True) as t2:
+        t2.output = "Sorry, refund R-1 issued."
+    expect = {"output": judge("apologizes")}
+    with pytest.raises(ViewportEvalsError) as err:
+        t2.meets(expect)
+    assert err.value.code == "evals.judge_needs_async"
+    check = await t2.ameets(expect)
+    assert check and check.assertions[0]["score"] == 0.7
+
+
+def test_nothing_captured_guard() -> None:
+    with trace(fixture=False) as t:
+        pass
+    with pytest.raises(ViewportEvalsError) as err:
+        t.called("x")
+    assert err.value.code == "evals.nothing_captured"
+    with trace(fixture=False, allow_empty=True, input="q") as t2:
+        pass
+    assert not t2.called("x")
+    with pytest.raises(ViewportEvalsError), t2:
+        pass
+
+
+def test_script_fake_emits_model_calls() -> None:
+    model = script(tool_call("lookup_order", order_id="A-1001"), reply("done"))
+    with trace(fixture=False) as t:
+        first = model.next()
+        model.next()
+    model.assert_consumed()
+    assert first.calls[0].id == "call_1_1"
+    assert [m.response_id for m in t.model_calls] == ["fake_1", "fake_2"]
+
+
+def test_trace_fixture_records_and_replays(
+    tmp_path: Path, upstream: FakeUpstream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = MemoryFixtureStore()
+    path = str(tmp_path / "f.fixture.json")
+
+    def call() -> Any:
+        emit({"type": "model_call", "model": "m"})
+        with httpx.Client() as c:
+            return c.post("https://api.anthropic.com/v1/messages", json={"q": 1}).json()
+
+    from viewportai.evals._replay import transport
+
+    transport.uninstall()  # so the replay patch installs on top of the redirect below
+    # Point the provider host at the local fake upstream.
+    real_send = httpx.HTTPTransport.handle_request
+
+    def to_local(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=upstream.port)
+        return real_send(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", to_local)
+    with trace_fixture(path, "f"):
+        with trace(mode="auto", store=store) as t1:
+            t1.output = call()
+        with trace(mode="auto", store=store):
+            call()
+    assert len(store.files[path]["runs"]) == 2
+    assert len(upstream.requests) == 2
+    with trace_fixture(path, "f"), trace(mode="replay", store=store) as t3:
+        t3.output = call()
+    assert len(upstream.requests) == 2
+    assert t3.to_json()["output"] == t1.to_json()["output"]
+    with trace_fixture(str(tmp_path / "missing.json"), "m"), pytest.raises(ViewportEvalsError) as err:
+        trace(mode="replay", store=store).__enter__()
+    assert err.value.code == "evals.fixture_missing"
+    transport.uninstall()
+
+
+def test_dedupe_prefers_framework_events() -> None:
+    fw = {"type": "model_call", "model": "m", "response_id": "r1", "usage": {"input_tokens": 1}}
+    client = {
+        "type": "model_call",
+        "model": "m",
+        "response_id": "r1",
+        "usage": {"input_tokens": 1, "output_tokens": 2},
+        "attributes": {SOURCE_ATTRIBUTE: "client"},
+    }
+    spans = {
+        "type": "model_call",
+        "model": "m",
+        "usage": {"input_tokens": 1},
+        "attributes": {SOURCE_ATTRIBUTE: "spans"},
+    }
+    out = dedupe_model_calls([client, fw, spans])
+    assert len(out) == 1
+    assert out[0]["usage"] == {"input_tokens": 1, "output_tokens": 2}
+    assert "attributes" not in out[0]
+    assert dedupe_model_calls([fw]) == [fw]
+
+
+def test_instrument_and_slug() -> None:
+    reset_instrumentation()
+    assert instrument(False) == []
+    assert instrument(["no_such_adapter"]) == []
+    assert instrument("auto") == instrument(True)
+    assert slug("Refunds a Damaged Order!") == "refunds-a-damaged-order"
+    assert slug("Crème brûlée") == "creme-brulee"
+    assert slug("???") == "test"

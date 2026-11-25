@@ -941,3 +941,38 @@ Not taken:
   `--record-mode` and future plugins. `--rerecord` is unclaimed and reads well.
 - `snapshot()` inline values in Python: `--accept` with YAML placeholders covers authoring; inline-snapshot
   integration can come later without API changes.
+
+---
+
+## Build status
+
+Kept current by the package lead so a restart can resume. `[x]` done and committed, `[~]` in progress, `[ ]` not started.
+
+TypeScript (`ts/`)
+- [x] Case types, loader, validation with file:line:col and did-you-mean (`case/`)
+- [x] Expectations engine on core's Matcher (`expect/`), message catalog renderer
+- [x] Fixtures (`fixture.ts`), pricing, replay at the HTTP boundary (fetch + undici, proxy for subprocess stacks)
+- [x] Runner: modes, thresholds, retries, timeouts, concurrency pool (`run/`)
+- [x] Public entry `index.ts`, `trace()` + Trace view (`called`, `meets`, `within`), matcher helpers
+- [x] Judge interface, `llmJudge`, `fakeJudge`
+- [x] `testing/`: `script()` fakes and targets, `fakeTool`
+- [x] `vitest/`: matchers, `describeCases`, `repeat` (the vitest `trajectory` fixture was dropped: AsyncLocalStorage set in a vitest fixture does not reach the test body; DESIGN 8 allowed this)
+- [x] Reporters: pretty, json, junit, github, markdown
+- [x] CLI: run, validate, show, schema, init, import, conformance (hidden)
+- [x] Adapters: anthropic, openai, otel, langgraph, claude-agent-sdk, openai-agents, ai-sdk (Mastra deferred past v0.1; capture vectors pending)
+- [x] Zero pending conformance vectors; `scripts/conformance.mjs` cross-language diff
+
+Python (`python/`)
+- [x] Models, case loader, expectations, pricing, messages, fixtures
+- [~] Runner (`run_cases` / `arun_cases`), replay transport tests
+- [ ] `trace()` + Trace view, testing fakes, judges
+- [ ] Reporters, CLI, pytest plugin
+- [ ] Adapters: anthropic, openai, otel, langgraph, claude_agent_sdk, openai_agents, pydantic_ai
+- [x] Conformance green (121 vectors identical TS + Python)
+
+Shared
+- [ ] Examples (TS + Python) with no keys, `make examples`
+- [ ] docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
+- [ ] README quickstarts match the shipped API
+- [ ] Adversarial review clean
+- [ ] `make check` green, merged to main locally

@@ -1,0 +1,160 @@
+"""Fixtures (``evals/fixture/v1``): everything recorded for one case or test. Written with core's stable JSON
+(sorted keys, ECMAScript numbers, 2-space indent), atomically, so diffs are minimal, parallel workers never see a
+half-written file, and a fixture written by Python is byte-identical to one written by TypeScript."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from viewportai.core import parse_json, stable_json
+
+from ._errors import FixtureError
+from ._generated import VERSION
+from ._util import is_plain_object, sha256_hex
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+FIXTURE_SCHEMA_URL = "https://getviewport.com/schemas/evals/fixture/v1.json"
+
+Fixture = dict[str, Any]
+"""``{ $schema?, id, case_hash?, recorded_at?, recorder?, runs: [{ exchanges?, trajectory }], judgments? }``."""
+
+
+def case_hash(c: Mapping[str, Any]) -> str:
+    """``sha256:<hex>`` of canonical ``{input, agent, runs}``: what invalidates a recording."""
+    return "sha256:" + sha256_hex(
+        stable_json({"input": c.get("input"), "agent": c.get("agent"), "runs": c.get("runs", 1)})
+    )
+
+
+def staleness(c: Mapping[str, Any], f: Mapping[str, Any]) -> str | None:
+    """Why a fixture cannot serve this case, or None when it can."""
+    if f.get("case_hash") is not None and f["case_hash"] != case_hash(c):
+        return "the case input, agent or runs changed"
+    runs = c.get("runs", 1)
+    n = len(f["runs"])
+    if n < runs:
+        return f"{n} recorded run{'' if n == 1 else 's'}, case asks for {runs}"
+    return None
+
+
+def fixture_path_for(c: Mapping[str, Any], case_file: str, fixtures_dir: str | None = None) -> str:
+    """``<case dir>/__fixtures__/<id>.fixture.json``, or ``<fixtures_dir>/<id>.fixture.json``, or ``c.fixture``."""
+    if c.get("fixture") is not None:
+        return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(case_file)), c["fixture"]))
+    if fixtures_dir is not None:
+        return os.path.join(fixtures_dir, f"{c['id']}.fixture.json")
+    return os.path.join(os.path.dirname(case_file), "__fixtures__", f"{c['id']}.fixture.json")
+
+
+class FixtureStore(Protocol):
+    """Where fixtures are read and written. Files by default; pluggable (object storage, a database)."""
+
+    def read(self, path: str) -> Fixture | None: ...
+    def write(self, path: str, fixture: Fixture) -> None: ...
+
+
+def parse_fixture(text: str, path: str) -> Fixture:
+    ok, value = parse_json(text)
+    if not ok:
+        raise FixtureError("evals.fixture_invalid", f"{path}: not valid JSON")
+    if not is_plain_object(value) or not isinstance(value.get("id"), str) or not isinstance(value.get("runs"), list):
+        raise FixtureError("evals.fixture_invalid", f"{path}: expected {{ id, runs: [...] }} (evals/fixture/v1)")
+    for i, r in enumerate(value["runs"]):
+        if (
+            not is_plain_object(r)
+            or not is_plain_object(r.get("trajectory"))
+            or not isinstance(r["trajectory"].get("events"), list)
+        ):
+            raise FixtureError(
+                "evals.fixture_invalid", f"{path}: runs[{i}].trajectory must be a trajectory with events"
+            )
+    return dict(value)
+
+
+def format_fixture(f: Mapping[str, Any]) -> str:
+    """Stable JSON, 2-space indent, trailing newline."""
+    return stable_json(f, indent=2) + "\n"
+
+
+class FileFixtureStore:
+    """Fixtures as files, written atomically (temp file plus rename)."""
+
+    def read(self, path: str) -> Fixture | None:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return parse_fixture(text, path)
+
+    def write(self, path: str, fixture: Fixture) -> None:
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(format_fixture(fixture))
+            Path(tmp).replace(target)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                Path(tmp).unlink()
+            raise
+
+
+file_fixture_store = FileFixtureStore()
+
+
+class MemoryFixtureStore:
+    """An in-memory store for tests. ``files`` maps path to fixture; writes round-trip through stable JSON."""
+
+    def __init__(self, initial: Mapping[str, Fixture] | None = None) -> None:
+        self.files: dict[str, Fixture] = dict(initial or {})
+
+    def read(self, path: str) -> Fixture | None:
+        return self.files.get(path)
+
+    def write(self, path: str, fixture: Fixture) -> None:
+        self.files[path] = parse_fixture(format_fixture(fixture), path)
+
+
+def memory_fixture_store(initial: Mapping[str, Fixture] | None = None) -> MemoryFixtureStore:
+    return MemoryFixtureStore(initial)
+
+
+def new_fixture(
+    c: Mapping[str, Any],
+    runs: list[dict[str, Any]],
+    recorded_at: str,
+    judgments: Mapping[str, Any] | None = None,
+) -> Fixture:
+    f: Fixture = {
+        "$schema": FIXTURE_SCHEMA_URL,
+        "id": c["id"],
+        "case_hash": case_hash(c),
+        "recorded_at": recorded_at,
+        "recorder": {"package": "viewport-evals", "version": VERSION, "language": "python"},
+        "runs": runs,
+    }
+    if judgments:
+        f["judgments"] = dict(judgments)
+    return f
+
+
+_JSON_TYPES = (str, int, float, bool, list, dict, type(None))
+"""Anything else (the matcher's missing sentinel) keys as null, like TypeScript's ``undefined``."""
+
+
+def _json_or_null(value: object) -> object:
+    return value if isinstance(value, _JSON_TYPES) else None  # pyright: ignore[reportUnknownVariableType]
+
+
+def judgment_key(judge: str, rubric: str, threshold: float | None, value: object) -> str:
+    """Cache key for a judge verdict: the judge, the rubric and threshold, and the value judged."""
+    return "sha256:" + sha256_hex(
+        stable_json({"judge": judge, "rubric": rubric, "threshold": threshold, "value": _json_or_null(value)})
+    )

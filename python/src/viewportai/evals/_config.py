@@ -1,0 +1,291 @@
+"""Configuration: ``[tool.viewport.evals]`` in pyproject.toml (FOUNDATIONS 7). Precedence: explicit arguments >
+environment (``VIEWPORT_EVALS_*``) > config file > defaults."""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import os
+import tomllib
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, TypeAlias, cast, get_args
+
+from viewportai.core import Judge
+
+from ._errors import ConfigError
+from ._expect.plugins import AssertionPlugin, registered_assertions
+from ._pricing import ModelPrice, PriceTable, merge_prices
+from ._util import did_you_mean
+
+Mode = Literal["auto", "replay", "record", "rescore", "live"]
+MODES: tuple[Mode, ...] = get_args(Mode)
+
+
+@dataclass(slots=True)
+class ChatMessage:
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+@dataclass(slots=True)
+class CaseInput:
+    """What a registered agent receives for one turn of a case."""
+
+    prompt: str
+    """The newest user message."""
+    history: list[dict[str, str]]
+    """Every message so far, ending with the newest user message (prior agent outputs are assistant messages)."""
+    context: dict[str, Any]
+    """``input.context`` from the case, untouched."""
+    session: dict[str, Any]
+    """Mutable state that persists across the turns of one run."""
+    case_id: str
+    turn: int
+    """0-based conversation turn."""
+
+
+Agent: TypeAlias = Callable[..., "Any | Awaitable[Any]"]
+"""Runs one turn and returns the output. Takes a ``CaseInput``, or the prompt when its first parameter is ``str``."""
+
+
+@dataclass(slots=True)
+class ReplayOptions:
+    hosts: Sequence[str] = ()
+    """Extra hosts to record and replay, beyond the model providers."""
+    ignore: Sequence[str] = ()
+    """Dotted request-body paths to ignore when matching."""
+    redact: Callable[[Any], Any] | None = None
+
+
+@dataclass(slots=True)
+class EvalsConfig:
+    """Resolved settings. Build with ``resolve_config`` or ``load_config``."""
+
+    agents: Mapping[str, Agent] = field(default_factory=dict[str, Agent])
+    default_agent: Agent | None = None
+    cases: list[str] = field(default_factory=lambda: ["evals/**/*.yaml"])
+    prices: PriceTable = field(default_factory=merge_prices)
+    assertions: Mapping[str, AssertionPlugin] = field(default_factory=dict[str, AssertionPlugin])
+    judges: Mapping[str, Judge] = field(default_factory=dict[str, Judge])
+    fixtures_dir: str | None = None
+    concurrency: int = 4
+    replay: ReplayOptions = field(default_factory=ReplayOptions)
+    instrument: bool | list[str] = True
+    accept_headroom: float = 0.2
+    mode: Mode | None = None
+    root_dir: str = field(default_factory=os.getcwd)
+    path: str | None = None
+
+
+def _env_list(s: str) -> list[str]:
+    return [x.strip() for x in s.split(",") if x.strip()]
+
+
+def config_from_env(env: Mapping[str, str]) -> dict[str, Any]:
+    """The settings the environment provides. Invalid values raise ``ConfigError`` naming the variable."""
+    out: dict[str, Any] = {}
+
+    def get(k: str) -> str | None:
+        v = env.get(f"VIEWPORT_EVALS_{k}")
+        return None if v is None or not v.strip() else v.strip()
+
+    mode = get("MODE")
+    if mode is not None:
+        if mode not in MODES:
+            raise ConfigError("evals.config_invalid", f"VIEWPORT_EVALS_MODE must be one of {', '.join(MODES)}")
+        out["mode"] = mode
+    conc = get("CONCURRENCY")
+    if conc is not None:
+        if not conc.isdigit() or int(conc) < 1:
+            raise ConfigError("evals.config_invalid", "VIEWPORT_EVALS_CONCURRENCY must be a positive integer")
+        out["concurrency"] = int(conc)
+    cases = get("CASES")
+    if cases is not None:
+        out["cases"] = _env_list(cases)
+    fd = get("FIXTURES_DIR")
+    if fd is not None:
+        out["fixtures_dir"] = fd
+    inst = get("INSTRUMENT")
+    if inst is not None:
+        low = inst.lower()
+        out["instrument"] = True if low in ("true", "1") else False if low in ("false", "0") else _env_list(inst)
+    return out
+
+
+def import_object(spec: str) -> Any:
+    """``"app.agents:support.run"`` -> the object."""
+    module, _, attr = spec.partition(":")
+    if not module or not attr:
+        raise ConfigError("evals.config_invalid", f'expected "module:attribute", got "{spec}"')
+    try:
+        obj: Any = importlib.import_module(module)
+    except ImportError as err:
+        raise ConfigError("evals.config_invalid", f'cannot import "{module}" for "{spec}": {err}') from err
+    for part in attr.split("."):
+        try:
+            obj = getattr(obj, part)
+        except AttributeError as err:
+            raise ConfigError("evals.config_invalid", f'"{spec}": no attribute "{part}"') from err
+    return obj
+
+
+_AGENTS: dict[str, Agent] = {}
+
+
+def agent(fn_or_name: Any = None, /) -> Any:
+    """Register an agent for YAML cases: ``@agent`` (the default agent) or ``@agent("support")`` (named)."""
+
+    def register(fn: Agent, name: str = "default") -> Agent:
+        _AGENTS[name] = fn
+        return fn
+
+    if callable(fn_or_name):
+        return register(fn_or_name)
+
+    def named(fn: Agent) -> Agent:
+        return register(fn, fn_or_name or "default")
+
+    return named
+
+
+def registered_agents() -> Mapping[str, Agent]:
+    return dict(_AGENTS)
+
+
+_FILE_KEYS = (
+    "agent", "agents", "cases", "pricing", "assertions", "judges", "fixtures_dir", "concurrency", "replay",
+    "instrument", "accept_headroom", "mode",
+)  # fmt: skip
+
+
+def resolve_config(
+    *,
+    agent: Agent | str | None = None,
+    agents: Mapping[str, Agent | str] | None = None,
+    cases: str | Sequence[str] | None = None,
+    pricing: Mapping[str, ModelPrice] | None = None,
+    assertions: Mapping[str, AssertionPlugin] | None = None,
+    judges: Mapping[str, Judge] | None = None,
+    fixtures_dir: str | None = None,
+    concurrency: int | None = None,
+    replay: ReplayOptions | Mapping[str, Any] | None = None,
+    instrument: bool | Sequence[str] | None = None,
+    accept_headroom: float | None = None,
+    mode: Mode | None = None,
+    root_dir: str | None = None,
+    path: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> EvalsConfig:
+    """Build an ``EvalsConfig``. ``"module:attr"`` strings are imported. ``env`` values override the arguments."""
+    root = root_dir or os.getcwd()
+    from_env = config_from_env(env or {})
+
+    def load(a: Agent | str) -> Agent:
+        obj = import_object(a) if isinstance(a, str) else a
+        if not callable(obj):
+            raise ConfigError("evals.config_invalid", f"agent {a!r} is not callable")
+        return cast("Agent", obj)
+
+    case_globs = from_env.get("cases", cases)
+    rep = replay if isinstance(replay, ReplayOptions) else ReplayOptions(**dict(replay or {}))
+    named = {k: v for k, v in _AGENTS.items() if k != "default"}
+    default = agent if agent is not None else _AGENTS.get("default")
+    cfg = EvalsConfig(
+        agents={**named, **{k: load(v) for k, v in (agents or {}).items()}},
+        default_agent=load(default) if default is not None else None,
+        cases=["evals/**/*.yaml"]
+        if case_globs is None
+        else [case_globs]
+        if isinstance(case_globs, str)
+        else list(case_globs),
+        prices=merge_prices(pricing),
+        assertions={**registered_assertions(), **(assertions or {})},
+        judges=dict(judges or {}),
+        concurrency=from_env.get("concurrency", concurrency or 4),
+        replay=rep,
+        instrument=from_env.get(
+            "instrument",
+            True if instrument is None else instrument if isinstance(instrument, bool) else list(instrument),
+        ),
+        accept_headroom=0.2 if accept_headroom is None else accept_headroom,
+        mode=from_env.get("mode", mode),
+        root_dir=root,
+        path=path,
+    )
+    if "fixtures_dir" in from_env:
+        cfg.fixtures_dir = os.path.abspath(from_env["fixtures_dir"])
+    elif fixtures_dir is not None:
+        cfg.fixtures_dir = os.path.join(root, fixtures_dir)
+    return cfg
+
+
+def find_pyproject(start: str | None = None) -> Path | None:
+    here = Path(start or os.getcwd()).resolve()
+    for d in (here, *here.parents):
+        p = d / "pyproject.toml"
+        if p.is_file():
+            return p
+    return None
+
+
+def load_config(*, cwd: str | None = None, env: Mapping[str, str] | None = None, **overrides: Any) -> EvalsConfig:
+    """Read ``[tool.viewport.evals]`` from the nearest pyproject.toml, apply the environment, then ``overrides``."""
+    path = find_pyproject(cwd)
+    table: dict[str, Any] = {}
+    root = cwd or os.getcwd()
+    if path is not None:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        table = dict(data.get("tool", {}).get("viewport", {}).get("evals", {}))
+        root = str(path.parent)
+        unknown = [k for k in table if k not in _FILE_KEYS]
+        if unknown:
+            k = unknown[0]
+            hint = did_you_mean(k, _FILE_KEYS)
+            raise ConfigError(
+                "evals.config_invalid",
+                f"{path}: [tool.viewport.evals] {k}: unknown option" + (f'. Did you mean "{hint}"?' if hint else ""),
+            )
+    args: dict[str, Any] = {**table, **{k: v for k, v in overrides.items() if v is not None}}
+    return resolve_config(
+        **args, root_dir=root, path=str(path) if path else None, env=dict(os.environ) if env is None else env
+    )
+
+
+def resolve_agent(name: str | None, config: EvalsConfig) -> tuple[str, Agent]:
+    """Pick the agent for a case."""
+    if name is not None:
+        a = config.agents.get(name)
+        if a is None:
+            known = list(config.agents)
+            hint = did_you_mean(name, known)
+            raise ConfigError(
+                "evals.agent_not_found",
+                f'unknown agent "{name}"; registered: {", ".join(known) if known else "(none)"}'
+                + (f'. Did you mean "{hint}"?' if hint else ""),
+            )
+        return name, a
+    if config.default_agent is not None:
+        return "default", config.default_agent
+    names = list(config.agents)
+    if len(names) == 1:
+        return names[0], config.agents[names[0]]
+    raise ConfigError(
+        "evals.agent_not_found",
+        "no agent is registered: set `agent` in [tool.viewport.evals]"
+        if not names
+        else f"the case names no agent and several are registered ({', '.join(names)}); add `agent:` to the case",
+    )
+
+
+def wants_prompt(agent: Agent) -> bool:
+    """True when the agent's first parameter is annotated ``str``: it gets the prompt instead of a CaseInput."""
+    try:
+        params = list(inspect.signature(agent).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    if not params:
+        return False
+    ann = params[0].annotation
+    return ann is str or ann == "str"

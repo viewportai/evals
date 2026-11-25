@@ -12,7 +12,8 @@
  * @returns {import("@viewportai/evals").Agent}
  */
 export function langgraphAgent(graph, opts = {}) {
-  const toInput = opts.toInput ?? ((input) => ({ messages: input.messages.map((m) => ({ role: m.role, content: m.content })) }));
+  const toInput =
+    opts.toInput ?? ((input) => ({ messages: input.messages.map((m) => ({ role: m.role, content: m.content })) }));
   const toOutput = opts.toOutput ?? ((state) => state?.messages?.at(-1)?.content ?? state);
 
   return {
@@ -36,7 +37,11 @@ export function langgraphAgent(graph, opts = {}) {
               const usage = msg?.usage_metadata ?? {};
               const started = modelStarts.get(ev.run_id);
               rec.modelCall({
-                model: msg?.response_metadata?.model_name ?? msg?.response_metadata?.model ?? ev.metadata?.ls_model_name ?? "unknown",
+                model:
+                  msg?.response_metadata?.model_name ??
+                  msg?.response_metadata?.model ??
+                  ev.metadata?.ls_model_name ??
+                  "unknown",
                 input_tokens: usage.input_tokens ?? 0,
                 output_tokens: usage.output_tokens ?? 0,
                 latency_ms: started ? performance.now() - started : undefined,

@@ -1,0 +1,7 @@
+cases:
+  - id: dup
+    input: hi
+  - id: other
+    input: hi
+  - id: dup
+    input: hi

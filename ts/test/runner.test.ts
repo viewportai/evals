@@ -1,163 +1,190 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { emit } from "@viewportai/core";
+import { FakeClock } from "@viewportai/core/testing";
 import { describe, expect, it } from "vitest";
-import type { Agent } from "../src/agent.js";
-import { fromFunction } from "../src/adapters/function.js";
+import type { LoadedCase } from "../src/case/load.js";
 import { resolveConfig } from "../src/config.js";
-import { writeFixture } from "../src/fixtures.js";
-import type { LoadedCase } from "../src/loader.js";
-import { requiredPasses, runCase, runCases } from "../src/runner.js";
-import { mkCase, traj, tool } from "./helpers.js";
+import {
+  caseHash,
+  type Fixture,
+  fileFixtureStore,
+  fixturePathFor,
+  formatFixture,
+  memoryFixtureStore,
+  parseFixture,
+} from "../src/fixture.js";
+import { defaultMode, isCi, requiredPasses, runAgentOnce, runCase, runCases } from "../src/run/runner.js";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "vpe-"));
+const modelCall = () => emit({ type: "model_call", model: "m" });
+const lc = (c: LoadedCase["case"], file = "/virtual/evals/c.yaml"): LoadedCase => ({ case: c, file, index: 0 });
 
-function loaded(c: Record<string, unknown>, dir = tmp()): LoadedCase {
-  const kase = mkCase(c);
-  return { case: kase, file: join(dir, "case.yaml"), fixturePath: join(dir, "__fixtures__", `${kase.id}.json`) };
-}
-
-/** Agent that calls tool "a" or "b" according to a script of runs. */
-function scripted(script: string[]): Agent & { calls: number } {
-  const agent = {
-    calls: 0,
-    async run() {
-      const name = script[agent.calls++ % script.length]!;
-      if (name === "throw") throw new Error("503 overloaded");
-      return traj([tool(name)], name);
-    },
-  };
-  return agent;
-}
-
-describe("requiredPasses", () => {
-  it("handles counts, fractions and defaults", () => {
-    expect(requiredPasses(5, undefined)).toBe(5);
-    expect(requiredPasses(5, 4)).toBe(4);
-    expect(requiredPasses(5, 0.8)).toBe(4);
-    expect(requiredPasses(5, 0.5)).toBe(3);
-    expect(() => requiredPasses(3, 4)).toThrow(/greater than runs/);
-    expect(() => requiredPasses(3, 1.5)).toThrow(/integer/);
+describe("file fixture store", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vp-evals-fx-"));
+  it("writes stable JSON atomically and reads it back", async () => {
+    const path = join(dir, "__fixtures__", "a.fixture.json");
+    const f: Fixture = { id: "a", runs: [{ trajectory: { events: [], output: 1.5e-7 } }] };
+    await fileFixtureStore.write(path, f);
+    expect(readFileSync(path, "utf8")).toBe(formatFixture(f));
+    expect(readFileSync(path, "utf8").endsWith("}\n")).toBe(true);
+    expect(readdirSync(join(dir, "__fixtures__"))).toEqual(["a.fixture.json"]);
+    expect(await fileFixtureStore.read(path)).toEqual(f);
+    expect(await fileFixtureStore.read(join(dir, "missing.fixture.json"))).toBeUndefined();
+  });
+  it("rejects malformed fixtures with evals.fixture_invalid", async () => {
+    const bad = join(dir, "bad.fixture.json");
+    writeFileSync(bad, "{nope");
+    await expect(fileFixtureStore.read(bad)).rejects.toThrow(
+      expect.objectContaining({ code: "evals.fixture_invalid" }),
+    );
+    expect(() => parseFixture('{"id": 1}', "x")).toThrow(/expected \{ id, runs/);
+    expect(() => parseFixture('{"id": "a", "runs": [{"trajectory": {}}]}', "x")).toThrow(/runs\[0\]\.trajectory/);
+    await expect(fileFixtureStore.read(dir)).rejects.toThrow();
+  });
+  it("puts fixtures next to the case, in a configured directory, or where the case says", () => {
+    expect(fixturePathFor({ id: "a" }, "/p/evals/a.yaml")).toBe("/p/evals/__fixtures__/a.fixture.json");
+    expect(fixturePathFor({ id: "a" }, "/p/evals/a.yaml", "/p/fx")).toBe("/p/fx/a.fixture.json");
+    expect(fixturePathFor({ id: "a", fixture: "f/x.json" }, "/p/evals/a.yaml")).toBe("/p/evals/f/x.json");
   });
 });
 
-describe("live mode", () => {
-  it("applies pass thresholds over several runs", async () => {
-    const agent = scripted(["a", "b", "a", "a", "b"]);
-    const config = resolveConfig({ agents: { s: agent } });
-    const r = await runCase(loaded({ runs: 5, pass_threshold: 3, expect: { tools: ["a"] } }), { mode: "record", config });
-    expect(r).toMatchObject({ status: "pass", passed: 3, required: 3, total: 5 });
-    expect(r.runs).toHaveLength(5);
+describe("runner", () => {
+  it("defaults the mode from the environment", () => {
+    expect(defaultMode({})).toBe("auto");
+    expect(defaultMode({ CI: "true" })).toBe("replay");
+    expect(defaultMode({ CI: "false" })).toBe("auto");
+    expect(defaultMode({ VIEWPORT_EVALS_MODE: "live", CI: "1" })).toBe("live");
+    expect(() => defaultMode({ VIEWPORT_EVALS_MODE: "fast" })).toThrow(/must be one of/);
+    expect(isCi({ CI: "0" })).toBe(false);
+    expect(requiredPasses({ pass_threshold: 0.8 }, 5)).toBe(4);
+    expect(requiredPasses({ min_passes: 2 }, 5)).toBe(2);
+    expect(requiredPasses({}, 3)).toBe(3);
   });
 
-  it("stops early once the outcome is decided", async () => {
-    const pass = scripted(["a"]);
-    const r1 = await runCase(loaded({ runs: 5, pass_threshold: 2, expect: { tools: ["a"] } }), {
+  it("times out a slow run with TimeoutError and aborts its signal", async () => {
+    let aborted = false;
+    const t = await runAgentOnce(
+      { id: "v", input: "x" },
+      async ({ signal }) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+        await new Promise((r) => setTimeout(r, 200));
+        return "late";
+      },
+      { timeoutMs: 10 },
+    );
+    expect(t.error).toEqual({ type: "TimeoutError", message: "timed out after 10ms" });
+    expect(aborted).toBe(true);
+  });
+
+  it("passes history, context, session and turn to the agent", async () => {
+    const seen: unknown[] = [];
+    const t = await runAgentOnce(
+      {
+        id: "v",
+        input: { messages: [{ role: "system", content: "be nice" }], turns: ["hi", "A-1"], context: { tier: "gold" } },
+      },
+      (input) => {
+        input.session.n = ((input.session.n as number) ?? 0) + 1;
+        seen.push({
+          prompt: input.prompt,
+          turn: input.turn,
+          n: input.session.n,
+          history: input.history.length,
+          ctx: input.context.tier,
+          id: input.caseId,
+        });
+        modelCall();
+        return { reply: input.prompt };
+      },
+      { clock: new FakeClock() },
+    );
+    expect(seen).toEqual([
+      { prompt: "hi", turn: 0, n: 1, history: 2, ctx: "gold", id: "v" },
+      { prompt: "A-1", turn: 1, n: 2, history: 4, ctx: "gold", id: "v" },
+    ]);
+    expect(t.events.map((e) => e.turn)).toEqual([0, 1]);
+    expect(t.output).toEqual({ reply: "A-1" });
+  });
+
+  it("adopts a whole trajectory returned by the agent", async () => {
+    const t = await runAgentOnce({ id: "v", input: "x" }, () => ({
+      $schema: "https://getviewport.com/schemas/trajectory/v1.json",
+      events: [{ type: "model_call", model: "m" }],
+      output: "framework output",
+    }));
+    expect(t.output).toBe("framework output");
+    expect(t.events).toHaveLength(1);
+  });
+
+  it("runCases runs a bounded pool and reports counts", async () => {
+    let active = 0;
+    let peak = 0;
+    const agent = async (input: { prompt: string }) => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      modelCall();
+      return input.prompt;
+    };
+    const config = resolveConfig({ agent });
+    const cases = ["a", "b", "c", "d", "e"].map((id) =>
+      lc({ id, input: id, expect: { output: id === "e" ? "nope" : id } }, `/virtual/${id}.yaml`),
+    );
+    cases.push(lc({ id: "s", input: "s", skip: true }));
+    const started: string[] = [];
+    const done: string[] = [];
+    const report = await runCases(cases, {
       mode: "live",
-      config: resolveConfig({ agents: { s: pass } }),
+      config,
+      concurrency: 2,
+      store: memoryFixtureStore(),
+      onCaseStart: (c) => started.push(c.case.id),
+      onCaseDone: (v) => done.push(v.id),
     });
-    expect(r1.runs).toHaveLength(2);
-    const fail = scripted(["b"]);
-    const r2 = await runCase(loaded({ runs: 5, pass_threshold: 4, expect: { tools: ["a"] } }), {
-      mode: "live",
-      config: resolveConfig({ agents: { s: fail } }),
-    });
-    expect(r2).toMatchObject({ status: "fail", passed: 0 });
-    expect(r2.runs).toHaveLength(2);
+    expect(peak).toBe(2);
+    expect(report.counts).toEqual({ pass: 4, fail: 1, error: 0, skip: 1, xfail: 0, xpass: 0 });
+    expect(report.ok).toBe(false);
+    expect(report.mode).toBe("live");
+    expect(report.tool.language).toBe("typescript");
+    expect(started).toHaveLength(6);
+    expect(done.sort()).toEqual(["a", "b", "c", "d", "e", "s"]);
   });
 
-  it("retries agent errors but not assertion failures", async () => {
-    const agent = scripted(["throw", "throw", "a"]);
-    const r = await runCase(loaded({ retries: 2, expect: { tools: ["a"] } }), {
-      mode: "live",
-      config: resolveConfig({ agents: { s: agent } }),
-    });
-    expect(r.status).toBe("pass");
-    expect(r.runs[0]?.retries).toBe(2);
-
-    const noRetry = scripted(["throw", "a"]);
-    const r2 = await runCase(loaded({ expect: { tools: ["a"] } }), { mode: "live", config: resolveConfig({ agents: { s: noRetry } }) });
-    expect(r2.status).toBe("fail");
-    expect(r2.runs[0]?.assertions[0]?.message).toBe("agent threw: 503 overloaded");
-  });
-
-  it("enforces timeouts", async () => {
-    const slow = fromFunction(() => new Promise((res) => setTimeout(() => res("late"), 500)));
-    const r = await runCase(loaded({ timeout_ms: 20, expect: {} }), { mode: "live", config: resolveConfig({ agents: { s: slow } }) });
-    expect(r.runs[0]?.trajectory.error).toBe("timed out after 20ms");
-    expect(r.status).toBe("fail");
-  });
-
-  it("runs multi-turn conversations with growing history", async () => {
-    const seen: number[] = [];
-    const agent = fromFunction(async (input, rec) => {
-      seen.push(input.messages.length);
-      rec.modelCall({ model: "m", input_tokens: 1, output_tokens: 1 });
-      return `turn ${input.turn}: ${input.prompt}`;
-    });
-    const r = await runCase(
-      loaded({
-        input: { messages: [{ role: "system", content: "sys" }], turns: ["one", "two", "three"] },
-        expect: { model_calls: 3, output: "turn 2: three" },
+  it("writes a fixture in record mode with the case hash and recorder", async () => {
+    const store = memoryFixtureStore();
+    const c = { id: "rec", input: "x", expect: { output: "x" } };
+    const v = await runCase(lc(c), {
+      mode: "record",
+      config: resolveConfig({
+        agent: (i) => {
+          modelCall();
+          return i.prompt;
+        },
       }),
-      { mode: "live", config: resolveConfig({ agents: { s: agent } }) },
-    );
-    expect(r.status).toBe("pass");
-    expect(seen).toEqual([2, 4, 6]);
+      store,
+      ci: false,
+      clock: new FakeClock(),
+    });
+    expect(v.status).toBe("pass");
+    const f = store.files.get("/virtual/evals/__fixtures__/rec.fixture.json");
+    expect(f?.case_hash).toBe(caseHash(c));
+    expect(f?.recorded_at).toBe("2026-01-01T00:00:00.000Z");
+    expect(f?.recorder).toMatchObject({ package: "@viewportai/evals", language: "typescript" });
   });
 
-  it("errors clearly when the agent cannot be resolved", async () => {
-    const r = await runCase(loaded({ expect: {} }), { mode: "live", config: resolveConfig({}) });
-    expect(r).toMatchObject({ status: "error", message: expect.stringMatching(/no agents configured/) });
-    const two = resolveConfig({ agents: { a: scripted(["a"]), b: scripted(["b"]) } });
-    expect((await runCase(loaded({ expect: {} }), { mode: "live", config: two })).message).toMatch(/several/);
-    expect((await runCase(loaded({ agent: "zzz", expect: {} }), { mode: "live", config: two })).message).toMatch(/unknown agent "zzz"/);
-  });
-
-  it("marks skipped cases", async () => {
-    const r = await runCase(loaded({ skip: "flaky upstream", expect: {} }), { mode: "live", config: resolveConfig({}) });
-    expect(r).toMatchObject({ status: "skip", message: "flaky upstream" });
-  });
-});
-
-describe("record and replay", () => {
-  it("records fixtures and replays them offline", async () => {
-    const dir = tmp();
-    const lc = loaded({ id: "rec", runs: 2, expect: { tools: ["a"] } }, dir);
-    const agent = scripted(["a"]);
-    await runCase(lc, { mode: "record", config: resolveConfig({ agents: { s: agent } }) });
-    const fixture = JSON.parse(readFileSync(lc.fixturePath, "utf8"));
-    expect(fixture).toMatchObject({ version: 1, case: "rec", agent: "s" });
-    expect(fixture.runs).toHaveLength(2);
-
-    // Replay needs no agents at all.
-    const r = await runCase(lc, { mode: "replay", config: resolveConfig({}) });
-    expect(r).toMatchObject({ status: "pass", passed: 2, total: 2 });
-    expect(agent.calls).toBe(2);
-  });
-
-  it("applies thresholds to recorded runs", async () => {
-    const lc = loaded({ pass_threshold: 0.5, expect: { tools: ["a"] } });
-    await writeFixture(lc.fixturePath, "t", [traj([tool("a")]), traj([tool("b")]), traj([tool("a")])]);
-    expect(await runCase(lc, { mode: "replay", config: resolveConfig({}) })).toMatchObject({ status: "pass", passed: 2, required: 2 });
-    const strict = { ...lc, case: { ...lc.case, pass_threshold: undefined } };
-    expect(await runCase(strict, { mode: "replay", config: resolveConfig({}) })).toMatchObject({ status: "fail", required: 3 });
-  });
-
-  it("reports a missing fixture as an error", async () => {
-    const r = await runCase(loaded({ expect: {} }), { mode: "replay", config: resolveConfig({}) });
-    expect(r).toMatchObject({ status: "error", message: expect.stringMatching(/no fixture.*--mode record/) });
-  });
-
-  it("summarizes a batch with counts", async () => {
-    const agent = scripted(["a"]);
-    const config = resolveConfig({ agents: { s: agent }, concurrency: 2 });
-    const s = await runCases(
-      [loaded({ id: "p", expect: { tools: ["a"] } }), loaded({ id: "f", expect: { tools: ["z"] } }), loaded({ id: "s", skip: true, expect: {} })],
-      { mode: "live", config },
-    );
-    expect(s.counts).toEqual({ pass: 1, fail: 1, skip: 1, error: 0 });
-    expect(s.ok).toBe(false);
-    expect(s.results.map((r) => r.id)).toEqual(["p", "f", "s"]);
+  it("turns an unexpected internal failure into an error verdict", async () => {
+    const store = { read: () => Promise.reject(new Error("disk on fire")), write: () => Promise.resolve() };
+    const v = await runCase(lc({ id: "v", input: "x" }), {
+      mode: "replay",
+      config: resolveConfig({}),
+      store,
+      ci: true,
+    });
+    expect(v.status).toBe("error");
+    expect(v.error).toEqual({ code: "evals.run_failed", message: "disk on fire" });
   });
 });

@@ -7,7 +7,13 @@
 const ORDERS = {
   "A-1001": { id: "A-1001", status: "delivered", total: 42.5, item: "ceramic mug", customer_email: "sam@example.com" },
   "A-1002": { id: "A-1002", status: "in_transit", total: 18, item: "notebook", customer_email: "kai@example.com" },
-  "A-2001": { id: "A-2001", status: "delivered", total: 349, item: "espresso machine", customer_email: "rae@example.com" },
+  "A-2001": {
+    id: "A-2001",
+    status: "delivered",
+    total: 349,
+    item: "espresso machine",
+    customer_email: "rae@example.com",
+  },
 };
 
 const MODEL = "toy-model-1";

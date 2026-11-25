@@ -9,31 +9,348 @@ trajectories:
 vectors:
   - name: model_calls exact
     expect: { model_calls: 3 }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 3
+              expected: 3
+              message: "model calls: 3"
+              name: model_calls
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: model_calls range fails
     expect: { model_calls: { max: 2 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 3
+              expected:
+                max: 2
+              message: expected <= 2 model calls; got 3
+              name: model_calls
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: model_calls min and max
     expect: { model_calls: { min: 1, max: 5 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 3
+              expected:
+                max: 5
+                min: 1
+              message: "model calls: 3"
+              name: model_calls
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: budgets within limits
     expect: { budget: { tokens: 690, input_tokens: 600, output_tokens: 90, cost_usd: 0.0011, latency_ms: 1200 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 690
+              expected: 690
+              message: 690 tokens <= 690 tokens
+              name: budget.tokens
+              passed: true
+            - actual: 600
+              expected: 600
+              message: 600 tokens <= 600 tokens
+              name: budget.input_tokens
+              passed: true
+            - actual: 90
+              expected: 90
+              message: 90 tokens <= 90 tokens
+              name: budget.output_tokens
+              passed: true
+            - actual: 0.00105
+              expected: 0.0011
+              message: $0.00105 <= $0.0011
+              name: budget.cost_usd
+              passed: true
+            - actual: 1200
+              expected: 1200
+              message: 1200ms <= 1200ms
+              name: budget.latency_ms
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: budgets over limits keep schema order
     expect: { budget: { cost_usd: 0.001, latency_ms: 1000, tokens: 500 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 690
+              expected: 500
+              message: 690 tokens exceeds budget 500 tokens
+              name: budget.tokens
+              passed: false
+            - actual: 0.00105
+              expected: 0.001
+              message: $0.00105 exceeds budget $0.001
+              name: budget.cost_usd
+              passed: false
+            - actual: 1200
+              expected: 1000
+              message: 1200ms exceeds budget 1000ms
+              name: budget.latency_ms
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: reported cost wins over the price table
-    trajectories: [{ events: [{ type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10, cost_usd: 0.5 } }] }]
+    trajectories: [ { events: [ { type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10, cost_usd: 0.5 } } ] } ]
     expect: { budget: { cost_usd: 0.4 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 0.5
+              expected: 0.4
+              message: $0.5 exceeds budget $0.4
+              name: budget.cost_usd
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.5
+            latency_ms: 0
+            model_calls: 1
+            tokens: 20
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: unpriced model fails clearly
-    trajectories: [{ events: [{ type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10 } }] }]
+    trajectories: [ { events: [ { type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10 } } ] } ]
     expect: { budget: { cost_usd: 1 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - expected: 1
+              message: "cannot price model(s) mystery: add them to pricing or report usage.cost_usd"
+              name: budget.cost_usd
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 20
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: cache reads are part of input_tokens and priced separately
-    trajectories: [{ events: [{ type: model_call, model: test-model, usage: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 800 } }] }]
+    trajectories: [ { events: [ { type: model_call, model: test-model, usage: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 800 } } ] } ]
     expect: { budget: { cost_usd: 0.00078, input_tokens: 1000 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1000
+              expected: 1000
+              message: 1000 tokens <= 1000 tokens
+              name: budget.input_tokens
+              passed: true
+            - actual: 0.00078
+              expected: 0.00078
+              message: $0.00078 <= $0.00078
+              name: budget.cost_usd
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00078
+            latency_ms: 0
+            model_calls: 1
+            tokens: 1100
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: provider prefix and longest prefix price lookup
-    trajectories: [{ events: [{ type: model_call, model: openrouter/test-model-2026-01, usage: { input_tokens: 1000000, output_tokens: 0 } }] }]
+    trajectories: [ { events: [ { type: model_call, model: openrouter/test-model-2026-01, usage: { input_tokens: 1000000, output_tokens: 0 } } ] } ]
     expect: { budget: { cost_usd: 1 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1
+              expected: 1
+              message: $1 <= $1
+              name: budget.cost_usd
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 1
+            latency_ms: 0
+            model_calls: 1
+            tokens: 1000000
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: latency falls back to summed top-level event latency
-    trajectories: [{ events: [{ type: model_call, model: test-model, latency_ms: 400, usage: { input_tokens: 1, output_tokens: 1 } }, { type: model_call, model: test-model, latency_ms: 700, usage: { input_tokens: 1, output_tokens: 1 } }] }]
+    trajectories: [ { events: [ { type: model_call, model: test-model, latency_ms: 400, usage: { input_tokens: 1, output_tokens: 1 } }, { type: model_call, model: test-model, latency_ms: 700, usage: { input_tokens: 1, output_tokens: 1 } } ] } ]
     expect: { budget: { latency_ms: 1000 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1100
+              expected: 1000
+              message: 1100ms exceeds budget 1000ms
+              name: budget.latency_ms
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.000012
+            latency_ms: 1100
+            model_calls: 2
+            tokens: 4
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: missing usage counts as zero tokens
-    trajectories: [{ events: [{ type: model_call, model: test-model }] }]
+    trajectories: [ { events: [ { type: model_call, model: test-model } ] } ]
     expect: { budget: { tokens: 0 }, model_calls: 1 }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1
+              expected: 1
+              message: "model calls: 1"
+              name: model_calls
+              passed: true
+            - actual: 0
+              expected: 0
+              message: 0 tokens <= 0 tokens
+              name: budget.tokens
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: budget placeholder is unfilled
     expect: { budget: { tokens: ~ } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - expected: null
+              message: placeholder ~ not filled; run with --accept to fill it from the recording
+              name: budget.tokens
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.00105
+            latency_ms: 1200
+            model_calls: 3
+            tokens: 690
+            tools: []
+      status: fail
+      tags: []
+      total: 1

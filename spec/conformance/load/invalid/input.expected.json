@@ -1,0 +1,18 @@
+{
+  "issues": [
+    {
+      "code": "pattern",
+      "column": 5,
+      "line": 1,
+      "message": "use letters, digits, dot, dash and underscore, starting with a letter or digit",
+      "path": "id"
+    },
+    {
+      "code": "exclusive",
+      "column": 29,
+      "line": 2,
+      "message": "prompt and turns cannot be used together",
+      "path": "input.turns"
+    }
+  ]
+}

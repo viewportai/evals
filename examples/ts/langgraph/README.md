@@ -5,12 +5,12 @@ graph into the normalized trajectory the core evaluates.
 
 `langgraph-adapter.mjs` consumes `graph.streamEvents(input, { version: "v2" })` and records:
 
-| LangGraph event        | Trajectory event |
-| ---------------------- | ---------------- |
-| `on_chat_model_end`    | `model_call` with `usage_metadata` tokens and the model name |
-| `on_tool_start` / `on_tool_end` | `tool_call` with args, result and latency |
-| `on_tool_error`        | `tool_call` with `error` |
-| outermost `on_chain_end` | final state, mapped to `output` |
+| LangGraph event                 | Trajectory event                                             |
+| ------------------------------- | ------------------------------------------------------------ |
+| `on_chat_model_end`             | `model_call` with `usage_metadata` tokens and the model name |
+| `on_tool_start` / `on_tool_end` | `tool_call` with args, result and latency                    |
+| `on_tool_error`                 | `tool_call` with `error`                                     |
+| outermost `on_chain_end`        | final state, mapped to `output`                              |
 
 Use it in your config:
 

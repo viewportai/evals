@@ -1,29 +1,255 @@
 description: output matchers and ErrorExpect, including the crash short-circuit
 trajectories:
   - output: "Held TP208 for $612."
-    events: [{ type: model_call, model: m, usage: { input_tokens: 1, output_tokens: 1 } }]
+    events: [ { type: model_call, model: m, usage: { input_tokens: 1, output_tokens: 1 } } ]
 vectors:
   - name: single output matcher
     expect: { output: { contains: TP208 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: list of output matchers, one failing
-    expect: { output: [{ contains: TP208 }, { regex: "\\$6\\d\\d" }, { contains: nope }] }
+    expect: { output: [ { contains: TP208 }, { regex: "\\$6\\d\\d" }, { contains: nope } ] }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output[0]
+              passed: true
+            - message: matched
+              name: output[1]
+              passed: true
+            - message: 'output: expected to contain "nope", got "Held TP208 for $612."'
+              name: output[2]
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: structured output with jsonpath and json_schema
-    trajectories: [{ output: { order: { id: A-1, total: 42.5 } }, events: [{ type: model_call, model: m }] }]
-    expect: { output: [{ jsonpath: { "$.order.total": { lte: 100 } } }, { json_schema: { type: object, required: [order] } }] }
+    trajectories: [ { output: { order: { id: A-1, total: 42.5 } }, events: [ { type: model_call, model: m } ] } ]
+    expect: { output: [ { jsonpath: { "$.order.total": { lte: 100 } } }, { json_schema: { type: object, required: [ order ] } } ] }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output[0]
+              passed: true
+            - message: matched
+              name: output[1]
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: string output holding fenced JSON is parsed for jsonpath
-    trajectories: [{ output: "Here you go:\n```json\n{\"status\": \"ok\"}\n```", events: [{ type: model_call, model: m }] }]
+    trajectories:
+      [
+        {
+            output: "Here you go:
+
+              ```json
+
+              {\"status\": \"ok\"}
+
+              ```",
+            events: [ { type: model_call, model: m } ]
+          }
+      ]
     expect: { output: { jsonpath: { "$.status": ok } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: unexpected crash short-circuits every other assertion
-    trajectories: [{ error: { type: RateLimitError, message: rate limited }, events: [{ type: model_call, model: m }] }]
-    expect: { tools: [x], output: y, model_calls: 5 }
+    trajectories: [ { error: { type: RateLimitError, message: rate limited }, events: [ { type: model_call, model: m } ] } ]
+    expect: { tools: [ x ], output: y, model_calls: 5 }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                message: rate limited
+                type: RateLimitError
+              expected: false
+              message: "agent failed: RateLimitError: rate limited"
+              name: error
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: error true passes on a failed run
-    trajectories: [{ error: { type: ContextLengthError, message: input too long }, events: [] }]
+    trajectories: [ { error: { type: ContextLengthError, message: input too long }, events: [] } ]
     case: { id: v, input: x, allow_empty: true, expect: { error: true } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                message: input too long
+                type: ContextLengthError
+              expected: true
+              message: "failed as expected: ContextLengthError: input too long"
+              name: error
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0
+            latency_ms: 0
+            model_calls: 0
+            tokens: 0
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: error type and message matchers
-    trajectories: [{ error: { type: ContextLengthError, message: input too long }, events: [] }]
+    trajectories: [ { error: { type: ContextLengthError, message: input too long }, events: [] } ]
     case: { id: v, input: x, allow_empty: true, expect: { error: { type: ContextLengthError, message: { contains: too long } } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                message: input too long
+                type: ContextLengthError
+              message: "failed as expected: ContextLengthError: input too long"
+              name: error
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0
+            latency_ms: 0
+            model_calls: 0
+            tokens: 0
+            tools: []
+      status: pass
+      tags: []
+      total: 1
   - name: error expected but run succeeded
     expect: { error: true }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: null
+              expected: true
+              message: expected the run to fail, but it succeeded
+              name: error
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: error type mismatch
-    trajectories: [{ error: { type: TimeoutError, message: timed out after 30000ms }, events: [] }]
+    trajectories: [ { error: { type: TimeoutError, message: timed out after 30000ms }, events: [] } ]
     case: { id: v, input: x, allow_empty: true, expect: { error: { type: RateLimitError } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                message: timed out after 30000ms
+                type: TimeoutError
+              message: 'error.type: expected "RateLimitError", got "TimeoutError"'
+              name: error
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0
+            latency_ms: 0
+            model_calls: 0
+            tokens: 0
+            tools: []
+      status: fail
+      tags: []
+      total: 1

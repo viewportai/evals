@@ -6,7 +6,7 @@ trajectories:
       - { type: model_call, parent_id: a0, model: m, usage: { input_tokens: 10, output_tokens: 2 } }
       - { type: handoff, parent_id: a0, from_agent: triage, to_agent: support }
       - { type: agent, id: a1, name: support }
-      - { type: skill_load, parent_id: a1, skill: refunds, tools: [lookup_order, issue_refund], tokens: 412 }
+      - { type: skill_load, parent_id: a1, skill: refunds, tools: [ lookup_order, issue_refund ], tokens: 412 }
       - { type: model_call, parent_id: a1, model: m, usage: { input_tokens: 20, output_tokens: 4 } }
       - { type: tool_call, id: t1, parent_id: a1, tool_name: lookup_order, args: { order_id: A-1001 }, result: { total: 42.5 } }
       - { type: approval, parent_id: a1, tool_name: issue_refund, decision: ask, status: approved, decided_by: "slack:U1" }
@@ -16,11 +16,114 @@ trajectories:
       - { type: model_call, parent_id: a1, model: m, usage: { input_tokens: 30, output_tokens: 6 } }
 vectors:
   - name: approvals sequence, status and ordering pass
-    expect: { approvals: { called: [issue_refund], status: { issue_refund: approved }, before_side_effect: true } }
+    expect: { approvals: { called: [ issue_refund ], status: { issue_refund: approved }, before_side_effect: true } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - issue_refund
+                - delete_account
+              expected:
+                - issue_refund
+              message: "all present: issue_refund"
+              name: approvals.called
+              passed: true
+            - actual:
+                - approved
+              expected: approved
+              message: "issue_refund: approved"
+              name: approvals.status.issue_refund
+              passed: true
+            - message: every approved tool ran after its approval
+              name: approvals.before_side_effect
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
   - name: approvals status fails for a denied tool
     expect: { approvals: { status: { delete_account: approved, lookup_order: approved } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - denied
+              expected: approved
+              message: expected every approval for delete_account to be approved; got denied
+              name: approvals.status.delete_account
+              passed: false
+            - expected: approved
+              message: no approval for lookup_order
+              name: approvals.status.lookup_order
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
   - name: denied call is not a tool call
-    expect: { tools: { not_called: [delete_account] }, approvals: { called: [delete_account] } }
+    expect: { tools: { not_called: [ delete_account ] }, approvals: { called: [ delete_account ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - lookup_order
+                - issue_refund
+              expected:
+                - delete_account
+              message: "none present: delete_account"
+              name: tools.not_called
+              passed: true
+            - actual:
+                - issue_refund
+                - delete_account
+              expected:
+                - delete_account
+              message: "all present: delete_account"
+              name: approvals.called
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
   - name: before_side_effect fails when the tool ran first
     trajectories:
       - events:
@@ -28,17 +131,272 @@ vectors:
           - { type: tool_call, tool_name: issue_refund, args: {} }
           - { type: approval, tool_name: issue_refund, decision: ask, status: approved }
     expect: { approvals: { before_side_effect: true } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: issue_refund ran before its approval
+              name: approvals.before_side_effect
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
   - name: skills sequence and token budget
-    expect: { skills: { called: [refunds], not_called: [admin] } }
+    expect: { skills: { called: [ refunds ], not_called: [ admin ], tokens: 500 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - refunds
+              expected:
+                - refunds
+              message: "all present: refunds"
+              name: skills.called
+              passed: true
+            - actual:
+                - refunds
+              expected:
+                - admin
+              message: "none present: admin"
+              name: skills.not_called
+              passed: true
+            - actual: 412
+              expected: 500
+              message: 412 tokens <= 500 tokens
+              name: skills.tokens
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
   - name: skills token budget exceeded
     expect: { skills: { tokens: 400 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 412
+              expected: 400
+              message: 412 tokens exceeds budget 400 tokens
+              name: skills.tokens
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
   - name: agents sequence and within scope
-    expect: { agents: { exactly: [triage, support], within: { support: { tools: { only: [lookup_order, issue_refund] }, model_calls: 2 }, triage: { tools: { count: 0 } } } } }
+    expect: { agents: { exactly: [ triage, support ], within: { support: { tools: { only: [ lookup_order, issue_refund ] }, model_calls: 2 }, triage: { tools: { count: 0 } } } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - triage
+                - support
+              expected:
+                - triage
+                - support
+              message: sequence is triage > support
+              name: agents.exactly
+              passed: true
+              score: 1
+            - actual:
+                - lookup_order
+                - issue_refund
+              expected:
+                - lookup_order
+                - issue_refund
+              message: all within lookup_order, issue_refund
+              name: agents.within.support.tools.only
+              passed: true
+            - actual: 2
+              expected: 2
+              message: "model calls: 2"
+              name: agents.within.support.model_calls
+              passed: true
+            - actual: 0
+              expected: 0
+              message: "tool calls: 0"
+              name: agents.within.triage.tools.count
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
   - name: within an agent that never ran
     expect: { agents: { within: { billing: { model_calls: 1 } } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: agent billing did not run
+              name: agents.within.billing
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
   - name: handoffs by target
-    expect: { handoffs: { exactly: [support] } }
+    expect: { handoffs: { exactly: [ support ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - support
+              expected:
+                - support
+              message: sequence is support
+              name: handoffs.exactly
+              passed: true
+              score: 1
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
   - name: events of an unknown type with where and count
-    expect: { events: [{ type: guardrail, where: { triggered: false } }, { type: guardrail, where: { triggered: true }, count: 0 }, { type: reflection }] }
+    expect: { events: [ { type: guardrail, where: { triggered: false } }, { type: guardrail, where: { triggered: true }, count: 0 }, { type: reflection } ] }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1
+              expected:
+                min: 1
+              message: "matching guardrail events: 1"
+              name: events[0](guardrail)
+              passed: true
+            - actual: 0
+              expected: 0
+              message: "matching guardrail events: 0"
+              name: events[1](guardrail)
+              passed: true
+            - actual: 0
+              expected:
+                min: 1
+              message: expected >= 1 matching reflection events; got 0
+              name: events[2](reflection)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
   - name: use plugins in order, with options, throwing, and missing
-    expect: { use: [conformance/pass, { conformance/options: { pass: false, message: "4 words" } }, conformance/throw, missing-plugin] }
+    expect: { use: [ conformance/pass, { conformance/options: { pass: false, message: "4 words" } }, conformance/throw, missing-plugin ] }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: passed
+              name: use:conformance/pass
+              passed: true
+            - message: 4 words
+              name: use:conformance/options
+              passed: false
+            - message: "plugin threw: kaput"
+              name: use:conformance/throw
+              passed: false
+            - message: no assertion plugin named "missing-plugin" is registered
+              name: use:missing-plugin
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 3
+            tokens: 72
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1

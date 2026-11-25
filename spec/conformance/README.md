@@ -1,44 +1,139 @@
 # Viewport Evals conformance vectors
 
-Both implementations (TypeScript in `ts/`, Python in `python/`) must produce **byte-identical normalized
-output** for every vector here. `make conformance` runs both and diffs them against `expected` and against each
-other.
+Both implementations (TypeScript in `ts/`, Python in `python/`) must produce **byte-identical normalized output**
+for every vector here. `node scripts/conformance.mjs` runs both, diffs each against `expected` and the two against
+each other. The TypeScript harness is `ts/src/conformance.ts`; the Python one is `viewportai.evals._conformance`
+(`python -m viewportai.evals._conformance <root>` prints the emit lines). Port the harness exactly as specified here.
 
-## Files
+```
+node scripts/conformance.mjs            both languages
+node scripts/conformance.mjs --ts-only  TypeScript only
+node scripts/conformance.mjs --fill     write missing `expected` from TypeScript, for human review
+node scripts/conformance.mjs --refill   rewrite every `expected` (after an intended engine or catalog change)
+```
+
+A vector whose `expected` is missing is **pending**; CI fails on pending vectors. `ts/test/conformance-coverage.test.ts`
+enforces DESIGN 7.3: every expect key has a passing and a failing vector, every runner error code and every catalog
+message is covered.
+
+## Files and order
 
 | Dir | What a vector pins |
 |---|---|
-| `verdicts/` | evaluation: a case plus trajectories -> the verdict, including every assertion's name, order, `passed`, `message`, `expected`, `actual`, `score` |
-| `runner/` | modes, thresholds, retries, early stop, staleness, skip and xfail, using a scripted agent |
-| `load/valid/` | a case file that loads -> the normalized cases (defaults merged, ids filled) |
-| `load/invalid/` | a case file that fails -> the SpecIssues (`code`, `path`, `line`, `column`) |
-| `fixtures/` | read then write a fixture with stable JSON: output must equal input byte for byte |
-| `capture/<adapter>/` | a scripted model run through an adapter -> the normalized trajectory |
+| `verdicts/*.yaml` | evaluation: a case plus stored trajectories -> the verdict |
+| `runner/*.yaml` | modes, thresholds, retries, early stop, staleness, skip and xfail, judges, with a scripted agent |
+| `fixtures/*.fixture.json` | read then write a fixture with stable JSON: output equals the file byte for byte |
+| `load/valid/*.yaml` | a case file that loads -> the normalized cases (`<name>.expected.json`) |
+| `load/invalid/*.yaml` | a case file that fails -> the SpecIssues (`<name>.expected.json`) |
+| `capture/<adapter>/` | a scripted model run through an adapter -> the normalized trajectory (owned by the adapter work) |
 
-## Verdict vector format
+Output order: `verdicts`, then `runner` (files sorted by path, recursively; vectors in file order), then
+`fixtures` (sorted), then `load/valid`, then `load/invalid` (sorted). Sorting is by code point of the path relative to
+`spec/conformance`, `/`-separated. Vector ids: `<rel path>#<vector name>` for YAML vector files, `<rel path>` for
+fixtures and load vectors.
+
+## Emit format
+
+One line per vector: `stableJson({ "id": id, "output": output })` (core's stable JSON: sorted keys, ECMAScript
+number printing, no whitespace), joined with `\n`, with a trailing `\n`.
+
+## Verdict vectors (`verdicts/`)
 
 ```yaml
 description: what this file covers
 prices: { test-model: { input: 1, output: 5 } }   # optional, merged over the bundled table
+judge: [ { passed: true, score: 0.8 } ]           # optional scripted judge (file default)
 trajectories: [ ... ]                              # optional default for every vector in the file
 vectors:
   - name: called passes in any order               # unique within the file
     expect: { tools: [hold, search] }              # shorthand for case { id: v, input: x, expect }
     # case: { ... }                                # or a full case document
     # trajectories: [ ... ]                        # override (one per run)
-    # judge: [ { passed: true, score: 0.8 } ]      # scripted judge verdicts, consumed in order
+    # judge: [ ... ]                               # override
     expected: { ... }                              # the normalized verdict
 ```
 
-`expected` is the verdict JSON (`evals/verdict/v1`) without `duration_ms`, `file` and `mode`. A vector whose
-`expected` is missing is **pending**: `node scripts/conformance.mjs --fill` writes it from the TypeScript
-implementation for human review. CI fails on pending vectors.
+Harness, per vector:
+1. The case is `vector.case`, else `{ id: "v", input: "x", expect: vector.expect ?? {} }`. It is serialized with
+   stable JSON and loaded through the real case loader as file `v.yaml` (so validation and defaults apply).
+2. `runs` is set to `max(1, len(trajectories))`.
+3. Config: prices from the file's `prices`; assertion plugins = the built-in conformance plugins (below); judges =
+   `{ default: fakeJudge(script) }` when `judge` is given (verdicts consumed in order, a copy of each returned).
+4. A memory fixture store holds `conformance/__fixtures__/v.fixture.json` = `{ id, runs: [{ trajectory }...] }`
+   (no `case_hash`, no exchanges).
+5. `runCase` on `{ case, file: "conformance/v.yaml", index: 0 }` with `mode: "rescore"`, `ci: false`, and a frozen
+   clock (`now()` is always `Date.UTC(2026, 0, 1)` ms).
+6. Output = the normalized verdict.
 
-Built-in conformance plugins (registered only by the conformance harness):
+## Runner vectors (`runner/`)
+
+```yaml
+vectors:
+  - name: ...
+    mode: live | record | rescore | replay | auto
+    env: { CI: "true" }                     # optional; ci is true when CI is set and not "", "false"
+    case: { ... }                           # full case document
+    fixture:                                # optional existing fixture at conformance/__fixtures__/v.fixture.json
+      hash_from_case: true                  #   set case_hash to caseHash(case)
+      case_hash: "sha256:..."               #   or a literal hash
+      runs: [ { exchanges: [], trajectory: { ... } } ]   # no exchanges key = an imported trace
+      cached_judgments:                     #   keyed with judgmentKey(judge, rubric, threshold, value)
+        - { judge: default, rubric: ..., threshold: 0.7, value: ..., passed: false, score: 0.4, reason: ... }
+    judge: [ { passed: true, score: 0.9 } ] # optional scripted judge (fakeJudge)
+    agent:                                  # scripted agent: one step per agent invocation, in order
+      - { output: "...", events: [...] }    # emit each event into the ambient sink, then return output
+      - { crash: { type: RateLimitError, message: "429" } }   # emit events, then throw an error of that type
+    expected:
+      verdict: { ... }                      # normalized verdict
+      calls: 3                              # how many times the agent was invoked
+      fixture_written: true                 # whether the store's fixture object changed
+      fixture: { ... }                      # present only when written (see below)
+```
+
+The scripted agent throws `ScriptExhausted: script exhausted` when called past its steps. A crash is an error whose
+type (`name` in TS, the class name in Python) is `crash.type` and whose message is `crash.message`. Config: the
+scripted agent is the default agent (no named agents), plugins and judges as for verdict vectors. `runCase` uses the
+vector's mode, `ci`, the memory store and the frozen clock.
+
+`fixture` (when written) is `{ id, case_hash (or null), runs: [{ output (or null), events: [event types], error
+(or null) }], judgments? }` where `judgments` is the fixture's judgment map, keys included.
+
+## Fixture vectors (`fixtures/`)
+
+Output = `formatFixture(parseFixture(text))`: stable JSON with 2-space indent and a trailing newline. Expected = the
+file's own text. Covers number printing (`1e-7`, `1e+21`, `0.30000000000000004`), raw non-ASCII and U+2028, escapes,
+and key order by code point (U+FB01 sorts before U+1F600, unlike UTF-16).
+
+## Load vectors (`load/`)
+
+Input: the file text, loaded with `parseCaseFile(text, <file name>)`. Output: `{ cases: [normalized case...] }`, or
+on a load error `{ issues: [{ code, path, message, suggestion?, line?, column? }] }` (no `file`). Issues are sorted
+by line, then column; issues without a position keep their order, after positioned ones.
+
+## Normalization
+
+The verdict is `evals/verdict/v1` without `duration_ms`, `file`, `mode`, and without each run's `trajectory`.
+Wall-clock latency is 0 under the frozen clock.
+
+## Engine rules the vectors depend on
+
+- Map-shaped expectations (`counts`, `approvals.status`, `agents.within`) are evaluated in code point order of their
+  keys, not authoring order.
+- `evals.nothing_captured` applies only when the case reads the trajectory (any of `tools`, `model_calls`, `budget`,
+  `approvals`, `skills`, `agents`, `handoffs`, `events`) and `allow_empty` is not set.
+- An approval's status is `status`, else its `decision` mapped `allow` -> `approved`, `deny` -> `denied`, `ask` ->
+  `pending`.
+- Cost totals are rounded half up to 10 decimals: `floor(x * 1e10 + 0.5) / 1e10`.
+- A judgment cache miss may call the judge unless `ci` is true or the mode is `replay`; otherwise it is
+  `evals.judgment_missing`.
+
+## Built-in conformance plugins
+
+Registered only by the conformance harness.
 
 | Name | Behavior |
 |---|---|
-| `conformance/pass` | passes, message `passed` |
-| `conformance/fail` | fails, message `failed` |
+| `conformance/pass` | returns true (message `passed`) |
+| `conformance/fail` | returns false (message `failed`) |
 | `conformance/throw` | throws an error with message `kaput` |
-| `conformance/options` | passes when `options.pass` is true; message is `options.message` |
+| `conformance/options` | passes when `options.pass` is true; message is `options.message` when given |

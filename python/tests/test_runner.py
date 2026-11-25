@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from viewportai.core import emit
+
+from fake_upstream import FakeUpstream
+from viewportai.evals import (
+    CaseInput,
+    LoadedCase,
+    MemoryFixtureStore,
+    RunOptions,
+    arun_cases,
+    load_cases,
+    resolve_config,
+    run_case,
+    run_cases,
+)
+from viewportai.evals._case.files import find_case_files
+from viewportai.evals._errors import CaseLoadError
+from viewportai.evals._run.runner import default_mode, is_ci, required_passes
+
+
+def model_call(model: str = "m") -> dict[str, Any]:
+    return {"type": "model_call", "model": model, "usage": {"input_tokens": 10, "output_tokens": 5}}
+
+
+def case(**kw: Any) -> LoadedCase:
+    return LoadedCase({"id": "c", "input": "hi", **kw}, "evals/c.yaml", 0)
+
+
+def test_live_async_agent_and_prompt_agent() -> None:
+    async def agent(inp: CaseInput) -> str:
+        emit(model_call())
+        emit({"type": "tool_call", "tool_name": "lookup", "args": {"id": inp.prompt}})
+        return f"ok {inp.turn}"
+
+    v = run_case(
+        case(expect={"tools": ["lookup"], "output": {"contains": "ok"}}),
+        RunOptions(config=resolve_config(agent=agent), mode="live"),
+    )
+    assert v["status"] == "pass", v
+    assert v["runs"][0]["stats"]["tools"] == ["lookup"]
+
+    def plain(prompt: str) -> str:
+        emit(model_call())
+        return prompt.upper()
+
+    v = run_case(case(expect={"output": "HI"}), RunOptions(config=resolve_config(agent=plain), mode="live"))
+    assert v["status"] == "pass"
+
+
+def test_multi_turn_history_and_session() -> None:
+    seen: list[list[dict[str, str]]] = []
+
+    def agent(inp: CaseInput) -> str:
+        emit(model_call())
+        inp.session["n"] = inp.session.get("n", 0) + 1
+        seen.append(inp.history)
+        return f"turn {inp.turn} n={inp.session['n']}"
+
+    lc = case(
+        input={"messages": [{"role": "system", "content": "s"}], "turns": ["a", "b"], "context": {"x": 1}},
+        expect={"output": "turn 1 n=2"},
+    )
+    v = run_case(lc, RunOptions(config=resolve_config(agent=agent), mode="live"))
+    assert v["status"] == "pass", v
+    assert [m["role"] for m in seen[1]] == ["system", "user", "assistant", "user"]
+
+
+def test_timeout_and_retries() -> None:
+    async def slow(_inp: CaseInput) -> str:
+        await asyncio.sleep(1)
+        return "late"
+
+    v = run_case(case(timeout_ms=20), RunOptions(config=resolve_config(agent=slow), mode="live"))
+    assert v["status"] == "fail"
+    assert v["runs"][0]["assertions"][0]["message"] == "agent failed: TimeoutError: timed out after 20ms"
+
+    calls = 0
+
+    def flaky(_inp: CaseInput) -> str:
+        nonlocal calls
+        calls += 1
+        emit(model_call())
+        if calls < 3:
+            raise RuntimeError("boom")
+        return "ok"
+
+    v = run_case(case(retries=2), RunOptions(config=resolve_config(agent=flaky), mode="live"))
+    assert v["status"] == "pass"
+    assert v["runs"][0]["retries"] == 2
+
+    def sync_slow(_inp: CaseInput) -> str:
+        import time
+
+        time.sleep(0.2)
+        return "x"
+
+    v = run_case(case(timeout_ms=20), RunOptions(config=resolve_config(agent=sync_slow), mode="live"))
+    assert v["status"] == "fail"
+
+
+def test_record_replay_through_http(tmp_path: Path, upstream: FakeUpstream) -> None:
+    def agent(inp: CaseInput) -> str:
+        emit(model_call())
+        with httpx.Client() as c:
+            return str(c.post(f"{upstream.url}/v1/messages", json={"messages": [inp.prompt]}).json()["echo"])
+
+    cfg = resolve_config(agent=agent, replay={"hosts": [upstream.host]})
+    lc = LoadedCase({"id": "c", "input": "hi", "expect": {"output": {"contains": "hi"}}}, str(tmp_path / "c.yaml"), 0)
+    v = run_case(lc, RunOptions(config=cfg, mode="auto", ci=False))
+    assert v["status"] == "pass" and v["runs"][0]["recorded"]
+    assert (tmp_path / "__fixtures__" / "c.fixture.json").exists()
+    upstream.close()
+    v = run_case(lc, RunOptions(config=cfg, mode="replay", ci=True))
+    assert v["status"] == "pass", v
+    assert not v["runs"][0]["recorded"]
+    changed = LoadedCase({**lc.case, "input": "bye"}, lc.file, 0)
+    v = run_case(changed, RunOptions(config=cfg, mode="replay", ci=True))
+    assert v["error"]["code"] == "evals.fixture_stale"
+    v = run_case(changed, RunOptions(config=cfg, mode="replay", ci=False))
+    assert v["error"]["code"] == "evals.recording_miss"
+
+
+def test_agent_returning_a_trajectory_and_errors() -> None:
+    def agent(_inp: CaseInput) -> dict[str, Any]:
+        return {
+            "$schema": "https://getviewport.com/schemas/trajectory/v1.json",
+            "events": [model_call()],
+            "error": {"type": "RateLimitError", "message": "429"},
+        }
+
+    v = run_case(
+        case(expect={"error": {"type": "RateLimitError"}}), RunOptions(config=resolve_config(agent=agent), mode="live")
+    )
+    assert v["status"] == "pass", v
+    v = run_case(case(agent="nope"), RunOptions(config=resolve_config(agent=agent), mode="live"))
+    assert v["error"]["code"] == "evals.agent_not_found"
+
+
+def test_run_cases_report_and_files(tmp_path: Path) -> None:
+    (tmp_path / "evals").mkdir()
+    (tmp_path / "evals" / "a.yaml").write_text("input: hi\nexpect: { output: hi }\n")
+    (tmp_path / "evals" / "suite.yaml").write_text(
+        "defaults: { tags: [s] }\ncases:\n"
+        "  - { id: b, input: x, skip: later }\n"
+        "  - { id: c, input: x, xfail: known, expect: { output: nope } }\n"
+    )
+    (tmp_path / "evals" / "__fixtures__").mkdir()
+    (tmp_path / "evals" / "__fixtures__" / "ignored.yaml").write_text("bad")
+    cases = load_cases(cwd=tmp_path)
+    assert [c.case["id"] for c in cases] == ["a", "b", "c"]
+    assert len(find_case_files(str(tmp_path / "evals" / "*.yaml"))) == 2
+
+    def agent(prompt: str) -> str:
+        return prompt
+
+    report = run_cases(cases, RunOptions(config=resolve_config(agent=agent), mode="live", concurrency=2))
+    assert report["counts"] == {"pass": 1, "fail": 0, "error": 0, "skip": 1, "xfail": 1, "xpass": 0}
+    assert report["ok"] is True
+    assert report["verdicts"][1]["reason"] == "later"
+    report2 = asyncio.run(arun_cases(cases[:1], RunOptions(config=resolve_config(agent=agent), mode="live")))
+    assert report2["tool"]["language"] == "python"
+
+
+def test_load_errors_are_positioned(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text("input: hi\nexpect:\n  tool: [x]\n")
+    (tmp_path / "b.yaml").write_text("id: a\ninput: hi\n")
+    with pytest.raises(CaseLoadError) as err:
+        load_cases(["*.yaml"], cwd=tmp_path)
+    i = err.value.issues[0]
+    assert (i.line, i.column, i.suggestion) == (3, 3, "tools")
+    (tmp_path / "a.yaml").write_text("input: hi\n")
+    with pytest.raises(CaseLoadError, match="duplicate case id"):
+        load_cases(["*.yaml"], cwd=tmp_path)
+
+
+def test_modes_and_thresholds() -> None:
+    assert default_mode({}) == "auto"
+    assert default_mode({"CI": "true"}) == "replay"
+    assert default_mode({"VIEWPORT_EVALS_MODE": "live"}) == "live"
+    with pytest.raises(Exception, match="VIEWPORT_EVALS_MODE"):
+        default_mode({"VIEWPORT_EVALS_MODE": "bogus"})
+    assert is_ci({"CI": "1"}) and not is_ci({"CI": "false"})
+    assert required_passes({"pass_threshold": 0.8}, 5) == 4
+    assert required_passes({"min_passes": 2}, 5) == 2
+
+
+async def test_sync_api_refuses_inside_a_loop() -> None:
+    with pytest.raises(Exception, match="arun_cases"):
+        run_cases([], RunOptions(config=resolve_config(), mode="live"))
+
+
+def test_memory_store_judgments_written() -> None:
+    from viewportai.core import JudgeVerdict
+
+    from viewportai.evals import fake_judge
+
+    store = MemoryFixtureStore(
+        {"evals/__fixtures__/c.fixture.json": {"id": "c", "runs": [{"trajectory": {"events": [], "output": "x"}}]}}
+    )
+    cfg = resolve_config(judges={"default": fake_judge([JudgeVerdict(passed=True, score=0.9)])})
+    v = run_case(
+        case(expect={"output": {"judge": {"rubric": "ok"}}}),
+        RunOptions(config=cfg, mode="rescore", store=store, ci=False),
+    )
+    assert v["status"] == "pass"
+    assert v["runs"][0]["assertions"][0]["score"] == 0.9
+    assert store.files["evals/__fixtures__/c.fixture.json"]["judgments"]

@@ -1,0 +1,130 @@
+/**
+ * Case spec v1 (`evals/case/v1`) as TypeScript types. Wire keys are snake_case (FOUNDATIONS 4: a case written
+ * inline in TypeScript is still the same document). The JSON Schema in spec/schemas/evals/case/v1.json is the
+ * published contract; `validateCaseFile` enforces it with better messages, and a test keeps the two in sync.
+ */
+import type { Matcher, Range } from "@viewportai/core";
+
+export type Names = string[];
+
+/** One vocabulary for tools, agents, skills, handoffs and approvals. */
+export interface SequenceExpect {
+  called?: Names;
+  not_called?: Names;
+  in_order?: Names;
+  /** `null` is the `~` placeholder filled by `--accept`. */
+  exactly?: Names | null;
+  unordered?: Names;
+  only?: Names;
+  first?: string;
+  last?: string;
+  count?: Range;
+  counts?: Record<string, Range>;
+}
+
+/** `false`: must not fail. `true`: must fail. `{ type, message }`: must fail this way (each a Matcher). */
+export type ErrorExpect = boolean | { type?: Matcher; message?: Matcher };
+
+export type Which = "any" | "all" | "first" | "last" | number;
+
+export interface ToolCallExpect {
+  tool_name: string;
+  args?: Matcher;
+  result?: Matcher;
+  error?: ErrorExpect;
+  which?: Which;
+  count?: Range;
+  agent?: string;
+}
+
+export interface ToolsExpect extends SequenceExpect {
+  no_errors?: boolean;
+  calls?: ToolCallExpect[];
+}
+
+export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "cancelled";
+
+export interface ApprovalsExpect extends SequenceExpect {
+  status?: Record<string, ApprovalStatus>;
+  before_side_effect?: boolean;
+}
+
+export interface SkillsExpect extends SequenceExpect {
+  tokens?: number;
+}
+
+export interface AgentsExpect extends SequenceExpect {
+  within?: Record<string, Expect>;
+}
+
+export interface EventExpect {
+  type: string;
+  where?: Matcher;
+  count?: Range;
+}
+
+export type BudgetKey = "tokens" | "input_tokens" | "output_tokens" | "cost_usd" | "latency_ms";
+/** Each number means at most N; `null` is a placeholder. */
+export type BudgetExpect = Partial<Record<BudgetKey, number | null>>;
+
+/** A plugin name, or `{ name: options }`. */
+export type UseItem = string | Record<string, unknown>;
+
+export interface Expect {
+  tools?: Names | ToolsExpect;
+  model_calls?: Range | null;
+  budget?: BudgetExpect;
+  output?: Matcher | Matcher[];
+  error?: ErrorExpect;
+  approvals?: Names | ApprovalsExpect;
+  skills?: Names | SkillsExpect;
+  agents?: Names | AgentsExpect;
+  handoffs?: Names | SequenceExpect;
+  events?: EventExpect[];
+  use?: UseItem[];
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export type CaseInputSpec =
+  | string
+  | { prompt?: string; turns?: string[]; messages?: ChatMessage[]; context?: Record<string, unknown> };
+
+export interface CaseOptions {
+  tags?: string[];
+  agent?: string;
+  skip?: boolean | string;
+  xfail?: boolean | string;
+  runs?: number;
+  pass_threshold?: number;
+  min_passes?: number;
+  parallel_runs?: boolean;
+  retries?: number;
+  timeout_ms?: number;
+  allow_empty?: boolean;
+}
+
+export interface Case extends CaseOptions {
+  $schema?: string;
+  id: string;
+  description?: string;
+  input: CaseInputSpec;
+  fixture?: string;
+  expect?: Expect;
+}
+
+export interface CaseDefaults extends CaseOptions {
+  expect?: Expect;
+}
+
+/** An authored case before ids are filled (a single-case file may omit `id`). */
+export type CaseDocument = Omit<Case, "id"> & { id?: string };
+
+export interface SuiteDocument {
+  $schema?: string;
+  defaults?: CaseDefaults;
+  cases: Case[];
+}

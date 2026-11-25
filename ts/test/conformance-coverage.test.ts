@@ -1,0 +1,122 @@
+/**
+ * DESIGN 7.3 coverage rule: every expect key has a passing and a failing vector, every evaluation and runner error
+ * code has a vector, and every catalog message is rendered by some vector. A new key or message without a vector
+ * fails here, so the cross-language contract cannot silently shrink.
+ */
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { runConformance } from "../src/conformance.js";
+import { MESSAGES } from "../src/generated/spec.js";
+
+const outputs = await runConformance(join(import.meta.dirname, "..", "..", "spec", "conformance"));
+
+interface Assertion {
+  name: string;
+  passed: boolean;
+  message: string;
+}
+interface VerdictOut {
+  runs?: Array<{ assertions: Assertion[] }>;
+  error?: { code: string; message: string };
+}
+const verdicts: VerdictOut[] = outputs.flatMap((o) => {
+  const out = o.output as { verdict?: VerdictOut; runs?: unknown };
+  if (out.verdict) return [out.verdict];
+  if (out.runs) return [out as VerdictOut];
+  return [];
+});
+const assertions = verdicts.flatMap((v) => (v.runs ?? []).flatMap((r) => r.assertions));
+
+/** The assertion-name prefix each expect key produces. */
+const KEYS: Record<string, RegExp> = {
+  ...Object.fromEntries(
+    ["called", "not_called", "in_order", "exactly", "unordered", "only", "first", "last", "count", "no_errors"].map(
+      (k) => [`tools.${k}`, new RegExp(`^tools\\.${k}$`)],
+    ),
+  ),
+  "tools.counts": /^tools\.counts\./,
+  "tools.calls": /^tools\.calls\[\d+\]/,
+  model_calls: /^model_calls$/,
+  ...Object.fromEntries(
+    ["tokens", "input_tokens", "output_tokens", "cost_usd", "latency_ms"].map((k) => [
+      `budget.${k}`,
+      new RegExp(`^budget\\.${k}$`),
+    ]),
+  ),
+  output: /^output(\[\d+\])?$/,
+  error: /^error$/,
+  "approvals.called": /^approvals\.called$/,
+  "approvals.not_called": /^approvals\.not_called$/,
+  "approvals.status": /^approvals\.status\./,
+  "approvals.before_side_effect": /^approvals\.before_side_effect$/,
+  "skills.called": /^skills\.called$/,
+  "skills.not_called": /^skills\.not_called$/,
+  "skills.tokens": /^skills\.tokens$/,
+  "agents.called": /^agents\.called$/,
+  "agents.exactly": /^agents\.exactly$/,
+  "agents.within": /^agents\.within\./,
+  "handoffs.called": /^handoffs\.called$/,
+  "handoffs.exactly": /^handoffs\.exactly$/,
+  events: /^events\[\d+\]/,
+  use: /^use:/,
+};
+
+const ERROR_CODES = [
+  "evals.fixture_missing",
+  "evals.fixture_stale",
+  "evals.nothing_captured",
+  "evals.judgment_missing",
+  "evals.agent_not_found",
+];
+
+/** Messages no verdict renders: rendered by repeat()/reporters, used only as slots, or needing live HTTP. */
+const EXEMPT_MESSAGES = new Set([
+  "verdict.runs_summary",
+  "budget.tokens.unit",
+  "budget.latency.unit",
+  "verdict.recording_miss",
+]);
+
+const templateRegex = (t: string): RegExp =>
+  new RegExp(
+    `^${t
+      .split(/\{\w+\}/)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("[\\s\\S]*?")}$`,
+  );
+
+describe("conformance coverage (DESIGN 7.3)", () => {
+  for (const [key, re] of Object.entries(KEYS)) {
+    it(`${key} has a passing and a failing vector`, () => {
+      const mine = assertions.filter((a) => re.test(a.name));
+      expect({ key, pass: mine.some((a) => a.passed), fail: mine.some((a) => !a.passed) }).toEqual({
+        key,
+        pass: true,
+        fail: true,
+      });
+    });
+  }
+  it("every runner error code has a vector", () => {
+    const seen = new Set(verdicts.map((v) => v.error?.code).filter(Boolean));
+    expect(ERROR_CODES.filter((c) => !seen.has(c))).toEqual([]);
+  });
+  it("every catalog message is rendered by some vector", () => {
+    const texts = [
+      ...assertions.map((a) => a.message),
+      ...verdicts.map((v) => v.error?.message).filter((m): m is string => !!m),
+    ];
+    const missing = Object.entries(MESSAGES)
+      .filter(([code]) => !EXEMPT_MESSAGES.has(code))
+      .filter(([, template]) => !texts.some((t) => templateRegex(template).test(t)))
+      .map(([code]) => code);
+    expect(missing).toEqual([]);
+  });
+  it("load, fixture and verdict vectors all exist", () => {
+    for (const prefix of ["verdicts/", "runner/", "load/valid/", "load/invalid/", "fixtures/"]) {
+      expect(
+        outputs.some((o) => o.id.startsWith(prefix)),
+        prefix,
+      ).toBe(true);
+    }
+  });
+});

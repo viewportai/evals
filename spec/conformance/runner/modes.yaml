@@ -1,0 +1,346 @@
+description: replay, auto and rescore against existing fixtures; judges and the judgment cache; agent resolution
+vectors:
+  - name: replay runs the agent against the recorded exchanges and writes nothing
+    mode: replay
+    env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: ok, model_calls: 1 } }
+    fixture:
+      hash_from_case: true
+      runs: [ { exchanges: [], trajectory: { output: old, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual: 1
+                expected: 1
+                message: "model calls: 1"
+                name: model_calls
+                passed: true
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: replay of an imported trace without exchanges rescores it
+    mode: replay
+    env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: imported } }
+    fixture:
+      hash_from_case: true
+      runs: [ { trajectory: { output: imported, events: [ { type: model_call, model: m } ] } } ]
+    agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: auto with a fresh fixture replays and writes nothing
+    mode: auto
+    case: { id: v, input: x, expect: { output: ok } }
+    fixture:
+      hash_from_case: true
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: auto with a stale fixture records again
+    mode: auto
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:652dd511eb37bebfe9c4d91837efc27ed969ca8e476c92e2f9ceae00c015f440
+        id: v
+        runs:
+          - error: null
+            events:
+              - model_call
+            output: ok
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: true
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: replay outside CI tolerates a stale fixture
+    mode: replay
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: an unknown agent is an error naming what is registered
+    mode: live
+    case: { id: v, input: x, agent: billing, expect: { output: ok } }
+    agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.agent_not_found
+          message: 'unknown agent "billing"; registered: (none)'
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: record calls the judge and caches the judgment in the fixture
+    mode: record
+    case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes, threshold: 0.7 } } } }
+    judge: [ { passed: true, score: 0.9, reason: says sorry } ]
+    agent:
+      - { output: "Sorry about that.", events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        judgments:
+          sha256:81cf32d500cf25f5b5b13d17eda03754bbe8e820d365e42c4a4f299348a17d46:
+            judge: default
+            passed: true
+            reason: says sorry
+            score: 0.9
+        runs:
+          - error: null
+            events:
+              - model_call
+            output: Sorry about that.
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+                score: 0.9
+            passed: true
+            recorded: true
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: replay in CI uses the cached judgment and never calls the judge
+    mode: replay
+    env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes, threshold: 0.7 } } } }
+    judge: []
+    fixture:
+      hash_from_case: true
+      runs: [ { exchanges: [], trajectory: { output: x, events: [ { type: model_call, model: m } ] } } ]
+      cached_judgments: [ { judge: default, rubric: apologizes, threshold: 0.7, value: "Sorry about that.", passed: false, score: 0.4, reason: curt } ]
+    agent:
+      - { output: "Sorry about that.", events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - message: 'output: judge "default" failed (score 0.4 < 0.7): curt'
+                name: output
+                passed: false
+                score: 0.4
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1
+  - name: replay in CI with no cached judgment is judgment_missing
+    mode: replay
+    env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes } } } }
+    judge: [ { passed: true } ]
+    fixture:
+      hash_from_case: true
+      runs: [ { exchanges: [], trajectory: { output: x, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: "Sorry about that.", events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.judgment_missing
+          message: no cached judge verdict for default; run locally with --mode auto to record it
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: rescore outside CI calls the judge for a new rubric and caches it
+    mode: rescore
+    case: { id: v, input: x, expect: { output: { judge: { rubric: mentions the refund id } } } }
+    judge: [ { passed: false, score: 0.1, reason: no id } ]
+    fixture:
+      hash_from_case: true
+      runs: [ { trajectory: { output: "Sorry about that.", events: [ { type: model_call, model: m } ] } } ]
+    agent: []
+    expected:
+      calls: 0
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        judgments:
+          sha256:581a982f8df2a44a2defdab48f35f9b907a12ed767ff42d74990bccde2bb6e34:
+            judge: default
+            passed: false
+            reason: no id
+            score: 0.1
+        runs:
+          - error: null
+            events:
+              - model_call
+            output: Sorry about that.
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - message: 'output: judge "default" failed (score 0.1): no id'
+                name: output
+                passed: false
+                score: 0.1
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1

@@ -1,0 +1,33 @@
+{
+  "issues": [
+    {
+      "code": "range",
+      "column": 17,
+      "line": 4,
+      "message": "expected a fraction in (0, 1]; for a count of runs use min_passes",
+      "path": "pass_threshold",
+      "suggestion": "min_passes"
+    },
+    {
+      "code": "exclusive",
+      "column": 13,
+      "line": 5,
+      "message": "pass_threshold and min_passes cannot be used together",
+      "path": "min_passes"
+    },
+    {
+      "code": "minimum",
+      "column": 16,
+      "line": 7,
+      "message": "expected >= 0",
+      "path": "expect.model_calls"
+    },
+    {
+      "code": "type",
+      "column": 21,
+      "line": 8,
+      "message": "expected number, got object",
+      "path": "expect.budget.tokens"
+    }
+  ]
+}

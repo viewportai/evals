@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "code": "required",
+      "column": 5,
+      "line": 2,
+      "message": "missing required key \"id\"",
+      "path": "cases[0].id"
+    }
+  ]
+}

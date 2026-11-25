@@ -26,7 +26,10 @@
                 { "key": "gen_ai.request.model", "value": { "stringValue": "claude-sonnet-5-5" } },
                 { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "812" } },
                 { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "64" } },
-                { "key": "gen_ai.response.finish_reasons", "value": { "arrayValue": { "values": [{ "stringValue": "tool_use" }] } } }
+                {
+                  "key": "gen_ai.response.finish_reasons",
+                  "value": { "arrayValue": { "values": [{ "stringValue": "tool_use" }] } }
+                }
               ]
             },
             {
@@ -40,8 +43,16 @@
                 { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
                 { "key": "gen_ai.tool.name", "value": { "stringValue": "search_flights" } },
                 { "key": "gen_ai.tool.call.id", "value": { "stringValue": "toolu_01" } },
-                { "key": "gen_ai.tool.call.arguments", "value": { "stringValue": "{\"from\":\"JFK\",\"to\":\"LIS\",\"date\":\"2026-12-18\"}" } },
-                { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"flights\":[{\"id\":\"TP208\",\"price\":612},{\"id\":\"UA66\",\"price\":701}]}" } }
+                {
+                  "key": "gen_ai.tool.call.arguments",
+                  "value": { "stringValue": "{\"from\":\"JFK\",\"to\":\"LIS\",\"date\":\"2026-12-18\"}" }
+                },
+                {
+                  "key": "gen_ai.tool.call.result",
+                  "value": {
+                    "stringValue": "{\"flights\":[{\"id\":\"TP208\",\"price\":612},{\"id\":\"UA66\",\"price\":701}]}"
+                  }
+                }
               ]
             },
             {
@@ -69,7 +80,10 @@
                 { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
                 { "key": "gen_ai.tool.name", "value": { "stringValue": "hold_seat" } },
                 { "key": "gen_ai.tool.call.arguments", "value": { "stringValue": "{\"flight_id\":\"TP208\"}" } },
-                { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"hold_id\":\"H-77\",\"expires_in_min\":30}" } }
+                {
+                  "key": "gen_ai.tool.call.result",
+                  "value": { "stringValue": "{\"hold_id\":\"H-77\",\"expires_in_min\":30}" }
+                }
               ]
             },
             {
@@ -84,7 +98,12 @@
                 { "key": "gen_ai.request.model", "value": { "stringValue": "claude-sonnet-5-5" } },
                 { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "1120" } },
                 { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "71" } },
-                { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"I held a seat on TP208 (JFK to LIS, Dec 18) for $612. Hold H-77 expires in 30 minutes. Want me to book it?\"}]}]" } }
+                {
+                  "key": "gen_ai.output.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"I held a seat on TP208 (JFK to LIS, Dec 18) for $612. Hold H-77 expires in 30 minutes. Want me to book it?\"}]}]"
+                  }
+                }
               ]
             }
           ]

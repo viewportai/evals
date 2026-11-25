@@ -1,0 +1,190 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  caseLine,
+  combineReporters,
+  escapeData,
+  escapeProperty,
+  formatJsonReport,
+  formatJunit,
+  formatMarkdown,
+  githubReporter,
+  prettyReporter,
+  reporterFor,
+  statsLine,
+  useColor,
+} from "../../src/report/index.js";
+import { report, sink, stats, verdicts } from "./sample.js";
+
+const tmp = () => mkdtempSync(join(tmpdir(), "vpe-report-"));
+
+describe("pretty", () => {
+  it("prints verdicts, failures, stats and the summary", async () => {
+    const s = sink();
+    const r = prettyReporter({ out: s.out, color: false });
+    for (const v of verdicts) await r.onCaseDone?.(v);
+    await r.onRunEnd?.(report(verdicts, 2));
+    expect(s.text()).toBe(
+      [
+        "PASS refund-happy-path  3ms",
+        "FAIL refund-over-limit  12ms",
+        "  x tools.calls[0](issue_refund): args.amount: expected <= 100, got 142.5",
+        "    tools: lookup_order > issue_refund | 3 model calls | 955 tokens | $0.0041",
+        "FAIL flaky  3/5 passed (need 4)  3ms",
+        "  run 2 of 5:",
+        "    x output: missing R-1001",
+        "      tools: lookup_order > issue_refund | 3 model calls | 955 tokens | $0.0041",
+        "  run 4 of 5:",
+        "    x output: x",
+        "      tools: lookup_order > issue_refund | 3 model calls | 955 tokens | $0.0041",
+        "ERROR no-fixture  evals.fixture_missing: no fixture at evals/__fixtures__/no-fixture.fixture.json  3ms",
+        "SKIP later  upstream outage  3ms",
+        "XFAIL known  known: #31  3ms",
+        "XPASS fixed  passed, but marked xfail: known: #32  3ms",
+        "",
+        "recorded 2 runs: this called real models and spent tokens",
+        "1 passed, 2 failed, 1 error, 1 skipped, 1 xfailed, 1 xpassed (replay) in 0.04s",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("colors only on a TTY without NO_COLOR", () => {
+    expect(useColor({ write() {}, isTTY: true }, {})).toBe(true);
+    expect(useColor({ write() {}, isTTY: true }, { NO_COLOR: "1" })).toBe(false);
+    expect(useColor({ write() {} }, {})).toBe(false);
+    expect(useColor({ write() {} }, { FORCE_COLOR: "1" })).toBe(true);
+    const s = sink();
+    prettyReporter({ out: s.out, color: true }).onCaseDone?.(verdicts[0] as never);
+    expect(s.text()).toContain("\x1b[32mPASS\x1b[0m");
+  });
+
+  it("formats stats", () => {
+    expect(statsLine({ ...stats, tools: [], model_calls: 1, tokens: 1, cost_usd: null })).toBe(
+      "tools: (none) | 1 model call | 1 token | unpriced",
+    );
+  });
+});
+
+describe("json", () => {
+  it("drops trajectories and writes stable JSON", () => {
+    const text = formatJsonReport(report(verdicts.slice(0, 1)));
+    expect(text.endsWith("}\n")).toBe(true);
+    const parsed = JSON.parse(text);
+    expect(parsed.verdicts[0].runs[0].trajectory).toBeUndefined();
+    expect(Object.keys(parsed)).toEqual([
+      "$schema",
+      "counts",
+      "duration_ms",
+      "mode",
+      "ok",
+      "recorded",
+      "tool",
+      "verdicts",
+    ]);
+  });
+
+  it("writes to a file through reporterFor", async () => {
+    const path = join(tmp(), "out", "report.json");
+    await reporterFor(`json=${path}`).onRunEnd?.(report());
+    expect(JSON.parse(readFileSync(path, "utf8")).counts.fail).toBe(2);
+  });
+});
+
+describe("junit", () => {
+  it("renders suites per file with failures, errors and skips", () => {
+    const xml = formatJunit(report());
+    expect(xml).toContain(
+      '<testsuites name="viewport-evals" tests="7" failures="3" errors="1" skipped="2" time="0.040">',
+    );
+    expect(xml).toContain('<testcase classname="evals/refunds.yaml" name="refund-happy-path" time="0.003"/>');
+    expect(xml).toContain(
+      '<failure message="tools.calls[0](issue_refund): args.amount: expected &lt;= 100, got 142.5">',
+    );
+    expect(xml).toContain('<error type="evals.fixture_missing"');
+    expect(xml).toContain('<skipped message="expected failure: known: #31"/>');
+    expect(xml).toContain('<skipped message="upstream outage"/>');
+    expect(formatJunit(report([]))).toBe(
+      '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="viewport-evals" tests="0" failures="0" errors="0" skipped="0" time="0.040">\n</testsuites>\n',
+    );
+  });
+});
+
+describe("markdown", () => {
+  it("lists only non-passing cases", () => {
+    const md = formatMarkdown(report());
+    expect(md.split("\n").slice(0, 6)).toEqual([
+      "### Viewport Evals: 1 passed, 2 failed, 1 error, 1 skipped, 1 xfailed, 1 xpassed (replay) in 0.04s",
+      "",
+      "| Status | Case | Runs | Why |",
+      "|---|---|---|---|",
+      "| FAIL | `refund-over-limit` | 1 | tools.calls[0](issue_refund): args.amount: expected <= 100, got 142.5 |",
+      "| FAIL | `flaky` | 3/5 passed (need 4) | output: missing R-1001 |",
+    ]);
+    expect(md).toContain("<details><summary>FAIL `refund-over-limit` in `evals/refunds.yaml`</summary>");
+    expect(formatMarkdown(report(verdicts.slice(0, 1)))).toContain("All cases passed.");
+    expect(formatMarkdown(report([]))).toContain("No cases ran.");
+    expect(formatMarkdown(report(verdicts, 1))).toContain("> recorded 1 run: this called real models and spent tokens");
+  });
+
+  it("truncates to the limit", () => {
+    const md = formatMarkdown(report(), 600);
+    expect(md.length).toBeLessThanOrEqual(700);
+    expect(md).toMatch(/more cases? not shown/);
+  });
+});
+
+describe("github", () => {
+  it("annotates failing cases on their line and writes the step summary", async () => {
+    const dir = tmp();
+    const file = join(dir, "suite.yaml");
+    writeFileSync(file, "cases:\n  - id: a\n    input: x\n  - id: refund-over-limit\n    input: y\n");
+    const summary = join(dir, "summary.md");
+    const s = sink();
+    const r = githubReporter({ out: s.out, env: { GITHUB_STEP_SUMMARY: summary } });
+    for (const v of verdicts) await r.onCaseDone?.({ ...v, file });
+    await r.onRunEnd?.(report(verdicts, 1));
+    const lines = s.text().trim().split("\n");
+    expect(lines[0]).toBe(
+      `::error file=${escapeProperty(file)},line=4,title=viewport-evals%3A refund-over-limit::tools.calls[0](issue_refund): args.amount: expected <= 100, got 142.5`,
+    );
+    expect(lines.filter((l) => l.startsWith("::error"))).toHaveLength(4);
+    expect(lines.at(-1)).toBe(
+      "::warning title=viewport-evals::recorded 1 run: this called real models and spent tokens",
+    );
+    expect(readFileSync(summary, "utf8")).toContain("### Viewport Evals");
+  });
+
+  it("finds case lines and escapes commands", () => {
+    expect(caseLine("x.yaml", "solo", () => "# c\nid: solo\ninput: x\n")).toBe(2);
+    expect(caseLine("x.yaml", "solo", () => "input: x\n")).toBe(1);
+    expect(caseLine("x.yaml", "zz", () => "cases:\n  - id: a\n")).toBeUndefined();
+    expect(caseLine("missing.yaml", "a")).toBeUndefined();
+    expect(escapeData("50%\nnext")).toBe("50%25%0Anext");
+    expect(escapeProperty("a:b,c")).toBe("a%3Ab%2Cc");
+  });
+});
+
+describe("reporterFor", () => {
+  it("rejects unknown names with a hint", () => {
+    expect(() => reporterFor("jsn")).toThrow(/unknown reporter "jsn".*Did you mean "json"/);
+  });
+
+  it("combines reporters in order", async () => {
+    const seen: string[] = [];
+    const mk = (n: string) => ({
+      name: n,
+      onRunStart: () => void seen.push(`${n}:start`),
+      onCaseDone: () => void seen.push(`${n}:case`),
+      onRunEnd: () => void seen.push(`${n}:end`),
+    });
+    const c = combineReporters([mk("a"), mk("b"), { name: "c" }]);
+    await c.onRunStart({ mode: "replay", cases: 1, ci: false });
+    await c.onCaseDone(verdicts[0] as never);
+    await c.onRunEnd(report());
+    expect(c.name).toBe("a+b+c");
+    expect(seen).toEqual(["a:start", "b:start", "a:case", "b:case", "a:end", "b:end"]);
+  });
+});

@@ -1,0 +1,71 @@
+{
+  "cases": [
+    {
+      "expect": {
+        "budget": {
+          "cost_usd": 0.002,
+          "tokens": 500
+        },
+        "tools": {
+          "count": 0,
+          "not_called": [
+            "delete_account",
+            "escalate"
+          ]
+        },
+        "use": [
+          "conformance/pass",
+          {
+            "conformance/options": {
+              "message": "ok",
+              "pass": true
+            }
+          }
+        ]
+      },
+      "id": "greeting",
+      "input": "hello",
+      "retries": 1,
+      "tags": [
+        "full",
+        "budgets"
+      ]
+    },
+    {
+      "expect": {
+        "budget": {
+          "cost_usd": 0.002,
+          "tokens": 1500
+        },
+        "tools": {
+          "called": [
+            "lookup_order"
+          ],
+          "count": {
+            "max": 5
+          },
+          "not_called": [
+            "delete_account"
+          ]
+        },
+        "use": [
+          "conformance/pass"
+        ]
+      },
+      "id": "status",
+      "input": {
+        "context": {
+          "tier": "gold"
+        },
+        "turns": [
+          "hi",
+          "Where is A-1001?"
+        ]
+      },
+      "retries": 0,
+      "tags": [
+        "full"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "_comment": "Shared replay key vectors. Byte-identical copies live in ts/test/replay and python/tests/replay; both suites must produce exactly these strings and digests.",
+  "stable_json": [
+    {
+      "json": "[1.0, 1e21, 1e-7, -0, 123456789012345680000, 0.1, 1.5e300, 5e-324, 100, 1E+2, 0.000001, 12345678901234567890123, -1.25e-10, 9007199254740993, 1e400, 0.1e-6, 4.35, 1e20, 999999999999999999999]",
+      "stable": "[1,1e+21,1e-7,0,123456789012345680000,0.1,1.5e+300,5e-324,100,100,0.000001,1.2345678901234568e+22,-1.25e-10,9007199254740992,null,1e-7,4.35,100000000000000000000,1e+21]"
+    },
+    {
+      "json": "{\"b\":1,\"a\":{\"z\":[true,false,null],\"y\":\"\"},\"A\":\"x\"}",
+      "stable": "{\"A\":\"x\",\"a\":{\"y\":\"\",\"z\":[true,false,null]},\"b\":1}"
+    },
+    {
+      "json": "{\"\\ue000\":1,\"\\ud83d\\ude00\":2,\"a\":3,\"Z\":4,\"\\u00e9\":5}",
+      "stable": "{\"Z\":4,\"a\":3,\"\u00e9\":5,\"\ue000\":1,\"\ud83d\ude00\":2}"
+    },
+    {
+      "json": "[\"\\u0001\\n\\t\\\"\\\\/\", \"\\u2028\\u007f\", \"\\ud800\", \"caf\\u00e9 \\ud83d\\ude00\", \"<script>\"]",
+      "stable": "[\"\\u0001\\n\\t\\\"\\\\/\",\"\u2028\u007f\",\"\\ud800\",\"caf\u00e9 \ud83d\ude00\",\"<script>\"]"
+    },
+    {
+      "json": "{}",
+      "stable": "{}"
+    },
+    {
+      "json": "[]",
+      "stable": "[]"
+    }
+  ],
+  "keys": [
+    {
+      "name": "anthropic messages",
+      "method": "POST",
+      "url": "https://api.anthropic.com/v1/messages",
+      "body": "{\"model\":\"claude-x\",\"max_tokens\":256,\"metadata\":{\"user_id\":\"u-123\"},\"messages\":[{\"role\":\"user\",\"content\":\"Refund order 42\"}],\"stream\":true}",
+      "ignore": [],
+      "normalized": "{\"body\":{\"max_tokens\":256,\"messages\":[{\"content\":\"Refund order 42\",\"role\":\"user\"}],\"metadata\":{},\"model\":\"claude-x\",\"stream\":true},\"host\":\"api.anthropic.com\",\"method\":\"POST\",\"path\":\"/v1/messages\"}",
+      "key": "sha256:67dce73c0a49cb01707a1d5dece1071529f65301fc258b1fd23305972e0ac62c"
+    },
+    {
+      "name": "openai chat with volatile fields",
+      "method": "post",
+      "url": "https://API.OpenAI.com/v1/chat/completions",
+      "body": "{\"user\":\"abc\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"temperature\":0.2,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"model\":\"gpt-x\"}",
+      "ignore": [],
+      "normalized": "{\"body\":{\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"gpt-x\",\"stream\":true,\"temperature\":0.2},\"host\":\"api.openai.com\",\"method\":\"POST\",\"path\":\"/v1/chat/completions\"}",
+      "key": "sha256:04b8c4917177086ac8d0c8996a4d0d274a288e008e355cfbd5533cc7cb7e6a05"
+    },
+    {
+      "name": "secret masking and query redaction",
+      "method": "POST",
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/g:generateContent?key=AIzaSyA1234567890abcdefghijklmnopqrstuv&alt=sse",
+      "body": "{\"contents\":[{\"parts\":[{\"text\":\"my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz and Bearer abc.def.ghi123\"}]}],\"task\":\"task-abcdefghijklmnopqrstu\"}",
+      "ignore": [],
+      "normalized": "{\"body\":{\"contents\":[{\"parts\":[{\"text\":\"my key is [REDACTED] and Bearer [REDACTED]\"}]}],\"task\":\"task-abcdefghijklmnopqrstu\"},\"host\":\"generativelanguage.googleapis.com\",\"method\":\"POST\",\"path\":\"/v1beta/models/g:generateContent?key=[REDACTED]&alt=sse\"}",
+      "key": "sha256:a5571980c69c13993943c50cd3290d7c913e303ac79851ecb9a71598e54948d8"
+    },
+    {
+      "name": "user ignore paths",
+      "method": "POST",
+      "url": "https://api.openai.com/v1/responses",
+      "body": "{\"input\":[{\"id\":\"a1\",\"content\":\"x\"},{\"id\":\"a2\",\"content\":\"y\"}],\"request_id\":\"r-9\",\"n\":1.0}",
+      "ignore": ["request_id", "input.*.id"],
+      "normalized": "{\"body\":{\"input\":[{\"content\":\"x\"},{\"content\":\"y\"}],\"n\":1},\"host\":\"api.openai.com\",\"method\":\"POST\",\"path\":\"/v1/responses\"}",
+      "key": "sha256:2d3aa9e2a2b413d39c7b300511205cd5d615da8960be0e3b57c617716edb1f56"
+    },
+    {
+      "name": "no body",
+      "method": "GET",
+      "url": "https://api.openai.com/v1/models",
+      "body": null,
+      "ignore": [],
+      "normalized": "{\"body\":null,\"host\":\"api.openai.com\",\"method\":\"GET\",\"path\":\"/v1/models\"}",
+      "key": "sha256:d4c062a7919ad8b34102d20d0c5b9f680e1f2c9b08f1a3f1df19663320dfe95a"
+    },
+    {
+      "name": "non-JSON body",
+      "method": "POST",
+      "url": "https://api.openai.com/v1/audio",
+      "body": "plain text, not json",
+      "ignore": [],
+      "normalized": "{\"body\":\"plain text, not json\",\"host\":\"api.openai.com\",\"method\":\"POST\",\"path\":\"/v1/audio\"}",
+      "key": "sha256:ef743cb5add18972d2ec0fa3be51dabeed649e7749ad33f5e73dd2f7164319d7"
+    }
+  ]
+}

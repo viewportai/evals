@@ -3,7 +3,7 @@ trajectories:
   - output: done
     events:
       - { type: agent, id: a1, name: support }
-      - { type: tool_call, parent_id: a1, tool_name: search, args: { q: flights to LIS, limit: 5 }, result: { results: [{ id: TP208 }] } }
+      - { type: tool_call, parent_id: a1, tool_name: search, args: { q: flights to LIS, limit: 5 }, result: { results: [ { id: TP208 } ] } }
       - { type: tool_call, parent_id: a1, tool_name: s, args: { n: 1 }, result: 1 }
       - { type: tool_call, parent_id: a1, tool_name: s, args: { n: 2 }, result: 2 }
       - { type: agent, id: a2, name: billing }
@@ -12,36 +12,493 @@ trajectories:
       - { type: model_call, model: m, usage: { input_tokens: 1, output_tokens: 1 } }
 vectors:
   - name: args and result match
-    expect: { tools: { calls: [{ tool_name: search, args: { q: { contains: LIS }, limit: { lte: 10 } }, result: { jsonpath: { "$.results[0].id": TP208 } } }] } }
+    expect: { tools: { calls: [ { tool_name: search, args: { q: { contains: LIS }, limit: { lte: 10 } }, result: { jsonpath: { "$.results[0].id": TP208 } } } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched 1 of 1 calls
+              name: tools.calls[0](search)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: args mismatch on the only call
-    expect: { tools: { calls: [{ tool_name: search, args: { limit: { gt: 10 } } }] } }
+    expect: { tools: { calls: [ { tool_name: search, args: { limit: { gt: 10 } } } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "args.limit: expected > 10, got 5"
+              name: tools.calls[0](search)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: no call to the tool
-    expect: { tools: { calls: [{ tool_name: book }] } }
+    expect: { tools: { calls: [ { tool_name: book } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: no call to book
+              name: tools.calls[0](book)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: which all passes
-    expect: { tools: { calls: [{ tool_name: s, args: { n: { gte: 1 } }, which: all }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: { gte: 1 } }, which: all } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: 3 of 3 calls matched
+              name: tools.calls[0](s)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: which all reports the first failing call
-    expect: { tools: { calls: [{ tool_name: s, args: { n: 2 }, which: all }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: 2 }, which: all } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "call #1 of 3: args.n: expected 2, got 1"
+              name: tools.calls[0](s)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: which any reports the closest candidate
-    expect: { tools: { calls: [{ tool_name: s, args: { n: 9 } }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: 9 } } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "args.n: expected 9, got 1 (closest of 3 calls)"
+              name: tools.calls[0](s)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: which first and last
-    expect: { tools: { calls: [{ tool_name: s, args: { n: 1 }, which: first }, { tool_name: s, args: { n: 3 }, which: last }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: 1 }, which: first }, { tool_name: s, args: { n: 3 }, which: last } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched 1 of 1 calls
+              name: tools.calls[0](s)
+              passed: true
+            - message: matched 1 of 1 calls
+              name: tools.calls[1](s)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: which index passes
-    expect: { tools: { calls: [{ tool_name: s, args: { n: 2 }, which: 2 }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: 2 }, which: 2 } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched 1 of 1 calls
+              name: tools.calls[0](s)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: which index past the end
-    expect: { tools: { calls: [{ tool_name: s, which: 4 }] } }
+    expect: { tools: { calls: [ { tool_name: s, which: 4 } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "expected a call #4 to s; got 3"
+              name: tools.calls[0](s)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: count of matching calls
-    expect: { tools: { calls: [{ tool_name: s, args: { n: { gte: 2 } }, count: 2 }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: { gte: 2 } }, count: 2 } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2
+              expected: 2
+              message: "matching calls: 2"
+              name: tools.calls[0](s)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: count zero on an absent tool passes
-    expect: { tools: { calls: [{ tool_name: book, count: 0 }] } }
+    expect: { tools: { calls: [ { tool_name: book, count: 0 } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 0
+              expected: 0
+              message: "matching calls: 0"
+              name: tools.calls[0](book)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: count zero fails when a call matches
-    expect: { tools: { calls: [{ tool_name: s, args: { n: 1 }, count: 0 }] } }
+    expect: { tools: { calls: [ { tool_name: s, args: { n: 1 }, count: 0 } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1
+              expected: 0
+              message: expected exactly 0 matching calls to s; got 1
+              name: tools.calls[0](s)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: agent scope restricts candidates
-    expect: { tools: { calls: [{ tool_name: s, agent: billing, args: { n: 3 }, which: all }, { tool_name: s, agent: support, args: { n: 3 } }] } }
+    expect: { tools: { calls: [ { tool_name: s, agent: billing, args: { n: 3 }, which: all }, { tool_name: s, agent: support, args: { n: 3 } } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: 1 of 1 calls matched
+              name: tools.calls[0](s)
+              passed: true
+            - message: "args.n: expected 3, got 1 (closest of 2 calls)"
+              name: tools.calls[1](s)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: error true and error matcher on type and message
-    expect: { tools: { calls: [{ tool_name: lookup, error: true }, { tool_name: lookup, error: { type: NotFound, message: { contains: not found } } }] } }
+    expect: { tools: { calls: [ { tool_name: lookup, error: true }, { tool_name: lookup, error: { type: NotFound, message: { contains: not found } } } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched 1 of 1 calls
+              name: tools.calls[0](lookup)
+              passed: true
+            - message: matched 1 of 1 calls
+              name: tools.calls[1](lookup)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: pass
+      tags: []
+      total: 1
   - name: error false fails on a failed call
-    expect: { tools: { calls: [{ tool_name: lookup, error: false }] } }
+    expect: { tools: { calls: [ { tool_name: lookup, error: false } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "error: expected success, got NotFound: order Z not found"
+              name: tools.calls[0](lookup)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: error matcher fails on a successful call
-    expect: { tools: { calls: [{ tool_name: search, error: { message: { contains: x } } }] } }
+    expect: { tools: { calls: [ { tool_name: search, error: { message: { contains: x } } } ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "error: expected the call to fail"
+              name: tools.calls[0](search)
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1
   - name: no_errors lists failures
     expect: { tools: { no_errors: true } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "tool errors: lookup: NotFound: order Z not found"
+              name: tools.no_errors
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools:
+              - search
+              - s
+              - s
+              - s
+              - lookup
+      status: fail
+      tags: []
+      total: 1

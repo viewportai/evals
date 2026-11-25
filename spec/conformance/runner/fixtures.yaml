@@ -5,28 +5,116 @@ vectors:
     env: { CI: "true" }
     case: { id: v, input: x, expect: { output: ok } }
     agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.fixture_missing
+          message: no fixture at conformance/__fixtures__/v.fixture.json; record one with --mode record (or run locally in auto mode)
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
   - name: rescore with no fixture is an error
     mode: rescore
     case: { id: v, input: x, expect: { output: ok } }
     agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.fixture_missing
+          message: no fixture at conformance/__fixtures__/v.fixture.json; record one with --mode record (or run locally in auto mode)
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
   - name: auto records a missing fixture
     mode: auto
     case: { id: v, input: x, expect: { output: ok } }
     agent:
-      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - error: null
+            events:
+              - model_call
+            output: ok
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: true
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
   - name: stale fixture when the input changed
     mode: rescore
     env: { CI: "true" }
     case: { id: v, input: changed, expect: { output: ok } }
     fixture:
       case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-      runs: [{ trajectory: { output: ok, events: [{ type: model_call, model: m }] } }]
+      runs: [ { trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
     agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.fixture_stale
+          message: fixture is stale (the case input, agent or runs changed); re-record with --rerecord
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
   - name: fewer recorded runs than runs is stale
     mode: rescore
     env: { CI: "true" }
     case: { id: v, input: x, runs: 3, expect: { output: ok } }
     fixture:
       hash_from_case: true
-      runs: [{ trajectory: { output: ok, events: [{ type: model_call, model: m }] } }]
+      runs: [ { trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
     agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.fixture_stale
+          message: fixture is stale (1 recorded run, case asks for 3); re-record with --rerecord
+        id: v
+        passes: 0
+        required: 3
+        runs: []
+        status: error
+        tags: []
+        total: 3

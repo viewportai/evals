@@ -29,7 +29,11 @@ export default defineConfig({
       const polite = !/\b(stupid|no idea|whatever)\b/.test(text);
       const specific = /[A-Z]-\d{4}|\$\d/.test(String(value));
       const score = (polite ? 0.5 : 0) + (specific ? 0.5 : 0);
-      return { pass: score >= 0.5, score, reason: `${spec.rubric.slice(0, 40)}...: polite=${polite}, specific=${specific}` };
+      return {
+        pass: score >= 0.5,
+        score,
+        reason: `${spec.rubric.slice(0, 40)}...: polite=${polite}, specific=${specific}`,
+      };
     },
   },
 

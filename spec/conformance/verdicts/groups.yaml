@@ -1,0 +1,596 @@
+description: SequenceExpect over every stream (approvals, skills, agents, handoffs), plus tools.only, tools.last, no_errors and token budgets
+trajectories:
+  - output: done
+    events:
+      - { type: agent, id: a0, name: triage }
+      - { type: model_call, parent_id: a0, model: m, usage: { input_tokens: 100, output_tokens: 20 } }
+      - { type: handoff, parent_id: a0, from_agent: triage, to_agent: support }
+      - { type: agent, id: a1, name: support }
+      - { type: skill_load, parent_id: a1, skill: refunds, tokens: 300 }
+      - { type: skill_load, parent_id: a1, skill: admin, tokens: 50, status: rejected }
+      - { type: tool_call, parent_id: a1, tool_name: lookup_order, args: { order_id: A-1 }, result: { total: 5 } }
+      - { type: approval, parent_id: a1, tool_name: issue_refund, decision: allow }
+      - { type: tool_call, parent_id: a1, tool_name: issue_refund, args: { order_id: A-1 }, result: { refund_id: R-1 } }
+      - { type: handoff, parent_id: a1, from_agent: support, to_agent: billing }
+      - { type: agent, id: a2, name: billing }
+      - { type: model_call, parent_id: a2, model: m, usage: { input_tokens: 50, output_tokens: 10 } }
+vectors:
+  - name: approvals called and not_called pass, a policy allow reads as approved
+    expect: { approvals: { called: [ issue_refund ], not_called: [ delete_account ], status: { issue_refund: approved } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - issue_refund
+              expected:
+                - issue_refund
+              message: "all present: issue_refund"
+              name: approvals.called
+              passed: true
+            - actual:
+                - issue_refund
+              expected:
+                - delete_account
+              message: "none present: delete_account"
+              name: approvals.not_called
+              passed: true
+            - actual:
+                - approved
+              expected: approved
+              message: "issue_refund: approved"
+              name: approvals.status.issue_refund
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: approvals called and not_called fail
+    expect: { approvals: { called: [ delete_account ], not_called: [ issue_refund ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - issue_refund
+              expected:
+                - delete_account
+              message: missing delete_account; sequence was issue_refund
+              name: approvals.called
+              passed: false
+            - actual:
+                - issue_refund
+              expected:
+                - issue_refund
+              message: "present: issue_refund; sequence was issue_refund"
+              name: approvals.not_called
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: approvals list shorthand
+    expect: { approvals: [ issue_refund ] }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - issue_refund
+              expected:
+                - issue_refund
+              message: "all present: issue_refund"
+              name: approvals.called
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: skills count only loaded skills
+    expect: { skills: { called: [ refunds ], not_called: [ admin ], exactly: [ refunds ], tokens: 300 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - refunds
+              expected:
+                - refunds
+              message: "all present: refunds"
+              name: skills.called
+              passed: true
+            - actual:
+                - refunds
+              expected:
+                - admin
+              message: "none present: admin"
+              name: skills.not_called
+              passed: true
+            - actual:
+                - refunds
+              expected:
+                - refunds
+              message: sequence is refunds
+              name: skills.exactly
+              passed: true
+              score: 1
+            - actual: 300
+              expected: 300
+              message: 300 tokens <= 300 tokens
+              name: skills.tokens
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: skills fail on a rejected load and the token budget
+    expect: { skills: { called: [ admin ], not_called: [ refunds ], tokens: 299 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - refunds
+              expected:
+                - admin
+              message: missing admin; sequence was refunds
+              name: skills.called
+              passed: false
+            - actual:
+                - refunds
+              expected:
+                - refunds
+              message: "present: refunds; sequence was refunds"
+              name: skills.not_called
+              passed: false
+            - actual: 300
+              expected: 299
+              message: 300 tokens exceeds budget 299 tokens
+              name: skills.tokens
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: agents called, exactly, first and last pass
+    expect: { agents: { called: [ support ], exactly: [ triage, support, billing ], first: triage, last: billing } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - triage
+                - support
+                - billing
+              expected:
+                - support
+              message: "all present: support"
+              name: agents.called
+              passed: true
+            - actual:
+                - triage
+                - support
+                - billing
+              expected:
+                - triage
+                - support
+                - billing
+              message: sequence is triage > support > billing
+              name: agents.exactly
+              passed: true
+              score: 1
+            - actual: triage
+              expected: triage
+              message: first is triage
+              name: agents.first
+              passed: true
+            - actual: billing
+              expected: billing
+              message: last is billing
+              name: agents.last
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: agents called and exactly fail
+    expect: { agents: { called: [ escalations ], exactly: [ triage, billing ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - triage
+                - support
+                - billing
+              expected:
+                - escalations
+              message: missing escalations; sequence was triage > support > billing
+              name: agents.called
+              passed: false
+            - actual:
+                - triage
+                - support
+                - billing
+              expected:
+                - triage
+                - billing
+              message: expected exactly triage > billing; got triage > support > billing
+              name: agents.exactly
+              passed: false
+              score: 0.8
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: handoffs by target pass
+    expect: { handoffs: { called: [ billing ], exactly: [ support, billing ], count: 2 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - support
+                - billing
+              expected:
+                - billing
+              message: "all present: billing"
+              name: handoffs.called
+              passed: true
+            - actual:
+                - support
+                - billing
+              expected:
+                - support
+                - billing
+              message: sequence is support > billing
+              name: handoffs.exactly
+              passed: true
+              score: 1
+            - actual: 2
+              expected: 2
+              message: "handoffs: 2"
+              name: handoffs.count
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: handoffs fail
+    expect: { handoffs: { called: [ triage ], exactly: [ billing ], counts: { support: 2 } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - support
+                - billing
+              expected:
+                - triage
+              message: missing triage; sequence was support > billing
+              name: handoffs.called
+              passed: false
+            - actual:
+                - support
+                - billing
+              expected:
+                - billing
+              message: expected exactly billing; got support > billing
+              name: handoffs.exactly
+              passed: false
+              score: 0.6667
+            - actual: 1
+              expected: 2
+              message: expected support exactly 2 times; got 1
+              name: handoffs.counts.support
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: tools only and last pass, no_errors passes
+    expect: { tools: { only: [ lookup_order, issue_refund, escalate ], last: issue_refund, no_errors: true } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - lookup_order
+                - issue_refund
+              expected:
+                - lookup_order
+                - issue_refund
+                - escalate
+              message: all within lookup_order, issue_refund, escalate
+              name: tools.only
+              passed: true
+            - actual: issue_refund
+              expected: issue_refund
+              message: last is issue_refund
+              name: tools.last
+              passed: true
+            - message: no tool errors
+              name: tools.no_errors
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: tools last fails
+    expect: { tools: { last: lookup_order } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: issue_refund
+              expected: lookup_order
+              message: expected last lookup_order; got issue_refund
+              name: tools.last
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: token budgets fail on input and output
+    expect: { budget: { input_tokens: 149, output_tokens: 29 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 150
+              expected: 149
+              message: 150 tokens exceeds budget 149 tokens
+              name: budget.input_tokens
+              passed: false
+            - actual: 30
+              expected: 29
+              message: 30 tokens exceeds budget 29 tokens
+              name: budget.output_tokens
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: token budgets pass on input and output
+    expect: { budget: { input_tokens: 150, output_tokens: 30 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 150
+              expected: 150
+              message: 150 tokens <= 150 tokens
+              name: budget.input_tokens
+              passed: true
+            - actual: 30
+              expected: 30
+              message: 30 tokens <= 30 tokens
+              name: budget.output_tokens
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+  - name: agents within passes and fails per scope
+    expect: { agents: { within: { support: { tools: { exactly: [ lookup_order, issue_refund ] }, model_calls: 0 }, billing: { tools: { count: 1 } } } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 0
+              expected: 1
+              message: expected exactly 1 tool calls; got 0
+              name: agents.within.billing.tools.count
+              passed: false
+            - actual:
+                - lookup_order
+                - issue_refund
+              expected:
+                - lookup_order
+                - issue_refund
+              message: sequence is lookup_order > issue_refund
+              name: agents.within.support.tools.exactly
+              passed: true
+              score: 1
+            - actual: 0
+              expected: 0
+              message: "model calls: 0"
+              name: agents.within.support.model_calls
+              passed: true
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1
+  - name: a plugin that returns false without a message reads failed
+    expect: { use: [ conformance/fail ] }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: failed
+              name: use:conformance/fail
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 2
+            tokens: 180
+            tools:
+              - lookup_order
+              - issue_refund
+      status: fail
+      tags: []
+      total: 1

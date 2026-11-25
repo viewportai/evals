@@ -1,31 +1,22 @@
 {
   "name": "@viewportai/evals",
   "version": "0.1.0",
-  "description": "Viewport Evals: declarative YAML tests for AI agent trajectories. Assert on tools, ordering, arguments, round trips, token and cost budgets, and final output.",
+  "description": "Viewport Evals: trajectory tests for AI agents. Record model traffic once, replay it offline, and assert on tools, arguments, round trips, cost and output. Works with any agent stack.",
+  "license": "Apache-2.0",
   "type": "module",
-  "license": "UNLICENSED",
-  "private": true,
+  "sideEffects": [
+    "./dist/vitest/setup.js"
+  ],
   "engines": {
     "node": ">=22"
   },
-  "bin": {
-    "viewport-evals": "dist/bin.js"
+  "homepage": "https://docs.getviewport.com/evals",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/viewportai/evals.git",
+    "directory": "ts"
   },
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./package.json": "./package.json",
-    "./schema/case.schema.json": "./schema/case.schema.json"
-  },
-  "files": [
-    "dist",
-    "schema",
-    "README.md"
-  ],
+  "bugs": "https://github.com/viewportai/evals/issues",
   "keywords": [
     "ai",
     "agents",
@@ -33,32 +24,132 @@
     "testing",
     "trajectory",
     "llm",
-    "tool-use"
+    "tool-use",
+    "vitest",
+    "replay"
+  ],
+  "bin": {
+    "viewport-evals": "./dist/cli/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vitest": {
+      "types": "./dist/vitest/setup.d.ts",
+      "default": "./dist/vitest/setup.js"
+    },
+    "./vitest/cases": {
+      "types": "./dist/vitest/cases.d.ts",
+      "default": "./dist/vitest/cases.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
+    "./ai-sdk": {
+      "types": "./dist/ai-sdk/index.d.ts",
+      "default": "./dist/ai-sdk/index.js"
+    },
+    "./claude-agent-sdk": {
+      "types": "./dist/claude-agent-sdk/index.d.ts",
+      "default": "./dist/claude-agent-sdk/index.js"
+    },
+    "./openai-agents": {
+      "types": "./dist/openai-agents/index.d.ts",
+      "default": "./dist/openai-agents/index.js"
+    },
+    "./langgraph": {
+      "types": "./dist/langgraph/index.d.ts",
+      "default": "./dist/langgraph/index.js"
+    },
+    "./anthropic": {
+      "types": "./dist/anthropic/index.d.ts",
+      "default": "./dist/anthropic/index.js"
+    },
+    "./openai": {
+      "types": "./dist/openai/index.d.ts",
+      "default": "./dist/openai/index.js"
+    },
+    "./otel": {
+      "types": "./dist/otel/index.d.ts",
+      "default": "./dist/otel/index.js"
+    },
+    "./schemas/*": "./schemas/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schemas",
+    "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/gen-schema.mjs",
-    "schema": "node scripts/gen-schema.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "examples": "node dist/bin.js run \"../examples/ts/toy-agent/cases/**/*.yaml\" --config ../examples/ts/toy-agent/viewport-evals.config.mjs"
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
-    "ajv": "^8.20.0",
+    "@viewportai/core": "^0.1.0",
+    "jiti": "^2.6.1",
     "tinyglobby": "^0.2.17",
     "undici": "^7.30.2",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
+    "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@ai-sdk/provider": "4.0.39",
+    "@anthropic-ai/claude-agent-sdk": "0.3.332",
+    "@anthropic-ai/sdk": "1.14.0",
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@langchain/core": "1.5.1",
+    "@langchain/langgraph": "1.7.5",
+    "@openai/agents": "0.22.0",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/sdk-trace-base": "2.12.0",
     "@types/node": "^22.20.7",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.7"
+    "@vitest/coverage-v8": "5.1.2",
+    "ai": "7.0.181",
+    "openai": "7.64.0",
+    "publint": "^0.3.25",
+    "tsup": "9.0.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
   },
-  "homepage": "https://getviewport.com",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/viewportai/evals.git"
+  "peerDependencies": {
+    "@anthropic-ai/claude-agent-sdk": ">=0.3.0",
+    "@anthropic-ai/sdk": ">=1.0.0",
+    "@langchain/core": ">=1.0.0",
+    "@openai/agents": ">=0.20.0",
+    "@opentelemetry/api": ">=1.9.0",
+    "ai": ">=6.0.0",
+    "openai": ">=6.0.0",
+    "vitest": ">=5.0.0"
   },
-  "productName": "Viewport Evals"
+  "peerDependenciesMeta": {
+    "ai": {
+      "optional": true
+    },
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "@langchain/core": {
+      "optional": true
+    },
+    "@anthropic-ai/claude-agent-sdk": {
+      "optional": true
+    },
+    "@openai/agents": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  }
 }

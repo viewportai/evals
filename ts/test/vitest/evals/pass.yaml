@@ -1,0 +1,3 @@
+input: hello
+allow_empty: true
+expect: { output: { contains: hello } }

@@ -4,75 +4,490 @@ vectors:
     mode: live
     case: { id: v, input: x, runs: 5, min_passes: 2, expect: { output: ok } }
     agent:
-      - { output: ok, events: [{ type: model_call, model: m }] }
-      - { output: ok, events: [{ type: model_call, model: m }] }
-      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 2
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 2
+        required: 2
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 5
   - name: live stops early once passing is impossible
     mode: live
     case: { id: v, input: x, runs: 3, pass_threshold: 1, expect: { output: ok } }
     agent:
-      - { output: nope, events: [{ type: model_call, model: m }] }
-      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: nope, events: [ { type: model_call, model: m } ] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 3
+        runs:
+          - assertions:
+              - message: 'output: expected "ok", got "nope"'
+                name: output
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 3
   - name: record runs every repetition and writes the fixture
     mode: record
     case: { id: v, input: x, runs: 3, pass_threshold: 0.6, expect: { output: ok } }
     agent:
-      - { output: ok, events: [{ type: model_call, model: m }] }
-      - { output: nope, events: [{ type: model_call, model: m }] }
-      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+      - { output: nope, events: [ { type: model_call, model: m } ] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 3
+      fixture:
+        case_hash: sha256:80dc346a446620214f9ebaf2aa8ec6bac15034a8e636a1e223847a4b44ad15e5
+        id: v
+        runs:
+          - error: null
+            events:
+              - model_call
+            output: ok
+          - error: null
+            events:
+              - model_call
+            output: nope
+          - error: null
+            events:
+              - model_call
+            output: ok
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 2
+        required: 2
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: true
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+          - assertions:
+              - message: 'output: expected "ok", got "nope"'
+                name: output
+                passed: false
+            passed: false
+            recorded: true
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: true
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 3
   - name: pass_threshold fraction rounds up
     mode: rescore
     case: { id: v, input: x, runs: 3, pass_threshold: 0.5, expect: { output: ok } }
     fixture:
       runs:
-        - { trajectory: { output: ok, events: [{ type: model_call, model: m }] } }
-        - { trajectory: { output: no, events: [{ type: model_call, model: m }] } }
-        - { trajectory: { output: no, events: [{ type: model_call, model: m }] } }
+        - { trajectory: { output: ok, events: [ { type: model_call, model: m } ] } }
+        - { trajectory: { output: no, events: [ { type: model_call, model: m } ] } }
+        - { trajectory: { output: no, events: [ { type: model_call, model: m } ] } }
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 2
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+          - assertions:
+              - message: 'output: expected "ok", got "no"'
+                name: output
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+          - assertions:
+              - message: 'output: expected "ok", got "no"'
+                name: output
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 3
   - name: retries absorb crashes but never failed assertions
     mode: live
     case: { id: v, input: x, retries: 2, expect: { output: ok } }
     agent:
       - { crash: { type: RateLimitError, message: "429 Too Many Requests" } }
-      - { output: wrong, events: [{ type: model_call, model: m }] }
+      - { output: wrong, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 2
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - message: 'output: expected "ok", got "wrong"'
+                name: output
+                passed: false
+            passed: false
+            recorded: false
+            retries: 1
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1
   - name: retries exhausted reports the last crash
     mode: live
     case: { id: v, input: x, retries: 1, expect: { output: ok } }
     agent:
       - { crash: { type: RateLimitError, message: "429" } }
       - { crash: { type: RateLimitError, message: "429 again" } }
+    expected:
+      calls: 2
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  message: 429 again
+                  type: RateLimitError
+                expected: false
+                message: "agent failed: RateLimitError: 429 again"
+                name: error
+                passed: false
+            passed: false
+            recorded: false
+            retries: 1
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1
   - name: a case expecting an error is never retried
     mode: live
     case: { id: v, input: x, retries: 3, allow_empty: true, expect: { error: { type: ValueError } } }
     agent:
       - { crash: { type: ValueError, message: bad input } }
-  - name: nothing captured is an error unless allow_empty
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  message: bad input
+                  type: ValueError
+                message: "failed as expected: ValueError: bad input"
+                name: error
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: nothing captured is an error when the case reads the trajectory
+    mode: live
+    case: { id: v, input: x, expect: { tools: { not_called: [ delete_account ] } } }
+    agent:
+      - { output: ok, events: [] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.nothing_captured
+          message: no model calls were captured; is an adapter installed for your stack?
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: an output-only case needs no capture
     mode: live
     case: { id: v, input: x, expect: { output: ok } }
     agent:
       - { output: ok, events: [] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
   - name: allow_empty accepts a run with no model call
     mode: live
-    case: { id: v, input: x, allow_empty: true, expect: { output: ok } }
+    case: { id: v, input: x, allow_empty: true, expect: { tools: { not_called: [ delete_account ] } } }
     agent:
       - { output: ok, events: [] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual: []
+                expected:
+                  - delete_account
+                message: "none present: delete_account"
+                name: tools.not_called
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
   - name: skip with a reason
     mode: live
     case: { id: v, input: x, skip: upstream outage, expect: { output: ok } }
     agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        reason: upstream outage
+        required: 0
+        runs: []
+        status: skip
+        tags: []
+        total: 1
   - name: xfail that fails
     mode: live
     case: { id: v, input: x, xfail: "known bug #31", expect: { output: ok } }
     agent:
-      - { output: nope, events: [{ type: model_call, model: m }] }
+      - { output: nope, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        reason: "known bug #31"
+        required: 1
+        runs:
+          - assertions:
+              - message: 'output: expected "ok", got "nope"'
+                name: output
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: xfail
+        tags: []
+        total: 1
   - name: xfail that passes is xpass
     mode: live
     case: { id: v, input: x, xfail: true, expect: { output: ok } }
     agent:
-      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: xpass
+        tags: []
+        total: 1
   - name: multi-turn merges turns and stops at a crash
     mode: live
-    case: { id: v, input: { turns: [hi, "order A-1", thanks] }, expect: { model_calls: 3 } }
+    case: { id: v, input: { turns: [ hi, "order A-1", thanks ] }, expect: { model_calls: 3 } }
     agent:
-      - { output: hello, events: [{ type: model_call, model: m }] }
-      - { output: found it, events: [{ type: model_call, model: m }] }
+      - { output: hello, events: [ { type: model_call, model: m } ] }
+      - { output: found it, events: [ { type: model_call, model: m } ] }
       - { crash: { type: TimeoutError, message: timed out } }
+    expected:
+      calls: 3
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  message: timed out
+                  type: TimeoutError
+                expected: false
+                message: "agent failed: TimeoutError: timed out"
+                name: error
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 2
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1

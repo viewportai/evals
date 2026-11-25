@@ -1,0 +1,119 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/fixture/v1.json",
+  "case_hash": "sha256:4f1c0000000000000000000000000000000000000000000000000000000000aa",
+  "id": "refund-happy-path",
+  "judgments": {
+    "sha256:aa": {
+      "judge": "default",
+      "passed": true,
+      "reason": "polite",
+      "score": 0.9
+    }
+  },
+  "recorded_at": "2026-11-25T10:37:00.123Z",
+  "recorder": {
+    "language": "python",
+    "package": "viewport-evals",
+    "version": "0.1.0"
+  },
+  "runs": [
+    {
+      "exchanges": [
+        {
+          "host": "api.anthropic.com",
+          "key": "sha256:9b00000000000000000000000000000000000000000000000000000000000001",
+          "method": "POST",
+          "path": "/v1/messages",
+          "request": {
+            "max_tokens": 1024,
+            "messages": [
+              {
+                "content": "My order A-1001 arrived damaged. Crème brûlée? 😀   line \"quoted\" \\ back \t tab",
+                "role": "user"
+              }
+            ],
+            "model": "claude-sonnet-4-6",
+            "temperature": 0.7
+          },
+          "response": {
+            "headers": {
+              "content-type": "text/event-stream"
+            },
+            "sse": [
+              {
+                "data": "{\"type\":\"message_start\"}",
+                "event": "message_start"
+              },
+              {
+                "data": "{\"type\":\"message_stop\"}",
+                "event": "message_stop"
+              }
+            ],
+            "status": 200
+          }
+        }
+      ],
+      "trajectory": {
+        "$schema": "https://getviewport.com/schemas/trajectory/v1.json",
+        "events": [
+          {
+            "id": "evt_1",
+            "latency_ms": 910,
+            "model": "claude-sonnet-4-6",
+            "type": "model_call",
+            "usage": {
+              "cache_read_tokens": 600,
+              "cost_usd": 0.0034,
+              "input_tokens": 812,
+              "output_tokens": 64
+            }
+          },
+          {
+            "args": {
+              "amount": 42.5,
+              "huge": 1e+21,
+              "max_int": 9007199254740991,
+              "neg": -3.25,
+              "order_id": "A-1001",
+              "sum": 0.30000000000000004,
+              "tiny": 1e-7
+            },
+            "id": "evt_2",
+            "result": {
+              "nested": [
+                [],
+                {},
+                [
+                  1,
+                  [
+                    2
+                  ]
+                ]
+              ],
+              "note": null,
+              "ok": true,
+              "refund_id": "R-1001"
+            },
+            "tool_name": "issue_refund",
+            "type": "tool_call"
+          },
+          {
+            "": "empty",
+            "A": "upper",
+            "a": "lower",
+            "id": "evt_3",
+            "type": "guardrail",
+            "z": 1,
+            "ﬁ": "bmp",
+            "😀": "astral"
+          }
+        ],
+        "id": "trj_01JDQ7",
+        "input": "My order A-1001 arrived damaged.",
+        "latency_ms": 1840.5,
+        "output": "Refund R-1001 issued for $42.50.",
+        "started_at": "2026-11-25T10:37:00.123Z"
+      }
+    }
+  ]
+}

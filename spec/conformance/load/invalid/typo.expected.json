@@ -1,0 +1,27 @@
+{
+  "issues": [
+    {
+      "code": "unknown_key",
+      "column": 5,
+      "line": 5,
+      "message": "unknown key",
+      "path": "expect.tools.not_caled",
+      "suggestion": "not_called"
+    },
+    {
+      "code": "unknown_key",
+      "column": 9,
+      "line": 7,
+      "message": "unknown key",
+      "path": "expect.tools.calls[0].name",
+      "suggestion": "tool_name"
+    },
+    {
+      "code": "required",
+      "column": 9,
+      "line": 7,
+      "message": "missing required key \"tool_name\"",
+      "path": "expect.tools.calls[0].tool_name"
+    }
+  ]
+}
