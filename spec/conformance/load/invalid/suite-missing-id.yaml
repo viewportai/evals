@@ -1,0 +1,9 @@
+cases:
+  - input: hi
+    expect: { tools: [a] }
+  - id: dup
+    input: hi
+    expect: {}
+  - id: dup
+    input: hi
+    expect: {}

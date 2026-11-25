@@ -1,0 +1,8 @@
+id: thresholds
+input: hi
+runs: 3
+pass_threshold: 4
+min_passes: 2
+expect:
+  model_calls: -1
+  budget: { tokens: { max: 5 } }

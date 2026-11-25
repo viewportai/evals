@@ -1,0 +1,39 @@
+description: model_calls ranges, token / cost / latency budgets, pricing rules
+prices: { test-model: { input: 1, output: 5, cache_read: 0.1 } }
+trajectories:
+  - latency_ms: 1200
+    events:
+      - { type: model_call, model: test-model, usage: { input_tokens: 100, output_tokens: 20 } }
+      - { type: model_call, model: test-model, usage: { input_tokens: 200, output_tokens: 30 } }
+      - { type: model_call, model: test-model, usage: { input_tokens: 300, output_tokens: 40 } }
+vectors:
+  - name: model_calls exact
+    expect: { model_calls: 3 }
+  - name: model_calls range fails
+    expect: { model_calls: { max: 2 } }
+  - name: model_calls min and max
+    expect: { model_calls: { min: 1, max: 5 } }
+  - name: budgets within limits
+    expect: { budget: { tokens: 690, input_tokens: 600, output_tokens: 90, cost_usd: 0.0011, latency_ms: 1200 } }
+  - name: budgets over limits keep schema order
+    expect: { budget: { cost_usd: 0.001, latency_ms: 1000, tokens: 500 } }
+  - name: reported cost wins over the price table
+    trajectories: [{ events: [{ type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10, cost_usd: 0.5 } }] }]
+    expect: { budget: { cost_usd: 0.4 } }
+  - name: unpriced model fails clearly
+    trajectories: [{ events: [{ type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10 } }] }]
+    expect: { budget: { cost_usd: 1 } }
+  - name: cache reads are part of input_tokens and priced separately
+    trajectories: [{ events: [{ type: model_call, model: test-model, usage: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 800 } }] }]
+    expect: { budget: { cost_usd: 0.00078, input_tokens: 1000 } }
+  - name: provider prefix and longest prefix price lookup
+    trajectories: [{ events: [{ type: model_call, model: openrouter/test-model-2026-01, usage: { input_tokens: 1000000, output_tokens: 0 } }] }]
+    expect: { budget: { cost_usd: 1 } }
+  - name: latency falls back to summed top-level event latency
+    trajectories: [{ events: [{ type: model_call, model: test-model, latency_ms: 400, usage: { input_tokens: 1, output_tokens: 1 } }, { type: model_call, model: test-model, latency_ms: 700, usage: { input_tokens: 1, output_tokens: 1 } }] }]
+    expect: { budget: { latency_ms: 1000 } }
+  - name: missing usage counts as zero tokens
+    trajectories: [{ events: [{ type: model_call, model: test-model }] }]
+    expect: { budget: { tokens: 0 }, model_calls: 1 }
+  - name: budget placeholder is unfilled
+    expect: { budget: { tokens: ~ } }

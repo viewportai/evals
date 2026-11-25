@@ -1,0 +1,7 @@
+id: typo
+input: hi
+expect:
+  tools:
+    not_caled: [delete_account]
+    calls:
+      - name: issue_refund

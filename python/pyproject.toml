@@ -1,0 +1,93 @@
+[project]
+name = "viewport-evals"
+version = "0.1.0"
+description = "Viewport Evals: declarative trajectory tests for AI agents. Record once, replay offline, assert on tools, arguments, round trips, cost and output."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [{ name = "Viewport" }]
+keywords = ["ai", "agents", "evals", "testing", "trajectory", "llm", "pytest"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: Pytest",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+]
+dependencies = ["viewport-core>=0.1.0", "pydantic>=2.7", "httpx>=0.27"]
+
+[project.optional-dependencies]
+langgraph = ["langchain-core>=1.8", "langgraph>=1.2"]
+openai-agents = ["openai-agents>=0.26"]
+claude-agent-sdk = ["claude-agent-sdk>=0.2.189"]
+pydantic-ai = ["pydantic-ai-slim>=2.74"]
+anthropic = ["anthropic>=2.14"]
+openai = ["openai>=3.59"]
+otel = ["opentelemetry-api>=1.45", "opentelemetry-sdk>=1.45"]
+
+[project.scripts]
+viewport-evals = "viewportai.evals.cli:main"
+
+[project.entry-points.pytest11]
+viewport_evals = "viewportai.evals.pytest_plugin"
+
+[project.urls]
+Homepage = "https://getviewport.com"
+Documentation = "https://docs.getviewport.com/test"
+Repository = "https://github.com/viewportai/test"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/viewportai"]
+
+[tool.uv.sources]
+viewport-core = { path = "../../core/python", editable = true }
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-cov>=6",
+  "ruff>=0.8",
+  "pyright>=1.1.390",
+  "mypy>=1.13",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-p no:viewport_evals"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ANN", "PT", "ASYNC", "S", "TC", "PL"]
+ignore = [
+  "PLR0913",  # option-rich public functions take keyword-only arguments by design
+  "PLR2004",  # magic values are fine in a test framework's own formatting code
+  "S101",     # assert is the product
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "PLR", "S"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+pythonVersion = "3.11"
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["src/viewportai/test"]
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = "src"

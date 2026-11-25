@@ -1,0 +1,70 @@
+# Two-tier agent evals in GitHub Actions.
+#   golden: small, fast, replayed from fixtures. Runs on every PR, no API keys, gates merge.
+#   full:   large suite, live model calls with pass thresholds. Gates deploys.
+# Copy to .github/workflows/agent-evals.yml and adjust paths.
+name: agent-evals
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  golden:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      # Replay mode: deterministic, offline, seconds. Exit code 1 fails the check.
+      - name: Golden evals (replay)
+        run: >
+          npx viewport-evals run "evals/**/*.yaml" --tag golden
+          --reporter pretty
+          --reporter junit=reports/evals-junit.xml
+          --reporter markdown=reports/evals.md
+
+      - name: Comment on the PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment ${{ github.event.pull_request.number }} --body-file reports/evals.md --edit-last --create-if-none
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: evals-golden, path: reports/ }
+
+  full:
+    # Live calls cost money: run on main and before deploys, not on every PR.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: evals
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Full suite (live)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: >
+          npx viewport-evals run "evals/**/*.yaml"
+          --mode live --concurrency 8
+          --reporter pretty
+          --reporter json=reports/evals.json
+          --reporter junit=reports/evals-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: evals-full, path: reports/ }
+
+  # A deploy job can then depend on the full suite:
+  # deploy:
+  #   needs: full
+  #   ...

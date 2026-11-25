@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../../schema/case.schema.json
+id: multi-turn-status
+description: The agent asks for the order number, then answers once it has it.
+tags: [full, status, multi-turn]
+
+input:
+  turns:
+    - "Hi, where is my package?"
+    - "It's order A-1002."
+
+expect:
+  tools:
+    exactly: [lookup_order]
+  model_calls: 3
+  output:
+    regex: "A-1002.*in transit"

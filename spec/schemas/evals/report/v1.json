@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/report/v1.json",
+  "title": "Viewport Evals report",
+  "type": "object",
+  "required": [
+    "mode",
+    "counts",
+    "ok",
+    "verdicts"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "auto",
+        "replay",
+        "record",
+        "rescore",
+        "live"
+      ]
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "pass",
+        "fail",
+        "error",
+        "skip",
+        "xfail",
+        "xpass"
+      ],
+      "properties": {
+        "pass": {
+          "type": "integer"
+        },
+        "fail": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "integer"
+        },
+        "skip": {
+          "type": "integer"
+        },
+        "xfail": {
+          "type": "integer"
+        },
+        "xpass": {
+          "type": "integer"
+        }
+      }
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "recorded": {
+      "type": "integer",
+      "description": "Runs that called a model and wrote a fixture."
+    },
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "$ref": "https://getviewport.com/schemas/evals/verdict/v1.json"
+      }
+    },
+    "duration_ms": {
+      "type": "number"
+    }
+  }
+}

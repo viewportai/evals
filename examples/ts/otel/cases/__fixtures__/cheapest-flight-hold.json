@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "case": "cheapest-flight-hold",
+  "recorded_at": "2026-11-25T15:19:02.281Z",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "model_call",
+          "model": "claude-sonnet-5-5",
+          "input_tokens": 812,
+          "output_tokens": 64,
+          "latency_ms": 900,
+          "stop_reason": "tool_use"
+        },
+        {
+          "type": "tool_call",
+          "name": "search_flights",
+          "args": {
+            "from": "JFK",
+            "to": "LIS",
+            "date": "2026-12-18"
+          },
+          "result": {
+            "flights": [
+              {
+                "id": "TP208",
+                "price": 612
+              },
+              {
+                "id": "UA66",
+                "price": 701
+              }
+            ]
+          },
+          "id": "toolu_01",
+          "latency_ms": 500
+        },
+        {
+          "type": "model_call",
+          "model": "claude-sonnet-5-5",
+          "input_tokens": 1034,
+          "output_tokens": 48,
+          "latency_ms": 800
+        },
+        {
+          "type": "tool_call",
+          "name": "hold_seat",
+          "args": {
+            "flight_id": "TP208"
+          },
+          "result": {
+            "hold_id": "H-77",
+            "expires_in_min": 30
+          },
+          "latency_ms": 300
+        },
+        {
+          "type": "model_call",
+          "model": "claude-sonnet-5-5",
+          "input_tokens": 1120,
+          "output_tokens": 71,
+          "latency_ms": 640
+        }
+      ],
+      "output": "I held a seat on TP208 (JFK to LIS, Dec 18) for $612. Hold H-77 expires in 30 minutes. Want me to book it?",
+      "latency_ms": 3200
+    }
+  ]
+}

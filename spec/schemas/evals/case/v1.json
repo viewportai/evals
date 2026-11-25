@@ -1,0 +1,1168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/case/v1.json",
+  "title": "Viewport Evals case file",
+  "description": "A single case, or a suite { defaults, cases }.",
+  "type": "object",
+  "if": {
+    "required": [
+      "cases"
+    ]
+  },
+  "then": {
+    "$ref": "#/$defs/Suite"
+  },
+  "else": {
+    "$ref": "#/$defs/Case"
+  },
+  "$defs": {
+    "Case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "description": "Unique id; names the fixture. Defaults to the file stem in a single-case file."
+        },
+        "description": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered agent name. Optional when one agent is registered."
+        },
+        "skip": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "true or a reason."
+        },
+        "xfail": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "Expected to fail: true or a reason. An unexpected pass is reported as xpass."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Repetitions in live and record modes. Default 1."
+        },
+        "pass_threshold": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Fraction of runs that must pass. Default 1."
+        },
+        "min_passes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Absolute number of runs that must pass. Exclusive with pass_threshold."
+        },
+        "parallel_runs": {
+          "type": "boolean",
+          "description": "Run repetitions concurrently. Default false."
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Re-run a crashed run (never a failed assertion)."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "allow_empty": {
+          "type": "boolean",
+          "description": "Allow runs that capture no model call."
+        },
+        "input": {
+          "type": [
+            "string",
+            "object"
+          ],
+          "description": "A prompt string or { prompt | turns, messages, context }.",
+          "if": {
+            "type": "object"
+          },
+          "then": {
+            "$ref": "#/$defs/Input"
+          }
+        },
+        "fixture": {
+          "type": "string",
+          "description": "Fixture path relative to this file."
+        },
+        "expect": {
+          "$ref": "#/$defs/Expect"
+        }
+      },
+      "not": {
+        "required": [
+          "pass_threshold",
+          "min_passes"
+        ]
+      }
+    },
+    "Suite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cases"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "agent": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Registered agent name. Optional when one agent is registered."
+            },
+            "skip": {
+              "type": [
+                "boolean",
+                "string"
+              ],
+              "description": "true or a reason."
+            },
+            "xfail": {
+              "type": [
+                "boolean",
+                "string"
+              ],
+              "description": "Expected to fail: true or a reason. An unexpected pass is reported as xpass."
+            },
+            "runs": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Repetitions in live and record modes. Default 1."
+            },
+            "pass_threshold": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "description": "Fraction of runs that must pass. Default 1."
+            },
+            "min_passes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Absolute number of runs that must pass. Exclusive with pass_threshold."
+            },
+            "parallel_runs": {
+              "type": "boolean",
+              "description": "Run repetitions concurrently. Default false."
+            },
+            "retries": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Re-run a crashed run (never a failed assertion)."
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "allow_empty": {
+              "type": "boolean",
+              "description": "Allow runs that capture no model call."
+            },
+            "expect": {
+              "$ref": "#/$defs/Expect"
+            }
+          },
+          "not": {
+            "required": [
+              "pass_threshold",
+              "min_passes"
+            ]
+          }
+        },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/Case"
+              },
+              {
+                "required": [
+                  "id"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "Defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registered agent name. Optional when one agent is registered."
+        },
+        "skip": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "true or a reason."
+        },
+        "xfail": {
+          "type": [
+            "boolean",
+            "string"
+          ],
+          "description": "Expected to fail: true or a reason. An unexpected pass is reported as xpass."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Repetitions in live and record modes. Default 1."
+        },
+        "pass_threshold": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Fraction of runs that must pass. Default 1."
+        },
+        "min_passes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Absolute number of runs that must pass. Exclusive with pass_threshold."
+        },
+        "parallel_runs": {
+          "type": "boolean",
+          "description": "Run repetitions concurrently. Default false."
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Re-run a crashed run (never a failed assertion)."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "allow_empty": {
+          "type": "boolean",
+          "description": "Allow runs that capture no model call."
+        },
+        "expect": {
+          "$ref": "#/$defs/Expect"
+        }
+      },
+      "not": {
+        "required": [
+          "pass_threshold",
+          "min_passes"
+        ]
+      }
+    },
+    "Expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "type": [
+            "array",
+            "object"
+          ],
+          "description": "Tool calls by tool_name. A list is shorthand for called.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": {
+              "called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Each name appears at least once, in any order."
+              },
+              "not_called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "None of these names appears. Unions across suite defaults."
+              },
+              "in_order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "These names appear as a subsequence; other entries may be interleaved."
+              },
+              "exactly": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+              },
+              "unordered": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence is this multiset, in any order."
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Nothing outside this allow-list appears."
+              },
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first entry."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The last entry."
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Total number of entries (Range)."
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json"
+                },
+                "description": "Per-name counts (Ranges)."
+              },
+              "no_errors": {
+                "type": "boolean",
+                "description": "No tool call failed."
+              },
+              "calls": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "tool_name"
+                  ],
+                  "properties": {
+                    "tool_name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "args": {
+                      "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+                      "description": "Matcher for the arguments. Plain objects match partially."
+                    },
+                    "result": {
+                      "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+                      "description": "Matcher for the result."
+                    },
+                    "error": {
+                      "type": [
+                        "boolean",
+                        "object"
+                      ],
+                      "description": "false: must not fail. true: must fail. {type, message}: must fail this way; each is a Matcher.",
+                      "if": {
+                        "type": "object"
+                      },
+                      "then": {
+                        "additionalProperties": false,
+                        "minProperties": 1,
+                        "properties": {
+                          "type": {
+                            "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+                          },
+                          "message": {
+                            "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+                          }
+                        }
+                      }
+                    },
+                    "which": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ],
+                      "description": "Which calls are checked: any (default), all, first, last, or a 1-based index.",
+                      "if": {
+                        "type": "string"
+                      },
+                      "then": {
+                        "enum": [
+                          "any",
+                          "all",
+                          "first",
+                          "last"
+                        ]
+                      },
+                      "else": {
+                        "minimum": 1
+                      }
+                    },
+                    "count": {
+                      "$ref": "https://getviewport.com/schemas/range/v1.json",
+                      "description": "How many of the checked calls must match. count: 0 means none may."
+                    },
+                    "agent": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Only calls made under this agent."
+                    }
+                  }
+                },
+                "description": "Argument, result and error matchers."
+              }
+            }
+          }
+        },
+        "model_calls": {
+          "type": [
+            "integer",
+            "object",
+            "null"
+          ],
+          "description": "Number of model round trips (Range). ~ is a placeholder.",
+          "if": {
+            "type": [
+              "integer",
+              "object"
+            ]
+          },
+          "then": {
+            "$ref": "https://getviewport.com/schemas/range/v1.json"
+          }
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Resource limits; each number means at most N. ~ values are placeholders.",
+          "properties": {
+            "tokens": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "input_tokens": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "output_tokens": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "cost_usd": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "latency_ms": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        },
+        "output": {
+          "description": "A Matcher, or a list of Matchers that must all pass.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+            }
+          },
+          "else": {
+            "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+          }
+        },
+        "error": {
+          "type": [
+            "boolean",
+            "object"
+          ],
+          "description": "false: must not fail. true: must fail. {type, message}: must fail this way; each is a Matcher.",
+          "if": {
+            "type": "object"
+          },
+          "then": {
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "type": {
+                "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+              },
+              "message": {
+                "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+              }
+            }
+          }
+        },
+        "approvals": {
+          "type": [
+            "array",
+            "object"
+          ],
+          "description": "Approvals by tool_name. A list is shorthand for called.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": {
+              "called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Each name appears at least once, in any order."
+              },
+              "not_called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "None of these names appears. Unions across suite defaults."
+              },
+              "in_order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "These names appear as a subsequence; other entries may be interleaved."
+              },
+              "exactly": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+              },
+              "unordered": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence is this multiset, in any order."
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Nothing outside this allow-list appears."
+              },
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first entry."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The last entry."
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Total number of entries (Range)."
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json"
+                },
+                "description": "Per-name counts (Ranges)."
+              },
+              "status": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "denied",
+                    "expired",
+                    "cancelled"
+                  ]
+                },
+                "description": "Every approval for that tool ended with this status."
+              },
+              "before_side_effect": {
+                "type": "boolean",
+                "description": "Each approved tool's first tool_call comes after its approval."
+              }
+            }
+          }
+        },
+        "skills": {
+          "type": [
+            "array",
+            "object"
+          ],
+          "description": "Skill loads by skill name. A list is shorthand for called.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": {
+              "called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Each name appears at least once, in any order."
+              },
+              "not_called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "None of these names appears. Unions across suite defaults."
+              },
+              "in_order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "These names appear as a subsequence; other entries may be interleaved."
+              },
+              "exactly": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+              },
+              "unordered": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence is this multiset, in any order."
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Nothing outside this allow-list appears."
+              },
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first entry."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The last entry."
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Total number of entries (Range)."
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json"
+                },
+                "description": "Per-name counts (Ranges)."
+              },
+              "tokens": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Budget on total skill_load tokens."
+              }
+            }
+          }
+        },
+        "agents": {
+          "type": [
+            "array",
+            "object"
+          ],
+          "description": "Agent spans by name. A list is shorthand for called.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": {
+              "called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Each name appears at least once, in any order."
+              },
+              "not_called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "None of these names appears. Unions across suite defaults."
+              },
+              "in_order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "These names appear as a subsequence; other entries may be interleaved."
+              },
+              "exactly": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+              },
+              "unordered": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence is this multiset, in any order."
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Nothing outside this allow-list appears."
+              },
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first entry."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The last entry."
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Total number of entries (Range)."
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json"
+                },
+                "description": "Per-name counts (Ranges)."
+              },
+              "within": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/Expect"
+                },
+                "description": "Expectations on the sub-trajectory under each named agent."
+              }
+            }
+          }
+        },
+        "handoffs": {
+          "type": [
+            "array",
+            "object"
+          ],
+          "description": "Handoffs by target agent. A list is shorthand for called.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": {
+              "called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Each name appears at least once, in any order."
+              },
+              "not_called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "None of these names appears. Unions across suite defaults."
+              },
+              "in_order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "These names appear as a subsequence; other entries may be interleaved."
+              },
+              "exactly": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+              },
+              "unordered": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence is this multiset, in any order."
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Nothing outside this allow-list appears."
+              },
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first entry."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The last entry."
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Total number of entries (Range)."
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json"
+                },
+                "description": "Per-name counts (Ranges)."
+              }
+            }
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "minLength": 1
+              },
+              "where": {
+                "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Default { min: 1 }."
+              }
+            }
+          }
+        },
+        "use": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ],
+            "description": "A plugin name, or { name: options }.",
+            "if": {
+              "type": "object"
+            },
+            "then": {
+              "minProperties": 1,
+              "maxProperties": 1
+            },
+            "else": {
+              "minLength": 1
+            }
+          },
+          "description": "Assertion plugins: a name, or { name: options }."
+        }
+      }
+    },
+    "Input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "One user prompt. Mutually exclusive with turns."
+        },
+        "turns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Scripted user turns; the agent runs once per turn."
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "content"
+            ],
+            "properties": {
+              "role": {
+                "enum": [
+                  "system",
+                  "user",
+                  "assistant"
+                ]
+              },
+              "content": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Prior conversation history."
+        },
+        "context": {
+          "type": "object",
+          "description": "Free-form data passed to the agent untouched."
+        }
+      },
+      "not": {
+        "required": [
+          "prompt",
+          "turns"
+        ]
+      }
+    },
+    "ToolCallExpect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool_name"
+      ],
+      "properties": {
+        "tool_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+          "description": "Matcher for the arguments. Plain objects match partially."
+        },
+        "result": {
+          "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+          "description": "Matcher for the result."
+        },
+        "error": {
+          "type": [
+            "boolean",
+            "object"
+          ],
+          "description": "false: must not fail. true: must fail. {type, message}: must fail this way; each is a Matcher.",
+          "if": {
+            "type": "object"
+          },
+          "then": {
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "type": {
+                "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+              },
+              "message": {
+                "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+              }
+            }
+          }
+        },
+        "which": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "Which calls are checked: any (default), all, first, last, or a 1-based index.",
+          "if": {
+            "type": "string"
+          },
+          "then": {
+            "enum": [
+              "any",
+              "all",
+              "first",
+              "last"
+            ]
+          },
+          "else": {
+            "minimum": 1
+          }
+        },
+        "count": {
+          "$ref": "https://getviewport.com/schemas/range/v1.json",
+          "description": "How many of the checked calls must match. count: 0 means none may."
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only calls made under this agent."
+        }
+      }
+    },
+    "ErrorExpect": {
+      "type": [
+        "boolean",
+        "object"
+      ],
+      "description": "false: must not fail. true: must fail. {type, message}: must fail this way; each is a Matcher.",
+      "if": {
+        "type": "object"
+      },
+      "then": {
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "type": {
+            "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+          },
+          "message": {
+            "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+          }
+        }
+      }
+    }
+  }
+}

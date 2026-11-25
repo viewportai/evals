@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "case": "refund-happy-path",
+  "recorded_at": "2026-11-25T15:18:35.053Z",
+  "agent": "support",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "model_call",
+          "model": "toy-model-1",
+          "input_tokens": 133,
+          "output_tokens": 16,
+          "latency_ms": 250
+        },
+        {
+          "type": "tool_call",
+          "name": "lookup_order",
+          "args": {
+            "order_id": "A-1001"
+          },
+          "result": {
+            "id": "A-1001",
+            "status": "delivered",
+            "total": 42.5,
+            "item": "ceramic mug",
+            "customer_email": "sam@example.com"
+          },
+          "latency_ms": 0
+        },
+        {
+          "type": "model_call",
+          "model": "toy-model-1",
+          "input_tokens": 165,
+          "output_tokens": 15,
+          "latency_ms": 250
+        },
+        {
+          "type": "tool_call",
+          "name": "issue_refund",
+          "args": {
+            "order_id": "A-1001",
+            "amount": 42.5,
+            "reason": "damaged"
+          },
+          "result": {
+            "refund_id": "R-1001",
+            "order_id": "A-1001",
+            "amount": 42.5,
+            "status": "issued"
+          },
+          "latency_ms": 0.01
+        },
+        {
+          "type": "model_call",
+          "model": "toy-model-1",
+          "input_tokens": 170,
+          "output_tokens": 26,
+          "latency_ms": 250
+        }
+      ],
+      "output": "Done. Refund R-1001 for $42.50 on order A-1001 is on its way.",
+      "latency_ms": 0.12
+    }
+  ]
+}

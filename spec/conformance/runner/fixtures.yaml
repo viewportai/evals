@@ -1,0 +1,32 @@
+description: fixture presence and staleness across modes
+vectors:
+  - name: replay in CI with no fixture is an error
+    mode: replay
+    env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: ok } }
+    agent: []
+  - name: rescore with no fixture is an error
+    mode: rescore
+    case: { id: v, input: x, expect: { output: ok } }
+    agent: []
+  - name: auto records a missing fixture
+    mode: auto
+    case: { id: v, input: x, expect: { output: ok } }
+    agent:
+      - { output: ok, events: [{ type: model_call, model: m }] }
+  - name: stale fixture when the input changed
+    mode: rescore
+    env: { CI: "true" }
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [{ trajectory: { output: ok, events: [{ type: model_call, model: m }] } }]
+    agent: []
+  - name: fewer recorded runs than runs is stale
+    mode: rescore
+    env: { CI: "true" }
+    case: { id: v, input: x, runs: 3, expect: { output: ok } }
+    fixture:
+      hash_from_case: true
+      runs: [{ trajectory: { output: ok, events: [{ type: model_call, model: m }] } }]
+    agent: []

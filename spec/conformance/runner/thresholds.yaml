@@ -1,0 +1,78 @@
+description: repetitions, pass thresholds, early stop, retries, rescore, skip and xfail
+vectors:
+  - name: live stops early once enough runs passed
+    mode: live
+    case: { id: v, input: x, runs: 5, min_passes: 2, expect: { output: ok } }
+    agent:
+      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [{ type: model_call, model: m }] }
+  - name: live stops early once passing is impossible
+    mode: live
+    case: { id: v, input: x, runs: 3, pass_threshold: 1, expect: { output: ok } }
+    agent:
+      - { output: nope, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [{ type: model_call, model: m }] }
+  - name: record runs every repetition and writes the fixture
+    mode: record
+    case: { id: v, input: x, runs: 3, pass_threshold: 0.6, expect: { output: ok } }
+    agent:
+      - { output: ok, events: [{ type: model_call, model: m }] }
+      - { output: nope, events: [{ type: model_call, model: m }] }
+      - { output: ok, events: [{ type: model_call, model: m }] }
+  - name: pass_threshold fraction rounds up
+    mode: rescore
+    case: { id: v, input: x, runs: 3, pass_threshold: 0.5, expect: { output: ok } }
+    fixture:
+      runs:
+        - { trajectory: { output: ok, events: [{ type: model_call, model: m }] } }
+        - { trajectory: { output: no, events: [{ type: model_call, model: m }] } }
+        - { trajectory: { output: no, events: [{ type: model_call, model: m }] } }
+  - name: retries absorb crashes but never failed assertions
+    mode: live
+    case: { id: v, input: x, retries: 2, expect: { output: ok } }
+    agent:
+      - { crash: { type: RateLimitError, message: "429 Too Many Requests" } }
+      - { output: wrong, events: [{ type: model_call, model: m }] }
+  - name: retries exhausted reports the last crash
+    mode: live
+    case: { id: v, input: x, retries: 1, expect: { output: ok } }
+    agent:
+      - { crash: { type: RateLimitError, message: "429" } }
+      - { crash: { type: RateLimitError, message: "429 again" } }
+  - name: a case expecting an error is never retried
+    mode: live
+    case: { id: v, input: x, retries: 3, allow_empty: true, expect: { error: { type: ValueError } } }
+    agent:
+      - { crash: { type: ValueError, message: bad input } }
+  - name: nothing captured is an error unless allow_empty
+    mode: live
+    case: { id: v, input: x, expect: { output: ok } }
+    agent:
+      - { output: ok, events: [] }
+  - name: allow_empty accepts a run with no model call
+    mode: live
+    case: { id: v, input: x, allow_empty: true, expect: { output: ok } }
+    agent:
+      - { output: ok, events: [] }
+  - name: skip with a reason
+    mode: live
+    case: { id: v, input: x, skip: upstream outage, expect: { output: ok } }
+    agent: []
+  - name: xfail that fails
+    mode: live
+    case: { id: v, input: x, xfail: "known bug #31", expect: { output: ok } }
+    agent:
+      - { output: nope, events: [{ type: model_call, model: m }] }
+  - name: xfail that passes is xpass
+    mode: live
+    case: { id: v, input: x, xfail: true, expect: { output: ok } }
+    agent:
+      - { output: ok, events: [{ type: model_call, model: m }] }
+  - name: multi-turn merges turns and stops at a crash
+    mode: live
+    case: { id: v, input: { turns: [hi, "order A-1", thanks] }, expect: { model_calls: 3 } }
+    agent:
+      - { output: hello, events: [{ type: model_call, model: m }] }
+      - { output: found it, events: [{ type: model_call, model: m }] }
+      - { crash: { type: TimeoutError, message: timed out } }

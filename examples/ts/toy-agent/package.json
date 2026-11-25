@@ -1,0 +1,6 @@
+{
+  "name": "@viewportai/evals-example-toy-agent",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@viewportai/evals": "workspace:*" }
+}

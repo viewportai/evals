@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../../schema/case.schema.json
+id: order-status-json
+description: Structured status output validates against a JSON Schema.
+tags: [golden, status]
+
+input:
+  prompt: "Where is order A-1002?"
+  context: { format: json }
+
+expect:
+  tools: [lookup_order]
+  output:
+    schema:
+      type: object
+      required: [order_id, status]
+      properties:
+        order_id: { type: string, pattern: "^A-\\d{4}$" }
+        status: { enum: [processing, in_transit, delivered] }
+    path:
+      $.order_id: A-1002
+      $.status: in_transit

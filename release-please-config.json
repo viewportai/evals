@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "separate-pull-requests": false,
+  "packages": {
+    "ts": { "release-type": "node", "package-name": "@viewportai/evals" },
+    "python": { "release-type": "python", "package-name": "viewport-evals" }
+  },
+  "plugins": [{ "type": "linked-versions", "groupName": "evals", "components": ["@viewportai/evals", "viewport-evals"] }]
+}

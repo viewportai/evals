@@ -1,0 +1,29 @@
+description: output matchers and ErrorExpect, including the crash short-circuit
+trajectories:
+  - output: "Held TP208 for $612."
+    events: [{ type: model_call, model: m, usage: { input_tokens: 1, output_tokens: 1 } }]
+vectors:
+  - name: single output matcher
+    expect: { output: { contains: TP208 } }
+  - name: list of output matchers, one failing
+    expect: { output: [{ contains: TP208 }, { regex: "\\$6\\d\\d" }, { contains: nope }] }
+  - name: structured output with jsonpath and json_schema
+    trajectories: [{ output: { order: { id: A-1, total: 42.5 } }, events: [{ type: model_call, model: m }] }]
+    expect: { output: [{ jsonpath: { "$.order.total": { lte: 100 } } }, { json_schema: { type: object, required: [order] } }] }
+  - name: string output holding fenced JSON is parsed for jsonpath
+    trajectories: [{ output: "Here you go:\n```json\n{\"status\": \"ok\"}\n```", events: [{ type: model_call, model: m }] }]
+    expect: { output: { jsonpath: { "$.status": ok } } }
+  - name: unexpected crash short-circuits every other assertion
+    trajectories: [{ error: { type: RateLimitError, message: rate limited }, events: [{ type: model_call, model: m }] }]
+    expect: { tools: [x], output: y, model_calls: 5 }
+  - name: error true passes on a failed run
+    trajectories: [{ error: { type: ContextLengthError, message: input too long }, events: [] }]
+    case: { id: v, input: x, allow_empty: true, expect: { error: true } }
+  - name: error type and message matchers
+    trajectories: [{ error: { type: ContextLengthError, message: input too long }, events: [] }]
+    case: { id: v, input: x, allow_empty: true, expect: { error: { type: ContextLengthError, message: { contains: too long } } } }
+  - name: error expected but run succeeded
+    expect: { error: true }
+  - name: error type mismatch
+    trajectories: [{ error: { type: TimeoutError, message: timed out after 30000ms }, events: [] }]
+    case: { id: v, input: x, allow_empty: true, expect: { error: { type: RateLimitError } } }

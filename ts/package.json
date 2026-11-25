@@ -1,0 +1,64 @@
+{
+  "name": "@viewportai/evals",
+  "version": "0.1.0",
+  "description": "Viewport Evals: declarative YAML tests for AI agent trajectories. Assert on tools, ordering, arguments, round trips, token and cost budgets, and final output.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "viewport-evals": "dist/bin.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./schema/case.schema.json": "./schema/case.schema.json"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "README.md"
+  ],
+  "keywords": [
+    "ai",
+    "agents",
+    "evals",
+    "testing",
+    "trajectory",
+    "llm",
+    "tool-use"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/gen-schema.mjs",
+    "schema": "node scripts/gen-schema.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "examples": "node dist/bin.js run \"../examples/ts/toy-agent/cases/**/*.yaml\" --config ../examples/ts/toy-agent/viewport-evals.config.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "tinyglobby": "^0.2.17",
+    "undici": "^7.30.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "homepage": "https://getviewport.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/viewportai/evals.git"
+  },
+  "productName": "Viewport Evals"
+}

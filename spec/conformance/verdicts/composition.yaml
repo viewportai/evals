@@ -1,0 +1,44 @@
+description: approvals, skills, agents (within), handoffs, events, and use plugins
+trajectories:
+  - output: "Refund R-1001 issued."
+    events:
+      - { type: agent, id: a0, name: triage }
+      - { type: model_call, parent_id: a0, model: m, usage: { input_tokens: 10, output_tokens: 2 } }
+      - { type: handoff, parent_id: a0, from_agent: triage, to_agent: support }
+      - { type: agent, id: a1, name: support }
+      - { type: skill_load, parent_id: a1, skill: refunds, tools: [lookup_order, issue_refund], tokens: 412 }
+      - { type: model_call, parent_id: a1, model: m, usage: { input_tokens: 20, output_tokens: 4 } }
+      - { type: tool_call, id: t1, parent_id: a1, tool_name: lookup_order, args: { order_id: A-1001 }, result: { total: 42.5 } }
+      - { type: approval, parent_id: a1, tool_name: issue_refund, decision: ask, status: approved, decided_by: "slack:U1" }
+      - { type: tool_call, id: t2, parent_id: a1, tool_name: issue_refund, args: { order_id: A-1001, amount: 42.5 }, result: { refund_id: R-1001 } }
+      - { type: approval, parent_id: a1, tool_name: delete_account, decision: deny }
+      - { type: guardrail, parent_id: a1, name: pii, triggered: false }
+      - { type: model_call, parent_id: a1, model: m, usage: { input_tokens: 30, output_tokens: 6 } }
+vectors:
+  - name: approvals sequence, status and ordering pass
+    expect: { approvals: { called: [issue_refund], status: { issue_refund: approved }, before_side_effect: true } }
+  - name: approvals status fails for a denied tool
+    expect: { approvals: { status: { delete_account: approved, lookup_order: approved } } }
+  - name: denied call is not a tool call
+    expect: { tools: { not_called: [delete_account] }, approvals: { called: [delete_account] } }
+  - name: before_side_effect fails when the tool ran first
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: issue_refund, args: {} }
+          - { type: approval, tool_name: issue_refund, decision: ask, status: approved }
+    expect: { approvals: { before_side_effect: true } }
+  - name: skills sequence and token budget
+    expect: { skills: { called: [refunds], not_called: [admin] } }
+  - name: skills token budget exceeded
+    expect: { skills: { tokens: 400 } }
+  - name: agents sequence and within scope
+    expect: { agents: { exactly: [triage, support], within: { support: { tools: { only: [lookup_order, issue_refund] }, model_calls: 2 }, triage: { tools: { count: 0 } } } } }
+  - name: within an agent that never ran
+    expect: { agents: { within: { billing: { model_calls: 1 } } } }
+  - name: handoffs by target
+    expect: { handoffs: { exactly: [support] } }
+  - name: events of an unknown type with where and count
+    expect: { events: [{ type: guardrail, where: { triggered: false } }, { type: guardrail, where: { triggered: true }, count: 0 }, { type: reflection }] }
+  - name: use plugins in order, with options, throwing, and missing
+    expect: { use: [conformance/pass, { conformance/options: { pass: false, message: "4 words" } }, conformance/throw, missing-plugin] }

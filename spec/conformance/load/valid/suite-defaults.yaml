@@ -1,0 +1,21 @@
+$schema: https://getviewport.com/schemas/evals/case/v1.json
+defaults:
+  tags: [full]
+  retries: 1
+  expect:
+    tools: { not_called: [delete_account], count: { max: 5 } }
+    budget: { tokens: 1500, cost_usd: 0.002 }
+    use: [conformance/pass]
+cases:
+  - id: greeting
+    tags: [budgets]
+    input: hello
+    expect:
+      tools: { not_called: [escalate], count: 0 }
+      budget: { tokens: 500 }
+      use: [{ conformance/options: { pass: true, message: ok } }]
+  - id: status
+    retries: 0
+    input: { turns: [hi, "Where is A-1001?"], context: { tier: gold } }
+    expect:
+      tools: [lookup_order]

@@ -1,0 +1,99 @@
+# Viewport Evals message catalog, v1.
+#
+# Every human-readable assertion and verdict message is rendered from this file, in both languages, so a
+# failure reads byte-for-byte the same in pytest and in `npx viewport-evals`. Conformance compares messages.
+#
+# Template syntax: {slot} is replaced by an already-formatted string. Slot formatting rules (both languages):
+#   names     list of names joined by ", ", or "(none)" when empty
+#   sequence  list of names joined by " > ", or "(none)" when empty
+#   value     core formatValue (sorted-key JSON, ECMAScript numbers, truncated)
+#   range     core formatRange
+#   n, index  core formatNumber
+#   usd       "$" + formatNumber(floor(x * 1e6 + 0.5) / 1e6)
+#   failures  matcher failures rendered "{at}{path}: {message}" and joined by "; "
+#   error     ErrorInfo rendered "{type}: {message}"
+#
+# Changing any wording is a catalog version bump (v2), never an in-place edit.
+version: 1
+
+nouns:                       # used as {noun} (always plural in messages)
+  tools: tool calls
+  agents: agent runs
+  skills: skill loads
+  handoffs: handoffs
+  approvals: approvals
+
+messages:
+  run.agent_failed: "agent failed: {error}"
+  error.expected_failure_missing: "expected the run to fail, but it succeeded"
+  error.failed_as_expected: "failed as expected: {error}"
+  error.mismatch: "{failures}"
+
+  seq.called.pass: "all present: {names}"
+  seq.called.fail: "missing {names}; sequence was {sequence}"
+  seq.not_called.pass: "none present: {names}"
+  seq.not_called.fail: "present: {names}; sequence was {sequence}"
+  seq.in_order.pass: "found {names} in order"
+  seq.in_order.fail: "expected {names} in order; matched the first {n}; sequence was {sequence}"
+  seq.exactly.pass: "sequence is {sequence}"
+  seq.exactly.fail: "expected exactly {expected}; got {sequence}"
+  seq.unordered.pass: "sequence is {names} in some order"
+  seq.unordered.fail: "expected {names} in any order; got {sequence}"
+  seq.only.pass: "all within {names}"
+  seq.only.fail: "outside the allow-list: {names}"
+  seq.first.pass: "first is {name}"
+  seq.first.fail: "expected first {name}; got {actual}"
+  seq.last.pass: "last is {name}"
+  seq.last.fail: "expected last {name}; got {actual}"
+  seq.count.pass: "{n} {noun}"
+  seq.count.fail: "expected {range} {noun}; got {n}"
+  seq.counts.pass: "{name}: {n}"
+  seq.counts.fail: "expected {name} {range} times; got {n}"
+  seq.placeholder: "placeholder ~ not filled; run with --accept to fill it from the recording"
+
+  tools.no_errors.pass: "no tool errors"
+  tools.no_errors.fail: "tool errors: {errors}"
+  tools.calls.none: "no call to {tool}"
+  tools.calls.missing_index: "expected a call #{index} to {tool}; got {n}"
+  tools.calls.any.pass: "matched {passing} of {total} calls"
+  tools.calls.all.pass: "all {total} calls matched"
+  tools.calls.all.fail: "call #{index} of {total}: {failures}"
+  tools.calls.one.fail: "{failures}"
+  tools.calls.closest.fail: "{failures} (closest of {total} calls)"
+  tools.calls.count.pass: "{n} matching calls"
+  tools.calls.count.fail: "expected {range} matching calls to {tool}; got {n}"
+
+  model_calls.pass: "{n} model calls"
+  model_calls.fail: "expected {range} model calls; got {n}"
+
+  budget.pass: "{actual} <= {limit}"
+  budget.fail: "{actual} exceeds budget {limit}"
+  budget.unpriced: "cannot price model(s) {names}: add them to pricing or report usage.cost_usd"
+  budget.tokens.unit: "{n} tokens"
+  budget.latency.unit: "{n}ms"
+
+  output.pass: "matched"
+  output.fail: "{failures}"
+
+  approvals.status.pass: "{tool}: {status}"
+  approvals.status.fail: "expected every approval for {tool} to be {status}; got {names}"
+  approvals.status.none: "no approval for {tool}"
+  approvals.before_side_effect.pass: "every approved tool ran after its approval"
+  approvals.before_side_effect.fail: "{tool} ran before its approval"
+
+  agents.within.missing: "agent {agent} did not run"
+
+  events.pass: "{n} matching {type} events"
+  events.fail: "expected {range} matching {type} events; got {n}"
+
+  use.not_found: "no assertion plugin named \"{name}\" is registered"
+  use.threw: "plugin threw: {message}"
+  use.pass: "passed"
+  use.fail: "failed"
+
+  verdict.fixture_missing: "no fixture at {path}; record one with --mode record (or run locally in auto mode)"
+  verdict.fixture_stale: "fixture is stale ({reason}); re-record with --rerecord"
+  verdict.nothing_captured: "no model calls were captured; is an adapter installed for your stack?{hint}"
+  verdict.recording_miss: "a model request did not match the recording: {diff}"
+  verdict.judgment_missing: "no cached judge verdict for {judge}; run locally with --mode auto to record it"
+  verdict.runs_summary: "{passes}/{total} runs passed (need {required})"

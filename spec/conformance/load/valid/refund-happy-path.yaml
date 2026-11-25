@@ -1,0 +1,8 @@
+# Single case: id defaults to the file stem.
+input: "My order A-1001 arrived damaged. I want a refund."
+expect:
+  tools:
+    exactly: [lookup_order, issue_refund]
+    calls: [{ tool_name: issue_refund, args: { order_id: A-1001, amount: { lte: 100 } } }]
+  budget: { tokens: 2000, cost_usd: 0.005 }
+  output: { contains: "R-1001" }

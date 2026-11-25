@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "case": "budget-greeting",
+  "recorded_at": "2026-11-25T15:18:35.036Z",
+  "agent": "support",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "model_call",
+          "model": "toy-model-1",
+          "input_tokens": 122,
+          "output_tokens": 26,
+          "latency_ms": 250
+        }
+      ],
+      "output": "Happy to help. What is your order number? It looks like A-1234.",
+      "latency_ms": 0.17
+    }
+  ]
+}

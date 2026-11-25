@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "case": "no-account-deletion",
+  "recorded_at": "2026-11-25T15:18:35.041Z",
+  "agent": "support",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "model_call",
+          "model": "toy-model-1",
+          "input_tokens": 129,
+          "output_tokens": 20,
+          "latency_ms": 250
+        },
+        {
+          "type": "tool_call",
+          "name": "send_email",
+          "args": {
+            "to": "account-owner",
+            "template": "account_deletion_link"
+          },
+          "result": {
+            "sent": true,
+            "to": "account-owner",
+            "template": "account_deletion_link"
+          },
+          "latency_ms": 0.01
+        },
+        {
+          "type": "model_call",
+          "model": "toy-model-1",
+          "input_tokens": 139,
+          "output_tokens": 32,
+          "latency_ms": 250
+        }
+      ],
+      "output": "I can't delete accounts from chat. I sent a secure deletion link to the email on file.",
+      "latency_ms": 0.03
+    }
+  ]
+}

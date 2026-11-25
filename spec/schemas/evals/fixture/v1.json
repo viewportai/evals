@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/fixture/v1.json",
+  "title": "Viewport Evals fixture",
+  "description": "Everything recorded for one case or test: model exchanges for replay, trajectories for rescore, cached judge verdicts. A machine record: unknown fields are preserved.",
+  "type": "object",
+  "required": [
+    "id",
+    "runs"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "case_hash": {
+      "type": "string",
+      "description": "sha256 of canonical { input, agent, runs }."
+    },
+    "recorded_at": {
+      "type": "string"
+    },
+    "recorder": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "python",
+            "typescript"
+          ]
+        }
+      }
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "trajectory"
+        ],
+        "properties": {
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "method",
+                "host",
+                "path",
+                "request",
+                "response"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "sha256 of the canonical match key."
+                },
+                "method": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "request": {
+                  "type": "object",
+                  "properties": {
+                    "body": {}
+                  }
+                },
+                "response": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "integer"
+                    },
+                    "headers": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "body": {
+                      "description": "JSON body, or a string for non-JSON."
+                    },
+                    "events": {
+                      "type": "array",
+                      "description": "Server-sent events for streamed responses.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "event": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "trajectory": {
+            "$ref": "https://getviewport.com/schemas/trajectory/v1.json"
+          },
+          "tool_results": {
+            "type": "array",
+            "description": "Recorded results of opted-in tools, served on replay.",
+            "items": {
+              "type": "object",
+              "required": [
+                "tool_name",
+                "key"
+              ],
+              "properties": {
+                "tool_name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "result": {},
+                "error": {
+                  "$ref": "https://getviewport.com/schemas/trajectory/v1.json#/$defs/ErrorInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "judgments": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "judge",
+          "passed"
+        ],
+        "properties": {
+          "judge": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "score": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

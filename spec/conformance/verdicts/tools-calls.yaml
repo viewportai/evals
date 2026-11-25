@@ -1,0 +1,47 @@
+description: tools.calls matchers (args, result, error, which, count, agent) and tools.no_errors
+trajectories:
+  - output: done
+    events:
+      - { type: agent, id: a1, name: support }
+      - { type: tool_call, parent_id: a1, tool_name: search, args: { q: flights to LIS, limit: 5 }, result: { results: [{ id: TP208 }] } }
+      - { type: tool_call, parent_id: a1, tool_name: s, args: { n: 1 }, result: 1 }
+      - { type: tool_call, parent_id: a1, tool_name: s, args: { n: 2 }, result: 2 }
+      - { type: agent, id: a2, name: billing }
+      - { type: tool_call, parent_id: a2, tool_name: s, args: { n: 3 }, result: 3 }
+      - { type: tool_call, parent_id: a2, tool_name: lookup, args: { id: Z }, error: { type: NotFound, message: order Z not found } }
+      - { type: model_call, model: m, usage: { input_tokens: 1, output_tokens: 1 } }
+vectors:
+  - name: args and result match
+    expect: { tools: { calls: [{ tool_name: search, args: { q: { contains: LIS }, limit: { lte: 10 } }, result: { jsonpath: { "$.results[0].id": TP208 } } }] } }
+  - name: args mismatch on the only call
+    expect: { tools: { calls: [{ tool_name: search, args: { limit: { gt: 10 } } }] } }
+  - name: no call to the tool
+    expect: { tools: { calls: [{ tool_name: book }] } }
+  - name: which all passes
+    expect: { tools: { calls: [{ tool_name: s, args: { n: { gte: 1 } }, which: all }] } }
+  - name: which all reports the first failing call
+    expect: { tools: { calls: [{ tool_name: s, args: { n: 2 }, which: all }] } }
+  - name: which any reports the closest candidate
+    expect: { tools: { calls: [{ tool_name: s, args: { n: 9 } }] } }
+  - name: which first and last
+    expect: { tools: { calls: [{ tool_name: s, args: { n: 1 }, which: first }, { tool_name: s, args: { n: 3 }, which: last }] } }
+  - name: which index passes
+    expect: { tools: { calls: [{ tool_name: s, args: { n: 2 }, which: 2 }] } }
+  - name: which index past the end
+    expect: { tools: { calls: [{ tool_name: s, which: 4 }] } }
+  - name: count of matching calls
+    expect: { tools: { calls: [{ tool_name: s, args: { n: { gte: 2 } }, count: 2 }] } }
+  - name: count zero on an absent tool passes
+    expect: { tools: { calls: [{ tool_name: book, count: 0 }] } }
+  - name: count zero fails when a call matches
+    expect: { tools: { calls: [{ tool_name: s, args: { n: 1 }, count: 0 }] } }
+  - name: agent scope restricts candidates
+    expect: { tools: { calls: [{ tool_name: s, agent: billing, args: { n: 3 }, which: all }, { tool_name: s, agent: support, args: { n: 3 } }] } }
+  - name: error true and error matcher on type and message
+    expect: { tools: { calls: [{ tool_name: lookup, error: true }, { tool_name: lookup, error: { type: NotFound, message: { contains: not found } } }] } }
+  - name: error false fails on a failed call
+    expect: { tools: { calls: [{ tool_name: lookup, error: false }] } }
+  - name: error matcher fails on a successful call
+    expect: { tools: { calls: [{ tool_name: search, error: { message: { contains: x } } }] } }
+  - name: no_errors lists failures
+    expect: { tools: { no_errors: true } }
