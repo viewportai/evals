@@ -11,7 +11,7 @@ trajectories:
       - { type: tool_call, id: t1, parent_id: a1, tool_name: lookup_order, args: { order_id: A-1001 }, result: { total: 42.5 } }
       - { type: approval, parent_id: a1, tool_name: issue_refund, decision: ask, status: approved, decided_by: "slack:U1" }
       - { type: tool_call, id: t2, parent_id: a1, tool_name: issue_refund, args: { order_id: A-1001, amount: 42.5 }, result: { refund_id: R-1001 } }
-      - { type: approval, parent_id: a1, tool_name: delete_account, decision: deny }
+      - { type: approval, parent_id: a1, tool_name: delete_account, decision: ask, status: denied, decided_by: "slack:U2" }
       - { type: guardrail, parent_id: a1, name: pii, triggered: false }
       - { type: model_call, parent_id: a1, model: m, usage: { input_tokens: 30, output_tokens: 6 } }
 vectors:

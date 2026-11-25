@@ -13,7 +13,7 @@ const check = process.argv.includes("--check");
 const catalog = parse(read("spec/messages/v1.yaml"));
 const pricing = JSON.parse(read("spec/pricing/v1.json"));
 const schemas = Object.fromEntries(
-  ["case", "fixture", "verdict", "report"].map((name) => {
+  ["case", "fixture", "verdict", "report", "run", "index", "world", "invariants", "trajectory_diff"].map((name) => {
     const s = JSON.parse(read(`spec/schemas/evals/${name}/v1.json`));
     return [s.$id, s];
   }),
@@ -36,10 +36,11 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = ${json(schemas)};
 `;
 
 // Python literals: JSON is valid Python except true/false/null, so emit through json.loads of a raw string.
-const py = (name, value) => `${name}: Final[Any] = json.loads(${pyRaw(JSON.stringify(value))})\n`;
+// Laid out the way ruff format leaves it, so `codegen --check` and `ruff format --check` agree.
+const py = (name, value) => `${name}: Final[Any] = json.loads(\n    ${pyRaw(JSON.stringify(value))}\n)\n`;
 const pyRaw = (s) => {
-  if (!s.includes("'''")) return `r'''${s}'''`;
-  throw new Error("cannot embed ''' in a Python raw string");
+  if (!s.includes('"""') && !s.endsWith('"')) return `r"""${s}"""`;
+  throw new Error('cannot embed """ in a Python raw string');
 };
 const python = `# ${header}
 # ruff: noqa: E501

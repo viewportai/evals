@@ -16,6 +16,7 @@ from viewportai.core.yaml import load_yaml
 
 from .._errors import ConfigError
 from .._util import did_you_mean
+from ._exporters import EXPORTERS
 from ._format import (
     LABELS,
     Writer,
@@ -430,11 +431,15 @@ REPORTERS: Mapping[str, Callable[..., Reporter]] = {
     "junit": junit_reporter,
     "markdown": markdown_reporter,
     "github": github_reporter,
+    **EXPORTERS,
 }
 
 
-def reporter_for(spec: str, *, out: Writer | None = None, env: Mapping[str, str] | None = None) -> Reporter:
-    """``json`` or ``json=path/to/report.json``."""
+def reporter_for(
+    spec: str, *, out: Writer | None = None, env: Mapping[str, str] | None = None, strict_export: bool = False
+) -> Reporter:
+    """``json`` or ``json=path/to/report.json``. Exporters (``langfuse``, ``braintrust``, ``langsmith``, ``phoenix``,
+    ``otel``) read their keys from ``env``; ``strict_export`` makes a failed export raise ``evals.export_failed``."""
     name, eq, path = spec.partition("=")
     name = name.strip()
     make = REPORTERS.get(name)
@@ -445,6 +450,8 @@ def reporter_for(spec: str, *, out: Writer | None = None, env: Mapping[str, str]
             f'unknown reporter "{name}"; built in: {", ".join(REPORTERS)}'
             + (f'. Did you mean "{hint}"?' if hint else ""),
         )
+    if name in EXPORTERS:
+        return make(out=out, env=env, strict=strict_export)
     return make(out=out, env=env, path=path.strip() if eq else None)
 
 

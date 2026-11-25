@@ -1,6 +1,6 @@
 /**
  * `--accept`: fill `~` placeholders in `expect` from what a run actually did, then let the diff be the review.
- * Fills `<group>.exactly` (tools, agents, skills, handoffs, approvals), `model_calls`, and `budget.*` rounded up with
+ * Fills `<group>.exactly` (tools, agents, skills, handoffs, approvals, gated), `model_calls`, and `budget.*` rounded up with
  * headroom. Never touches a value that is written. Comments and formatting survive (yaml Document API).
  */
 import { readFile, writeFile } from "node:fs/promises";
@@ -10,7 +10,15 @@ import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type { LoadedCase } from "../case/load.js";
 import { type PriceTable, trajectoryCost } from "../pricing.js";
 import type { Verdict } from "../run/runner.js";
-import { latencyMs, loadedSkills, modelCalls, tokenTotals, toolNames } from "../trajectory.js";
+import {
+  approvalRequests,
+  gatedEvents,
+  latencyMs,
+  loadedSkills,
+  modelCalls,
+  tokenTotals,
+  toolNames,
+} from "../trajectory.js";
 
 export interface AcceptResult {
   /** Absolute path of the rewritten file. */
@@ -39,7 +47,8 @@ const SEQUENCES: Readonly<Record<string, (t: Trajectory) => string[]>> = {
   agents: (t) => names(eventsOf(t, "agent").map((e) => (e as AgentEvent).name)),
   skills: (t) => names(loadedSkills(t).map((s) => s.skill)),
   handoffs: (t) => names(eventsOf(t, "handoff").map((h) => h.to_agent)),
-  approvals: (t) => names(eventsOf(t, "approval").map((a) => a.tool_name)),
+  approvals: (t) => approvalRequests(t).map((r) => r.tool_name),
+  gated: (t) => names(gatedEvents(t).map((a) => a.tool_name)),
 };
 
 /** What each placeholder path becomes for one trajectory; undefined when it cannot be known (unpriced cost). */

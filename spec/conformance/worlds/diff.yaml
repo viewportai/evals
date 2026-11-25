@@ -1,0 +1,200 @@
+description: >-
+  The snapshot diff behind world_change events and `changed`: add, remove and replace in structural order (keys by code point, indexes ascending), arrays by index (no moves), and replaying a diff gives back the after state.
+vectors:
+  - name: no change is an empty diff
+    diff: { before: { a: 1, b: [ 1, { c: true } ] }, after: { b: [ 1, { c: true } ], a: 1 } }
+    expected:
+      changes: []
+      replays: true
+  - name: add remove and replace a key
+    diff: { before: { keep: 1, gone: "x", swap: 1 }, after: { keep: 1, swap: 2, fresh: null } }
+    expected:
+      changes:
+        - after: null
+          op: add
+          path: $.fresh
+        - before: x
+          op: remove
+          path: $.gone
+        - after: 2
+          before: 1
+          op: replace
+          path: $.swap
+      replays: true
+  - name: nested objects diff to the deepest changed key
+    diff:
+      before: { orders: { A-1001: { status: delivered, total: 42.5 } }, refunds: {} }
+      after: { orders: { A-1001: { status: refunded, total: 42.5 } }, refunds: { R-1001: { order_id: A-1001, amount: 10 } } }
+    expected:
+      changes:
+        - after: refunded
+          before: delivered
+          op: replace
+          path: $.orders['A-1001'].status
+        - after:
+            amount: 10
+            order_id: A-1001
+          op: add
+          path: $.refunds['R-1001']
+      replays: true
+  - name: an array that grows adds at the end
+    diff: { before: { items: [ a ] }, after: { items: [ a, b, c ] } }
+    expected:
+      changes:
+        - after: b
+          op: add
+          path: $.items[1]
+        - after: c
+          op: add
+          path: $.items[2]
+      replays: true
+  - name: an array that shrinks removes from the end
+    diff: { before: { items: [ a, b, c ] }, after: { items: [ a ] } }
+    expected:
+      changes:
+        - before: b
+          op: remove
+          path: $.items[1]
+        - before: c
+          op: remove
+          path: $.items[2]
+      replays: true
+  - name: removing the first item replaces by index instead of moving
+    diff: { before: { items: [ a, b, c ] }, after: { items: [ b, c ] } }
+    expected:
+      changes:
+        - after: b
+          before: a
+          op: replace
+          path: $.items[0]
+        - after: c
+          before: b
+          op: replace
+          path: $.items[1]
+        - before: c
+          op: remove
+          path: $.items[2]
+      replays: true
+  - name: a change of kind replaces the whole value
+    diff: { before: { v: [ 1 ], w: { k: 1 }, x: "1", y: null }, after: { v: { "0": 1 }, w: [ 1 ], x: 1, y: {} } }
+    expected:
+      changes:
+        - after:
+            "0": 1
+          before:
+            - 1
+          op: replace
+          path: $.v
+        - after:
+            - 1
+          before:
+            k: 1
+          op: replace
+          path: $.w
+        - after: 1
+          before: "1"
+          op: replace
+          path: $.x
+        - after: {}
+          before: null
+          op: replace
+          path: $.y
+      replays: true
+  - name: one and one point zero are equal; true and one are not
+    diff: { before: { n: 1, t: true, f: 0 }, after: { n: 1.0, t: 1, f: false } }
+    expected:
+      changes:
+        - after: false
+          before: 0
+          op: replace
+          path: $.f
+        - after: 1
+          before: true
+          op: replace
+          path: $.t
+      replays: true
+  - name: null is a value, not a missing key
+    diff: { before: { a: null }, after: {} }
+    expected:
+      changes:
+        - before: null
+          op: remove
+          path: $.a
+      replays: true
+  - name: keys sort by code point, not UTF-16
+    diff: { before: {}, after: { "😀": 1, "ﬁ": 2, Z: 3, a: 4, "10": 5, "9": 6 } }
+    expected:
+      changes:
+        - after: 5
+          op: add
+          path: $['10']
+        - after: 6
+          op: add
+          path: $['9']
+        - after: 3
+          op: add
+          path: $.Z
+        - after: 4
+          op: add
+          path: $.a
+        - after: 2
+          op: add
+          path: $['ﬁ']
+        - after: 1
+          op: add
+          path: $['😀']
+      replays: true
+  - name: odd keys use quoted brackets with escapes
+    diff:
+      before: { "it's": 1, "a\\b": 1, "line\nbreak": 1, "tab\t": 1, "bell\a": 1, "x y": 1, "_ok1": 1 }
+      after: { "it's": 2, "a\\b": 2, "line\nbreak": 2, "tab\t": 2, "bell\a": 2, "x y": 2, "_ok1": 2 }
+    expected:
+      changes:
+        - after: 2
+          before: 1
+          op: replace
+          path: $._ok1
+        - after: 2
+          before: 1
+          op: replace
+          path: $['a\\b']
+        - after: 2
+          before: 1
+          op: replace
+          path: $['bell\u0007']
+        - after: 2
+          before: 1
+          op: replace
+          path: $['it\'s']
+        - after: 2
+          before: 1
+          op: replace
+          path: $['line\nbreak']
+        - after: 2
+          before: 1
+          op: replace
+          path: $['tab\t']
+        - after: 2
+          before: 1
+          op: replace
+          path: $['x y']
+      replays: true
+  - name: arrays nested in arrays diff by index at every level
+    diff: { before: { m: [ [ 1, 2 ], [ 3 ] ] }, after: { m: [ [ 1, 9, 9 ], [], [ 4 ] ] } }
+    expected:
+      changes:
+        - after: 9
+          before: 2
+          op: replace
+          path: $.m[0][1]
+        - after: 9
+          op: add
+          path: $.m[0][2]
+        - before: 3
+          op: remove
+          path: $.m[1][0]
+        - after:
+            - 4
+          op: add
+          path: $.m[2]
+      replays: true

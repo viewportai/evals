@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/run/v1.json",
+  "title": "Viewport Evals run",
+  "description": "<results_dir>/<run_id>/run.json: one invocation of the runner. Written with status running when the run starts and rewritten whole (temp file plus rename) when it ends. Timing, git and config fields differ between languages; it is not part of the byte-identity contract. Readers ignore unknown fields.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "id",
+    "status",
+    "started_at",
+    "mode",
+    "tool",
+    "cases",
+    "counts"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://getviewport.com/schemas/evals/run/v1.json"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^evr_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "evr_<ulid>."
+    },
+    "status": {
+      "enum": [
+        "running",
+        "passed",
+        "failed",
+        "interrupted"
+      ],
+      "description": "running until the run ends; passed or failed from the report's ok; interrupted when the process stopped before the end."
+    },
+    "started_at": {
+      "type": "string",
+      "description": "RFC 3339 UTC with millisecond precision."
+    },
+    "ended_at": {
+      "type": "string",
+      "description": "RFC 3339 UTC with millisecond precision."
+    },
+    "duration_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "mode": {
+      "enum": [
+        "auto",
+        "replay",
+        "record",
+        "rescore",
+        "live"
+      ]
+    },
+    "ci": {
+      "type": "boolean"
+    },
+    "tool": {
+      "type": "object",
+      "required": [
+        "package",
+        "version",
+        "language"
+      ],
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "typescript",
+            "python"
+          ]
+        }
+      }
+    },
+    "git": {
+      "type": "object",
+      "required": [
+        "sha"
+      ],
+      "properties": {
+        "sha": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Absent on a detached HEAD."
+        },
+        "dirty": {
+          "type": "boolean",
+          "description": "Uncommitted changes when the run started."
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The config file, relative to the working directory."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of the config file's bytes."
+        }
+      }
+    },
+    "tenant": {
+      "type": "string",
+      "description": "The tenant this run belongs to (DESIGN 20.12). Viewers filter by it."
+    },
+    "cases": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Cases selected for this run."
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "pass",
+        "fail",
+        "error",
+        "skip",
+        "xfail",
+        "xpass"
+      ],
+      "properties": {
+        "pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "xfail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "xpass": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "Verdicts so far: zeros while running, final when the run ends."
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "Present when the run ended: no fail, error or xpass."
+    },
+    "recorded": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Runs that called real models and were written to fixtures."
+    },
+    "report": {
+      "type": "string",
+      "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+      "description": "report.json (evals/report/v1), relative to this file; present when written."
+    },
+    "cases_index": {
+      "type": "string",
+      "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+      "description": "The run's case index (evals/index/v1, kind cases), relative to this file."
+    }
+  }
+}

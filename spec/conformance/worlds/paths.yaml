@@ -1,0 +1,85 @@
+description: >-
+  Authored world paths: core's JSONPath subset with `$`, normalized to one canonical form. `concrete` is how `changed` reads a path (no wildcards); `pattern` is how `only_changed` and `not_changed` read it.
+vectors:
+  - name: canonical forms
+    paths:
+      - "$"
+      - "$.refunds"
+      - "$['refunds']"
+      - "$[\"refunds\"]['R-1001']"
+      - "$.refunds['R-1001'].amount"
+      - "$.items[0]"
+      - "$.items[*]"
+      - "$.orders.*.status"
+      - "$['it\\'s']"
+      - "$['tab\\there']"
+      - "$.café"
+    expected:
+      - concrete: $
+        path: $
+        pattern: $
+      - concrete: $.refunds
+        path: $.refunds
+        pattern: $.refunds
+      - concrete: $.refunds
+        path: $['refunds']
+        pattern: $.refunds
+      - concrete: $.refunds['R-1001']
+        path: $["refunds"]['R-1001']
+        pattern: $.refunds['R-1001']
+      - concrete: $.refunds['R-1001'].amount
+        path: $.refunds['R-1001'].amount
+        pattern: $.refunds['R-1001'].amount
+      - concrete: $.items[0]
+        path: $.items[0]
+        pattern: $.items[0]
+      - concrete:
+          error: wildcards are not allowed here; list concrete paths
+        path: $.items[*]
+        pattern: $.items.*
+      - concrete:
+          error: wildcards are not allowed here; list concrete paths
+        path: $.orders.*.status
+        pattern: $.orders.*.status
+      - concrete: $['it\'s']
+        path: $['it\'s']
+        pattern: $['it\'s']
+      - concrete: $['tab\there']
+        path: $['tab\there']
+        pattern: $['tab\there']
+      - concrete: $['café']
+        path: $.café
+        pattern: $['café']
+  - name: invalid paths say why
+    paths:
+      - "refunds"
+      - "$.items[-1]"
+      - "$..status"
+      - "$.items[0:2]"
+      - "$["
+    expected:
+      - concrete:
+          error: 'invalid JSONPath "refunds" at position 0: must start with "$"'
+        path: refunds
+        pattern:
+          error: 'invalid JSONPath "refunds" at position 0: must start with "$"'
+      - concrete:
+          error: negative indexes are not allowed here
+        path: $.items[-1]
+        pattern:
+          error: negative indexes are not allowed here
+      - concrete:
+          error: 'invalid JSONPath "$..status" at position 2: expected a member name or * after .'
+        path: $..status
+        pattern:
+          error: 'invalid JSONPath "$..status" at position 2: expected a member name or * after .'
+      - concrete:
+          error: 'invalid JSONPath "$.items[0:2]" at position 9: slices are not supported'
+        path: $.items[0:2]
+        pattern:
+          error: 'invalid JSONPath "$.items[0:2]" at position 9: slices are not supported'
+      - concrete:
+          error: 'invalid JSONPath "$[" at position 2: expected an index, a quoted name or *'
+        path: $[
+        pattern:
+          error: 'invalid JSONPath "$[" at position 2: expected an index, a quoted name or *'

@@ -243,3 +243,27 @@ def test_timeout_runs_on_the_injected_clock() -> None:
     v = run_case(case(timeout_ms=60_000), RunOptions(config=resolve_config(agent=stuck), mode="live", clock=clock))
     assert time.perf_counter() - t0 < 5
     assert v["runs"][0]["assertions"][0]["message"] == "agent failed: TimeoutError: timed out after 60000ms"
+
+
+def test_observer_worlds_gets_initial_and_final_states() -> None:
+    async def agent(inp: CaseInput) -> str:
+        await inp.worlds["crm"].tool("create_contact").execute({"name": "Ada", "email": "ada@example.com"})
+        return "ok"
+
+    seen: list[tuple[int, dict[str, Any]]] = []
+
+    class Observer:
+        def attempt_start(self, c: LoadedCase, attempt: int, header: Any) -> None: ...
+        def event(self, c: LoadedCase, attempt: int, event: dict[str, Any]) -> None: ...
+        def worlds(self, c: LoadedCase, attempt: int, states: dict[str, Any]) -> None:
+            seen.append((attempt, states))
+
+    v = run_case(
+        case(world={"crm": {"use": "crm"}}, runs=2, allow_empty=True),
+        RunOptions(config=resolve_config(agent=agent), mode="live", observer=Observer()),
+    )
+    assert v["status"] == "pass", v
+    assert [a for a, _ in seen] == [1, 2]
+    states = seen[0][1]["crm"]
+    assert states["initial"]["contacts"] == {}
+    assert [c["name"] for c in states["final"]["contacts"].values()] == ["Ada"]

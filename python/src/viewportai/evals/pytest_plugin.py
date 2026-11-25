@@ -7,7 +7,10 @@
   around the whole test.
 - ``async def`` tests run without an async plugin. ``@pytest.mark.viewport(runs=5, pass_threshold=0.8)`` repeats
   a test and passes it when enough runs pass.
-- Options: ``--viewport-mode``, ``--rerecord``, ``--viewport-accept``, ``--viewport-report name=path``.
+- YAML case runs stream into the results directory the viewer reads (``viewport-evals ui``): on locally, off
+  under ``CI`` unless ``--viewport-results``; ``--no-viewport-results`` turns it off.
+- Options: ``--viewport-mode``, ``--rerecord``, ``--viewport-accept``, ``--viewport-report name=path``,
+  ``--viewport-results``, ``--no-viewport-results``.
 """
 
 from __future__ import annotations
@@ -29,7 +32,9 @@ from ._config import MODES, EvalsConfig, Mode, load_config
 from ._generated import VERSION
 from ._run.runner import STATUSES, RunOptions, arun_case, default_mode, is_ci
 from ._trace import Trace, slug, trace, trace_fixture
-from .reporters import combine_reporters, reporter_for, verdict_lines
+from .clock import SimulatedClock, simulated_clock
+from .reporters import RunStartInfo, combine_reporters, reporter_for, verdict_lines
+from .results import ResultsReporter, results_enabled, results_reporter
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -47,6 +52,7 @@ class _State:
         self.verdicts: list[Verdict] = []
         self.cases: list[LoadedCase] = []
         self.started = time.perf_counter()
+        self.results: ResultsReporter | None = None
 
     @property
     def evals(self) -> EvalsConfig:
@@ -92,6 +98,21 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="append",
         default=[],
         help="json=path, junit=path, markdown=path",
+    )
+    g.addoption(
+        "--viewport-results",
+        dest="viewport_results",
+        action="store_const",
+        const=True,
+        default=None,
+        help="write the results directory the viewer reads (default: on, off under CI)",
+    )
+    g.addoption(
+        "--no-viewport-results",
+        dest="viewport_results",
+        action="store_const",
+        const=False,
+        help="do not write the results directory",
     )
 
 
@@ -144,7 +165,12 @@ class CaseItem(pytest.Item):
     def runtest(self) -> None:
         st = _state(self.config)
         lc = LoadedCase(self.loaded.case, str(self.path), self.loaded.index)
-        v = asyncio.run(arun_case(lc, RunOptions(config=st.evals, mode=st.mode, ci=is_ci())))
+        results = st.results
+        if results is not None:
+            results.case_start(lc)
+        v = asyncio.run(arun_case(lc, RunOptions(config=st.evals, mode=st.mode, ci=is_ci(), observer=results)))
+        if results is not None:
+            results.on_case_done(v)
         st.verdicts.append({**v, "file": self.loaded.file})
         st.cases.append(lc)
         status = v["status"]
@@ -188,6 +214,13 @@ def trajectory(request: pytest.FixtureRequest) -> Iterator[Trace]:
     path, name = _fixture_path(request.node)
     with trace_fixture(path, name), trace() as t:
         yield t
+
+
+@pytest.fixture
+def clock() -> SimulatedClock:
+    """A simulated clock starting at 2026-01-01T00:00:00Z. Pass it to ``trace(clock=clock)``; move it with
+    ``await clock.advance("2d")``, or let the trace auto-advance."""
+    return simulated_clock()
 
 
 def _async_plugin_active(item: pytest.Function) -> bool:
@@ -247,6 +280,17 @@ def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
 # ---------------------------------------------------------------- reports
 
 
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Start a results run when YAML cases were collected and the results directory is on."""
+    st = _state(session.config)
+    count = sum(1 for item in session.items if isinstance(item, CaseItem))
+    if count == 0 or not results_enabled(session.config.getoption("viewport_results")):
+        return
+    root = str(session.config.rootpath)
+    st.results = results_reporter(st.evals.results_dir, cwd=root, config_path=st.evals.path)
+    st.results.on_run_start(RunStartInfo(st.mode, count, is_ci()))
+
+
 def pytest_sessionfinish(session: pytest.Session) -> None:
     st = _state(session.config)
     specs: list[str] = session.config.getoption("viewport_report") or []
@@ -255,7 +299,9 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         for r in accept_placeholders(st.cases, st.verdicts, prices=st.evals.prices, headroom=st.evals.accept_headroom):
             tw.line()
             tw.line(f"{os.path.relpath(r.file, session.config.rootpath)}: accepted {', '.join(r.filled)}")
-    if not specs or not st.verdicts:
+    if (not specs and st.results is None) or not st.verdicts:
+        if st.results is not None:
+            st.results.writer.interrupt()
         return
     counts = dict.fromkeys(STATUSES, 0)
     for v in st.verdicts:
@@ -270,4 +316,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         "verdicts": st.verdicts,
         "duration_ms": round((time.perf_counter() - st.started) * 1000),
     }
-    combine_reporters([reporter_for(s) for s in specs]).on_run_end(report)
+    if st.results is not None:
+        st.results.on_run_end(report)
+    if specs:
+        combine_reporters([reporter_for(s) for s in specs]).on_run_end(report)

@@ -5,6 +5,7 @@ import { loadCases } from "../case/files.js";
 import type { LoadedCase } from "../case/load.js";
 import { loadConfig, type ResolvedConfig } from "../config.js";
 import { combineReporters, prettyReporter, reporterFor } from "../report/index.js";
+import { type ResultsReporter, resultsEnabled, resultsReporter } from "../report/results/reporter.js";
 import type { Reporter } from "../report/types.js";
 import { defaultMode, isCi, MODES, type Mode, type Report, runCases } from "../run/runner.js";
 import { acceptPlaceholders } from "./accept.js";
@@ -21,11 +22,16 @@ Options:
   --tag <tag>            only cases with this tag (repeatable)
   --exclude-tag <tag>    skip cases with this tag (repeatable)
   --grep <pattern>       only cases whose id or description matches (JavaScript regex)
-  --reporter <name[=path]>  pretty, json, junit, markdown, github (repeatable)
+  --reporter <name[=path]>  pretty, json, junit, markdown, github, or a score exporter: langfuse, braintrust,
+                         langsmith, phoenix, otel (repeatable; keys from each platform's environment variables)
+  --strict-export        fail the run when a score export fails (default: warn and keep the verdicts)
   --concurrency <n>      cases in parallel (default 4)
   --accept               fill ~ placeholders in expect from this run's recordings
   --watch                re-run when cases, fixtures or code change
   --bail                 stop starting cases after the first failure
+  --results              write the results directory the viewer reads (default: on, off under CI)
+  --no-results           do not write it
+  --tenant <id>          record the run under this tenant
   --config <path>        viewport.config.{ts,mts,js,mjs}
 `;
 
@@ -40,6 +46,10 @@ const OPTIONS = {
   accept: { type: "boolean" },
   watch: { type: "boolean" },
   bail: { type: "boolean" },
+  "strict-export": { type: "boolean" },
+  results: { type: "boolean" },
+  "no-results": { type: "boolean" },
+  tenant: { type: "string" },
   config: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -83,14 +93,28 @@ function modeOf(values: Values, config: ResolvedConfig, io: CliIo): Mode {
 }
 
 /** The reporters for a run: the requested ones (default pretty), plus github under GitHub Actions. */
-export function reportersFor(specs: readonly string[] | undefined, io: CliIo): Reporter[] {
-  const options = { out: io.stdout, env: io.env };
+export function reportersFor(specs: readonly string[] | undefined, io: CliIo, strictExport = false): Reporter[] {
+  const options = { out: io.stdout, env: io.env, ...(strictExport ? { strict: true } : {}) };
   const list = specs?.length
     ? specs.map((s) => reporterFor(resolveSpec(s, io.cwd), options))
     : [prettyReporter(options)];
   if (io.env.GITHUB_ACTIONS === "true" && !list.some((r) => r.name === "github"))
     list.push(reporterFor("github", options));
   return list;
+}
+
+/** The results reporter for this run, unless `--no-results` or CI (without `--results`) turns it off. */
+function resultsFor(values: Values, config: ResolvedConfig, io: CliIo): ResultsReporter | undefined {
+  if (values.results && values["no-results"]) throw new UsageError("--results and --no-results contradict; drop one");
+  const flag = values.results ? true : values["no-results"] ? false : undefined;
+  if (!resultsEnabled(flag, io.env)) return undefined;
+  return resultsReporter({
+    dir: config.resultsDir,
+    cwd: io.cwd,
+    ...(config.path !== undefined ? { configPath: config.path } : {}),
+    ...(values.tenant !== undefined ? { tenant: values.tenant } : {}),
+    warn: (message) => io.stderr.write(`${message}\n`),
+  });
 }
 
 const resolveSpec = (spec: string, cwd: string): string => {
@@ -128,22 +152,34 @@ async function runOnce(
   }
   const mode = modeOf(values, config, io);
   const ci = isCi(io.env);
-  const reporter = combineReporters(reportersFor(values.reporter, io));
+  const reporters = reportersFor(values.reporter, io, values["strict-export"] === true);
+  const results = resultsFor(values, config, io);
+  if (results) reporters.push(results);
+  const reporter = combineReporters(reporters);
   let failed = false;
   let pending: Promise<void> = Promise.resolve();
-  await reporter.onRunStart({ mode, cases: cases.length, ci });
-  const report = await runCases(values.bail ? bailable(cases, () => failed) : cases, {
-    mode,
-    config,
-    ci,
-    concurrency: positiveInt("concurrency", values.concurrency) ?? config.concurrency,
-    onCaseDone: (v) => {
-      if (v.status === "fail" || v.status === "error") failed = true;
-      pending = pending.then(() => reporter.onCaseDone(v));
-    },
-  });
-  await pending;
-  await reporter.onRunEnd(report);
+  let report: Report;
+  try {
+    await reporter.onRunStart({ mode, cases: cases.length, ci });
+    report = await runCases(values.bail ? bailable(cases, () => failed) : cases, {
+      mode,
+      config,
+      ci,
+      concurrency: positiveInt("concurrency", values.concurrency) ?? config.concurrency,
+      onCaseStart: reporter.onCaseStart,
+      observer: { attemptStart: reporter.onAttemptStart, event: reporter.onEvent, worlds: reporter.onWorlds },
+      onCaseDone: (v) => {
+        if (v.status === "fail" || v.status === "error") failed = true;
+        pending = pending.then(() => reporter.onCaseDone(v));
+      },
+    });
+    await pending;
+    await reporter.onRunEnd(report);
+  } finally {
+    results?.writer.interrupt(); // no-op after a normal end
+  }
+  if (results?.writer.ok && io.stderr.isTTY)
+    io.stderr.write(`results: ${relative(io.cwd, results.writer.runDir) || "."} (open with viewport-evals ui)\n`);
   if (values.accept) {
     for (const r of await acceptPlaceholders(cases, report.verdicts, {
       headroom: config.acceptHeadroom,

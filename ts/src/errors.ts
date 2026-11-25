@@ -6,6 +6,7 @@ import { ViewportError, type ViewportErrorOptions } from "@viewportai/core";
 
 export type EvalsErrorCode =
   | "evals.case_invalid"
+  | "evals.invariant_invalid"
   | "evals.config_invalid"
   | "evals.agent_not_found"
   | "evals.fixture_missing"
@@ -22,7 +23,13 @@ export type EvalsErrorCode =
   | "evals.script_exhausted"
   | "evals.invalid_tool_call"
   | "evals.timeout"
-  | "evals.run_failed";
+  | "evals.run_failed"
+  | "evals.export_failed"
+  | "evals.simulated_time_exceeded"
+  | "evals.clock_unsupported"
+  | "evals.world_invalid"
+  | "evals.world_not_found"
+  | "evals.world_fault";
 
 export class ViewportEvalsError extends ViewportError {
   declare readonly code: EvalsErrorCode;

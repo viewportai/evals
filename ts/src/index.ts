@@ -37,6 +37,14 @@ export type {
   UseItem,
   Which,
 } from "./case/types.js";
+export {
+  type ClockPatch,
+  currentSimulatedClock,
+  type PatchOptions,
+  SimulatedClock,
+  type SimulatedClockOptions,
+  simulatedClock,
+} from "./clock/index.js";
 // Config
 export {
   type Agent,
@@ -54,7 +62,6 @@ export {
 } from "./config.js";
 // Errors
 export { ConfigError, type EvalsErrorCode, FixtureError, ViewportEvalsError } from "./errors.js";
-
 // Evaluation
 export {
   type AssertionPlugin,
@@ -108,6 +115,23 @@ export {
   memoryFixtureStore,
   parseFixture,
 } from "./fixture.js";
+// Invariants (invariant/v1, core's document, shared with Viewport HITL)
+export {
+  type ApprovalSelector,
+  type EventSelector,
+  type Invariant,
+  InvariantLoadError,
+  type InvariantsExpect,
+  type InvariantsFileRef,
+  loadInvariants,
+  loadInvariantsSync,
+  type ParsedInvariant,
+  parseInvariantsFile,
+  type Selector,
+  type ToolSelector,
+  type Violation,
+  violations,
+} from "./invariants/index.js";
 // Judges and pricing
 export {
   type FakeJudge,
@@ -168,3 +192,19 @@ export {
   type TraceUsage,
   trace,
 } from "./trace/index.js";
+// Simulated worlds (packs: `@viewportai/evals/worlds`)
+export {
+  type CreateOptions,
+  defineWorld,
+  type Seed,
+  World,
+  type WorldCall,
+  type WorldChange,
+  WorldError,
+  type WorldExpect,
+  type WorldFault,
+  type WorldHandler,
+  WorldInstance,
+  type WorldOptions,
+  type WorldToolOptions,
+} from "./world/index.js";

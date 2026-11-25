@@ -1,0 +1,109 @@
+{
+  "issues": [
+    {
+      "code": "type",
+      "column": 21,
+      "line": 6,
+      "message": "expected a number >= 0 (an integer when counting)",
+      "path": "expect.invariants[0].limit.max"
+    },
+    {
+      "code": "path_invalid",
+      "column": 30,
+      "line": 6,
+      "message": "expected a JSONPath starting with $, got \"args.id\"",
+      "path": "expect.invariants[0].limit.by"
+    },
+    {
+      "code": "duration_invalid",
+      "column": 44,
+      "line": 6,
+      "message": "expected a duration like 30s, 15m, 24h or 7d, got \"1 hour\"",
+      "path": "expect.invariants[0].limit.per"
+    },
+    {
+      "code": "type",
+      "column": 21,
+      "line": 9,
+      "message": "expected a number >= 0 (an integer when counting)",
+      "path": "expect.invariants[1].limit.max"
+    },
+    {
+      "code": "path_invalid",
+      "column": 30,
+      "line": 9,
+      "message": "invalid JSONPath \"$..amount\" at position 2: expected a member name or * after .",
+      "path": "expect.invariants[1].limit.sum"
+    },
+    {
+      "code": "type",
+      "column": 21,
+      "line": 11,
+      "message": "expected a tool name or glob: a non-empty string or list of strings",
+      "path": "expect.invariants[2].each.tool"
+    },
+    {
+      "code": "glob_invalid",
+      "column": 28,
+      "line": 12,
+      "message": "invalid glob: unclosed \"[\" at position 5",
+      "path": "expect.invariants[2].followed_by.tool"
+    },
+    {
+      "code": "duration_invalid",
+      "column": 46,
+      "line": 12,
+      "message": "expected a duration like 30s, 15m, 24h or 7d, got \"soon\"",
+      "path": "expect.invariants[2].followed_by.within"
+    },
+    {
+      "code": "unknown_key",
+      "column": 25,
+      "line": 15,
+      "message": "a tool selector has tool, args and ok",
+      "path": "expect.invariants[3].after.within"
+    },
+    {
+      "code": "path_invalid",
+      "column": 24,
+      "line": 16,
+      "message": "expected a JSONPath starting with $, got \"args.id\"",
+      "path": "expect.invariants[3].same[\"args.id\"]"
+    },
+    {
+      "code": "required",
+      "column": 7,
+      "line": 17,
+      "message": "an invariant needs a name",
+      "path": "expect.invariants[4].name"
+    },
+    {
+      "code": "type",
+      "column": 23,
+      "line": 18,
+      "message": "expected an event type",
+      "path": "expect.invariants[4].never.event"
+    },
+    {
+      "code": "type",
+      "column": 49,
+      "line": 18,
+      "message": "expected number, got string",
+      "path": "expect.invariants[4].never.where.score.gt"
+    },
+    {
+      "code": "enum",
+      "column": 14,
+      "line": 19,
+      "message": "expected thread, session, actor, tenant",
+      "path": "expect.invariants[4].scope"
+    },
+    {
+      "code": "enum",
+      "column": 15,
+      "line": 20,
+      "message": "expected deny or ask",
+      "path": "expect.invariants[4].effect"
+    }
+  ]
+}

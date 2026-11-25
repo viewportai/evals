@@ -8,7 +8,8 @@ export const NOUNS = {
   "agents": "agent runs",
   "skills": "skill loads",
   "handoffs": "handoffs",
-  "approvals": "approvals"
+  "approvals": "approvals",
+  "gated": "gated actions"
 } as const;
 export const MESSAGES = {
   "run.agent_failed": "agent failed: {error}",
@@ -63,9 +64,50 @@ export const MESSAGES = {
   "approvals.status.none": "no approval for {tool}",
   "approvals.before_side_effect.pass": "every approved tool ran after its approval",
   "approvals.before_side_effect.fail": "{tool} ran before its approval",
+  "gated.none": "no gated action for {tool}",
+  "gated.status.pass": "every gated action for {tool} ended {status}",
+  "gated.status.fail": "expected every gated action for {tool} to end {status}; got {names}",
+  "gated.decision.pass": "every policy decision for {tool} was {decision}",
+  "gated.decision.fail": "expected every policy decision for {tool} to be {decision}; got {names}",
   "agents.within.missing": "agent {agent} did not run",
   "events.pass": "matching {type} events: {n}",
   "events.fail": "expected {range} matching {type} events; got {n}",
+  "invariants.pass": "held; guarded events checked: {n}",
+  "invariants.never.pass": "no event matches {selector}",
+  "invariants.after.fail": "{event} has no earlier {selector}{same}{nearest}",
+  "invariants.not_after.fail": "{event} comes after {other}, which matches {selector}{same}",
+  "invariants.followed_by.fail": "{event} is not followed by {selector}{same}{within}{nearest}",
+  "invariants.never.fail": "{event} matches {selector}",
+  "invariants.limit.count.fail": "{event} is number {total}{partition}{window}, over max {max}",
+  "invariants.limit.sum.fail": "{event} brings the sum of {path} to {total}{partition}{window}, over max {max}",
+  "invariants.unresolved": "{event}: {path} resolves nothing on the guarded event (fail closed)",
+  "invariants.not_numeric": "{event}: {path} is {value}, not a number >= 0 (fail closed)",
+  "invariants.no_time": "{event} has no started_at, which {key} needs (fail closed)",
+  "invariants.summary": "{first}; {n} violations in total",
+  "invariants.part.same": " with the same {paths}",
+  "invariants.part.within": " within {within}",
+  "invariants.part.partition": " for {path} = {value}",
+  "invariants.part.window": " in the last {per}",
+  "invariants.part.nearest": "; nearest: {event} ({reason})",
+  "invariants.part.reason.status": "status {status}",
+  "invariants.part.reason.failed": "the call failed",
+  "invariants.part.reason.succeeded": "the call succeeded",
+  "invariants.part.reason.same": "{path} is {actual}, not {expected}",
+  "invariants.part.reason.same_missing": "{path} resolves nothing",
+  "invariants.part.reason.taken": "already covers events[{index}]",
+  "invariants.part.reason.too_late": "{delay} later, past within {within}",
+  "invariants.part.reason.no_time": "no started_at",
+  "world.undeclared": "world \"{name}\" is not declared in this case; add it under world:",
+  "world.fault": "{faults}; the call was rolled back. Raise WorldError for errors the model should see",
+  "world.mismatch": "the recorded world_change at {path} does not apply to the declared initial state; did the seed or the world change after recording?",
+  "world.state.pass": "end state matches",
+  "world.state.fail": "end state: {failures}",
+  "world.changed.pass": "changed exactly {paths}",
+  "world.changed.fail": "changed {paths}; expected exactly {expected}",
+  "world.only_changed.pass": "every change is under {paths}",
+  "world.only_changed.fail": "{paths} changed outside {allowed}",
+  "world.not_changed.pass": "nothing changed under {paths}",
+  "world.not_changed.fail": "{paths} changed under {guarded}",
   "use.not_found": "no assertion plugin named \"{name}\" is registered",
   "use.threw": "plugin threw: {message}",
   "use.pass": "passed",
@@ -461,6 +503,9 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           },
           "expect": {
             "$ref": "#/$defs/Expect"
+          },
+          "world": {
+            "$ref": "#/$defs/WorldDecls"
           }
         },
         "not": {
@@ -545,6 +590,9 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
               },
               "expect": {
                 "$ref": "#/$defs/Expect"
+              },
+              "world": {
+                "$ref": "#/$defs/WorldDecls"
               }
             },
             "not": {
@@ -637,6 +685,9 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           },
           "expect": {
             "$ref": "#/$defs/Expect"
+          },
+          "world": {
+            "$ref": "#/$defs/WorldDecls"
           }
         },
         "not": {
@@ -924,7 +975,7 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
               "array",
               "object"
             ],
-            "description": "Approvals by tool_name. A list is shorthand for called.",
+            "description": "Human approvals (decision: ask) by tool_name, once per approval_id. A list is shorthand for called.",
             "if": {
               "type": "array"
             },
@@ -1025,6 +1076,124 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 "before_side_effect": {
                   "type": "boolean",
                   "description": "Each approved tool's first tool_call comes after its approval."
+                }
+              }
+            }
+          },
+          "gated": {
+            "type": [
+              "array",
+              "object"
+            ],
+            "description": "Every policy outcome (each approval event: allow, ask, deny) by tool_name. A list is shorthand for called.",
+            "if": {
+              "type": "array"
+            },
+            "then": {
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "else": {
+              "additionalProperties": false,
+              "properties": {
+                "called": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "Each name appears at least once, in any order."
+                },
+                "not_called": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "None of these names appears. Unions across suite defaults."
+                },
+                "in_order": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "These names appear as a subsequence; other entries may be interleaved."
+                },
+                "exactly": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+                },
+                "unordered": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "The full sequence is this multiset, in any order."
+                },
+                "only": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": "Nothing outside this allow-list appears."
+                },
+                "first": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The first entry."
+                },
+                "last": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The last entry."
+                },
+                "count": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json",
+                  "description": "Total number of entries (Range)."
+                },
+                "counts": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "https://getviewport.com/schemas/range/v1.json"
+                  },
+                  "description": "Per-name counts (Ranges)."
+                },
+                "status": {
+                  "type": "object",
+                  "description": "Every gated action for the tool ended with this status (latest event per approval_id).",
+                  "additionalProperties": {
+                    "enum": [
+                      "allowed",
+                      "approved",
+                      "denied",
+                      "expired",
+                      "cancelled",
+                      "pending"
+                    ]
+                  }
+                },
+                "decision": {
+                  "type": "object",
+                  "description": "Every policy decision for the tool was this.",
+                  "additionalProperties": {
+                    "enum": [
+                      "allow",
+                      "ask",
+                      "deny"
+                    ]
+                  }
                 }
               }
             }
@@ -1220,7 +1389,12 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 "within": {
                   "type": "object",
                   "additionalProperties": {
-                    "$ref": "#/$defs/Expect"
+                    "$ref": "#/$defs/Expect",
+                    "not": {
+                      "required": [
+                        "world"
+                      ]
+                    }
                   },
                   "description": "Expectations on the sub-trajectory under each named agent."
                 }
@@ -1342,6 +1516,30 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 }
               }
             }
+          },
+          "invariants": {
+            "description": "Rules over the whole run (core's invariant/v1, shared with HITL), or { file } references. One assertion per invariant: invariants.<name>.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/InvariantsFile"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/InvariantsFile"
+                    },
+                    {
+                      "$ref": "https://getviewport.com/schemas/invariant/v1.json"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "world": {
+            "$ref": "#/$defs/WorldExpect"
           },
           "use": {
             "type": "array",
@@ -1509,6 +1707,86 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
             },
             "message": {
               "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+            }
+          }
+        }
+      },
+      "InvariantsFile": {
+        "description": "A YAML policy file whose invariants: list is read, relative to the case file.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "WorldDecls": {
+        "type": "object",
+        "description": "Simulated worlds by name: a fresh instance of a registered world per run. Agents get the instances as input.worlds.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+        },
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "use": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The registered world (config worlds, or a pack: crm, calendar, payments, inbox). Default: the name."
+            },
+            "seed": {
+              "type": "object",
+              "description": "Deep-merged over the world's default state: objects merge key by key; arrays and scalars replace."
+            }
+          }
+        }
+      },
+      "WorldExpect": {
+        "type": "object",
+        "description": "End-state assertions per declared world, keyed by its name under world:. The end state is the declared initial state with every recorded world_change applied.",
+        "propertyNames": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+        },
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+              "description": "A Matcher over the whole end state."
+            },
+            "changed": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\$",
+                "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
+              },
+              "description": "Exactly these paths changed (no wildcards); compared as a sorted set."
+            },
+            "only_changed": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\$",
+                "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
+              },
+              "description": "Every change is at or under one of these path patterns (* matches any one key or index)."
+            },
+            "not_changed": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^\\$",
+                "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
+              },
+              "description": "Nothing changed at, under or above these path patterns. Unions across suite defaults."
             }
           }
         }
@@ -1939,6 +2217,984 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
       },
       "duration_ms": {
         "type": "number"
+      }
+    }
+  },
+  "https://getviewport.com/schemas/evals/run/v1.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://getviewport.com/schemas/evals/run/v1.json",
+    "title": "Viewport Evals run",
+    "description": "<results_dir>/<run_id>/run.json: one invocation of the runner. Written with status running when the run starts and rewritten whole (temp file plus rename) when it ends. Timing, git and config fields differ between languages; it is not part of the byte-identity contract. Readers ignore unknown fields.",
+    "type": "object",
+    "required": [
+      "$schema",
+      "id",
+      "status",
+      "started_at",
+      "mode",
+      "tool",
+      "cases",
+      "counts"
+    ],
+    "properties": {
+      "$schema": {
+        "const": "https://getviewport.com/schemas/evals/run/v1.json"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^evr_[0-9A-HJKMNP-TV-Z]{26}$",
+        "description": "evr_<ulid>."
+      },
+      "status": {
+        "enum": [
+          "running",
+          "passed",
+          "failed",
+          "interrupted"
+        ],
+        "description": "running until the run ends; passed or failed from the report's ok; interrupted when the process stopped before the end."
+      },
+      "started_at": {
+        "type": "string",
+        "description": "RFC 3339 UTC with millisecond precision."
+      },
+      "ended_at": {
+        "type": "string",
+        "description": "RFC 3339 UTC with millisecond precision."
+      },
+      "duration_ms": {
+        "type": "number",
+        "minimum": 0
+      },
+      "mode": {
+        "enum": [
+          "auto",
+          "replay",
+          "record",
+          "rescore",
+          "live"
+        ]
+      },
+      "ci": {
+        "type": "boolean"
+      },
+      "tool": {
+        "type": "object",
+        "required": [
+          "package",
+          "version",
+          "language"
+        ],
+        "properties": {
+          "package": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "typescript",
+              "python"
+            ]
+          }
+        }
+      },
+      "git": {
+        "type": "object",
+        "required": [
+          "sha"
+        ],
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Absent on a detached HEAD."
+          },
+          "dirty": {
+            "type": "boolean",
+            "description": "Uncommitted changes when the run started."
+          }
+        }
+      },
+      "config": {
+        "type": "object",
+        "required": [
+          "sha256"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The config file, relative to the working directory."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "sha256 of the config file's bytes."
+          }
+        }
+      },
+      "tenant": {
+        "type": "string",
+        "description": "The tenant this run belongs to (DESIGN 20.12). Viewers filter by it."
+      },
+      "cases": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Cases selected for this run."
+      },
+      "counts": {
+        "type": "object",
+        "required": [
+          "pass",
+          "fail",
+          "error",
+          "skip",
+          "xfail",
+          "xpass"
+        ],
+        "properties": {
+          "pass": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fail": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "xfail": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "xpass": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "description": "Verdicts so far: zeros while running, final when the run ends."
+      },
+      "ok": {
+        "type": "boolean",
+        "description": "Present when the run ended: no fail, error or xpass."
+      },
+      "recorded": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Runs that called real models and were written to fixtures."
+      },
+      "report": {
+        "type": "string",
+        "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+        "description": "report.json (evals/report/v1), relative to this file; present when written."
+      },
+      "cases_index": {
+        "type": "string",
+        "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+        "description": "The run's case index (evals/index/v1, kind cases), relative to this file."
+      }
+    }
+  },
+  "https://getviewport.com/schemas/evals/index/v1.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://getviewport.com/schemas/evals/index/v1.json",
+    "title": "Viewport Evals results index",
+    "description": "Index files of the results directory (DESIGN 20.10). <results_dir>/index.json (kind runs) holds the newest 500 runs, newest first, and links older pages index-<k>.json; it is rewritten under the exclusive lock file .index.lock with temp plus rename and is rebuildable with `viewport-evals results reindex`. <run>/index.json (kind cases) and <run>/cases/<case>/index.json (kind attempts) belong to the run's writer. Every path is relative to the index file. A run dir missing from the index is invisible, not an error.",
+    "type": "object",
+    "required": [
+      "$schema",
+      "kind",
+      "items"
+    ],
+    "properties": {
+      "$schema": {
+        "const": "https://getviewport.com/schemas/evals/index/v1.json"
+      },
+      "kind": {
+        "enum": [
+          "runs",
+          "cases",
+          "attempts"
+        ]
+      },
+      "run": {
+        "type": "string",
+        "pattern": "^evr_[0-9A-HJKMNP-TV-Z]{26}$",
+        "description": "kind cases and attempts: the run."
+      },
+      "case": {
+        "type": "string",
+        "description": "kind attempts: the case id."
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "kind runs: 0 for index.json, k for index-<k>.json."
+      },
+      "pages": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "kind runs: number of pages."
+      },
+      "next": {
+        "type": "string",
+        "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+        "description": "kind runs: the next older page, absent on the last page."
+      },
+      "prev": {
+        "type": "string",
+        "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+        "description": "kind runs: the next newer page, absent on index.json."
+      },
+      "items": {
+        "type": "array"
+      }
+    },
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "runs"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "page",
+            "pages"
+          ],
+          "properties": {
+            "items": {
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "path",
+                  "status",
+                  "started_at",
+                  "mode",
+                  "language",
+                  "counts"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^evr_[0-9A-HJKMNP-TV-Z]{26}$",
+                    "description": "evr_<ulid>."
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "<run_id>/run.json."
+                  },
+                  "index": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "<run_id>/index.json: the run's cases."
+                  },
+                  "status": {
+                    "enum": [
+                      "running",
+                      "passed",
+                      "failed",
+                      "interrupted"
+                    ]
+                  },
+                  "started_at": {
+                    "type": "string",
+                    "description": "RFC 3339 UTC with millisecond precision."
+                  },
+                  "ended_at": {
+                    "type": "string",
+                    "description": "RFC 3339 UTC with millisecond precision."
+                  },
+                  "duration_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "mode": {
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "record",
+                      "rescore",
+                      "live"
+                    ]
+                  },
+                  "language": {
+                    "enum": [
+                      "typescript",
+                      "python"
+                    ]
+                  },
+                  "cases": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "counts": {
+                    "type": "object",
+                    "required": [
+                      "pass",
+                      "fail",
+                      "error",
+                      "skip",
+                      "xfail",
+                      "xpass"
+                    ],
+                    "properties": {
+                      "pass": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "fail": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "error": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "skip": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "xfail": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "xpass": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "git": {
+                    "type": "object",
+                    "required": [
+                      "sha"
+                    ],
+                    "properties": {
+                      "sha": {
+                        "type": "string"
+                      },
+                      "branch": {
+                        "type": "string",
+                        "description": "Absent on a detached HEAD."
+                      },
+                      "dirty": {
+                        "type": "boolean",
+                        "description": "Uncommitted changes when the run started."
+                      }
+                    }
+                  },
+                  "tenant": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "cases"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "run"
+          ],
+          "properties": {
+            "items": {
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "dir",
+                  "status"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The case id."
+                  },
+                  "file": {
+                    "type": "string",
+                    "description": "The case file, relative to the working directory, / separators."
+                  },
+                  "dir": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "cases/<case dir>, relative to this index. The dir is the id when it is a safe path segment, else a sanitized id plus a hash."
+                  },
+                  "verdict": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "cases/<case dir>/verdict.json; present when the case is done."
+                  },
+                  "attempts": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "cases/<case dir>/index.json: the case's attempts."
+                  },
+                  "status": {
+                    "enum": [
+                      "running",
+                      "incomplete",
+                      "pass",
+                      "fail",
+                      "error",
+                      "skip",
+                      "xfail",
+                      "xpass"
+                    ],
+                    "description": "running until the verdict is written; incomplete when the run ended before it."
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "passes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "required": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "duration_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "attempts"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "run",
+            "case"
+          ],
+          "properties": {
+            "items": {
+              "items": {
+                "type": "object",
+                "required": [
+                  "n",
+                  "status",
+                  "trajectory"
+                ],
+                "properties": {
+                  "n": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-based attempt number (the verdict's runs[n - 1])."
+                  },
+                  "status": {
+                    "enum": [
+                      "running",
+                      "passed",
+                      "failed",
+                      "incomplete"
+                    ],
+                    "description": "incomplete: the attempt started but produced no result (the case errored or stopped early)."
+                  },
+                  "retries": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "latency_ms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "trajectory": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "attempt-<n>.trajectory.jsonl."
+                  },
+                  "world": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "attempt-<n>.world.json, when the attempt touched a world."
+                  },
+                  "invariants": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "attempt-<n>.invariants.json, when the case declares invariants."
+                  },
+                  "diff": {
+                    "type": "string",
+                    "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                    "description": "attempt-<n>.diff.json, when the case compares against a baseline."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "https://getviewport.com/schemas/evals/world/v1.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://getviewport.com/schemas/evals/world/v1.json",
+    "title": "Viewport Evals world changes",
+    "description": "attempt-<n>.world.json: what one attempt did to each simulated world (DESIGN 20.1, 20.7), derived from the trajectory's world_change and world_fault events, so the trajectory stays the source of truth. Written only when the attempt touched a world. Byte-identical between TypeScript and Python. Events are referenced by index, never by id (ids are random per run).",
+    "type": "object",
+    "required": [
+      "$schema",
+      "worlds"
+    ],
+    "properties": {
+      "$schema": {
+        "const": "https://getviewport.com/schemas/evals/world/v1.json"
+      },
+      "worlds": {
+        "type": "object",
+        "description": "Per world name, in code point order.",
+        "additionalProperties": {
+          "type": "object",
+          "required": [
+            "changes"
+          ],
+          "properties": {
+            "before": {
+              "description": "The initial state, when the writer knows it."
+            },
+            "after": {
+              "description": "The end state, when the writer knows the initial state."
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "op",
+                  "path",
+                  "event"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "add",
+                      "remove",
+                      "replace"
+                    ]
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "Core JSONPath subset, relative to the world, starting with $."
+                  },
+                  "before": {
+                    "description": "remove and replace."
+                  },
+                  "after": {
+                    "description": "add and replace."
+                  },
+                  "event": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The world_change event that carries this change."
+                  },
+                  "tool_call": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The tool_call event that caused it (the world_change's parent), when recorded."
+                  }
+                }
+              },
+              "description": "In trajectory order, then in each event's order."
+            },
+            "faults": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "event",
+                  "tool_name",
+                  "error"
+                ],
+                "properties": {
+                  "event": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "0-based index into the attempt trajectory's events (line index + 2 of attempt-<n>.trajectory.jsonl, after the header)."
+                  },
+                  "tool_name": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "object",
+                    "required": [
+                      "type",
+                      "message"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "tool_call": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "0-based index into the attempt trajectory's events (line index + 2 of attempt-<n>.trajectory.jsonl, after the header)."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "https://getviewport.com/schemas/evals/invariants/v1.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://getviewport.com/schemas/evals/invariants/v1.json",
+    "title": "Viewport Evals invariant results",
+    "description": "attempt-<n>.invariants.json: every invariant of the case (expect.invariants, core invariant/v1) checked over one attempt's trajectory. The same results are invariants.<name> assertions in the verdict. Written only when the case declares invariants. Byte-identical between TypeScript and Python.",
+    "type": "object",
+    "required": [
+      "$schema",
+      "results"
+    ],
+    "properties": {
+      "$schema": {
+        "const": "https://getviewport.com/schemas/evals/invariants/v1.json"
+      },
+      "results": {
+        "type": "array",
+        "description": "In declaration order.",
+        "items": {
+          "type": "object",
+          "required": [
+            "name",
+            "passed",
+            "message",
+            "violations"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string",
+              "description": "The invariants.<name> assertion message."
+            },
+            "violations": {
+              "type": "array",
+              "description": "In event order.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "event",
+                  "message"
+                ],
+                "properties": {
+                  "event": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The offending event."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "turn": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "step": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "https://getviewport.com/schemas/evals/trajectory_diff/v1.json": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://getviewport.com/schemas/evals/trajectory_diff/v1.json",
+    "title": "Viewport Evals trajectory diff",
+    "description": "attempt-<n>.diff.json: a baseline trajectory against this attempt's (DESIGN 20.3, 20.10 item 8): tool steps aligned by LCS, argument diffs per aligned call, the output, and deltas. Written only when the case compares against a baseline. Byte-identical between TypeScript and Python.",
+    "type": "object",
+    "required": [
+      "$schema",
+      "steps",
+      "deltas"
+    ],
+    "properties": {
+      "$schema": {
+        "const": "https://getviewport.com/schemas/evals/trajectory_diff/v1.json"
+      },
+      "baseline": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "fixture, report, imported, or a path relative to this file."
+          },
+          "trajectory": {
+            "type": "string",
+            "description": "The baseline trajectory id."
+          }
+        }
+      },
+      "steps": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "op",
+            "tool"
+          ],
+          "properties": {
+            "op": {
+              "enum": [
+                "same",
+                "changed",
+                "added",
+                "removed"
+              ]
+            },
+            "tool": {
+              "type": "string"
+            },
+            "baseline": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The baseline's tool_call event; absent for added."
+            },
+            "candidate": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "This attempt's tool_call event; absent for removed."
+            },
+            "args": {
+              "type": "array",
+              "description": "changed: argument differences, core JSONPath subset relative to the args.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "op",
+                  "path"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "add",
+                      "remove",
+                      "replace"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "before": {},
+                  "after": {}
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "required": [
+          "same"
+        ],
+        "properties": {
+          "same": {
+            "type": "boolean"
+          },
+          "baseline": {},
+          "candidate": {}
+        }
+      },
+      "deltas": {
+        "type": "object",
+        "properties": {
+          "model_calls": {
+            "type": "object",
+            "required": [
+              "baseline",
+              "candidate"
+            ],
+            "properties": {
+              "baseline": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "candidate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "candidate - baseline; null when either side is unknown."
+              }
+            }
+          },
+          "tokens": {
+            "type": "object",
+            "required": [
+              "baseline",
+              "candidate"
+            ],
+            "properties": {
+              "baseline": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "candidate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "candidate - baseline; null when either side is unknown."
+              }
+            }
+          },
+          "cost_usd": {
+            "type": "object",
+            "required": [
+              "baseline",
+              "candidate"
+            ],
+            "properties": {
+              "baseline": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "candidate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "candidate - baseline; null when either side is unknown."
+              }
+            }
+          },
+          "latency_ms": {
+            "type": "object",
+            "required": [
+              "baseline",
+              "candidate"
+            ],
+            "properties": {
+              "baseline": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "candidate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "candidate - baseline; null when either side is unknown."
+              }
+            }
+          }
+        }
+      },
+      "violations": {
+        "type": "array",
+        "description": "Invariant violations in this attempt that the baseline did not have.",
+        "items": {
+          "type": "object",
+          "required": [
+            "invariant",
+            "event",
+            "message"
+          ],
+          "properties": {
+            "invariant": {
+              "type": "string"
+            },
+            "event": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "0-based index into the attempt trajectory's events (line index + 2 of attempt-<n>.trajectory.jsonl, after the header)."
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
       }
     }
   }

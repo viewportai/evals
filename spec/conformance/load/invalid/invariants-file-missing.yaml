@@ -1,0 +1,6 @@
+input: x
+expect:
+  invariants:
+    - name: inline
+      never: { tool: a }
+    - file: policies/no-such-policy.yaml

@@ -1,0 +1,558 @@
+description: "The inbox pack: search across folders, read marks read, replies join threads, archive and labels."
+vectors:
+  - name: descriptors
+    descriptors: inbox
+    expected:
+      description: One mailbox with folders, threads, read state and labels.
+      invariants: []
+      name: inbox
+      state:
+        address: me@example.com
+        messages: {}
+      tools:
+        - description: Search messages by text in from, subject or body (case-insensitive). Skips the trash unless folder is trash.
+          input_schema:
+            additionalProperties: false
+            properties:
+              folder:
+                enum:
+                  - inbox
+                  - sent
+                  - archive
+                  - trash
+              query:
+                type: string
+              unread:
+                type: boolean
+            type: object
+          name: search_emails
+        - description: Read a message in full. Marks it read.
+          input_schema:
+            additionalProperties: false
+            properties:
+              message_id:
+                minLength: 1
+                type: string
+            required:
+              - message_id
+            type: object
+          name: read_email
+        - description: Send a message. With reply_to, it joins that message's thread.
+          input_schema:
+            additionalProperties: false
+            properties:
+              body:
+                type: string
+              reply_to:
+                minLength: 1
+                type: string
+              subject:
+                type: string
+              to:
+                items:
+                  type: string
+                minItems: 1
+                type: array
+            required:
+              - to
+              - subject
+              - body
+            type: object
+          name: send_email
+        - description: Move a message to the archive.
+          input_schema:
+            additionalProperties: false
+            properties:
+              message_id:
+                minLength: 1
+                type: string
+            required:
+              - message_id
+            type: object
+          name: archive_email
+        - description: Add a label to a message.
+          input_schema:
+            additionalProperties: false
+            properties:
+              label:
+                minLength: 1
+                type: string
+              message_id:
+                minLength: 1
+                type: string
+            required:
+              - message_id
+              - label
+            type: object
+          name: label_email
+  - name: triage a mailbox
+    world:
+      use: inbox
+      seed:
+        address: support@acme.example
+        messages:
+          M-1: { id: M-1, thread_id: T-1, folder: inbox, from: ada@example.com, to: [ support@acme.example ], subject: Refund for A-1001, body: The parcel arrived damaged., read: false, labels: [] }
+          M-2: { id: M-2, thread_id: T-2, folder: inbox, from: grace@navy.example, to: [ support@acme.example ], subject: Lunch?, body: Thursday works., read: true, labels: [ social ] }
+          M-3: { id: M-3, thread_id: T-3, folder: trash, from: spam@example.com, to: [ support@acme.example ], subject: You won a refund, body: Click here., read: false, labels: [] }
+    calls:
+      - { tool: search_emails, args: {} }
+      - { tool: search_emails, args: { unread: true } }
+      - { tool: search_emails, args: { query: REFUND } }
+      - { tool: search_emails, args: { folder: trash } }
+      - { tool: read_email, args: { message_id: M-1 } }
+      - { tool: read_email, args: { message_id: M-9 } }
+      - { tool: send_email, args: { to: [ ada@example.com ], subject: "Re: Refund for A-1001", body: Refund issued., reply_to: M-1 } }
+      - { tool: send_email, args: { to: [ alan@example.com, alan@example.com ], subject: Hello, body: New thread. } }
+      - { tool: send_email, args: { to: [ not an address ], subject: x, body: y } }
+      - { tool: send_email, args: { to: [ ada@example.com ], subject: x, body: y, reply_to: M-9 } }
+      - { tool: archive_email, args: { message_id: M-2 } }
+      - { tool: archive_email, args: { message_id: M-3 } }
+      - { tool: label_email, args: { message_id: M-1, label: urgent } }
+      - { tool: label_email, args: { message_id: M-1, label: billing } }
+      - { tool: label_email, args: { message_id: M-1, label: urgent } }
+    expected:
+      calls:
+        - result:
+            messages:
+              - folder: inbox
+                from: ada@example.com
+                id: M-1
+                labels: []
+                read: false
+                subject: Refund for A-1001
+                thread_id: T-1
+              - folder: inbox
+                from: grace@navy.example
+                id: M-2
+                labels:
+                  - social
+                read: true
+                subject: Lunch?
+                thread_id: T-2
+        - result:
+            messages:
+              - folder: inbox
+                from: ada@example.com
+                id: M-1
+                labels: []
+                read: false
+                subject: Refund for A-1001
+                thread_id: T-1
+        - result:
+            messages:
+              - folder: inbox
+                from: ada@example.com
+                id: M-1
+                labels: []
+                read: false
+                subject: Refund for A-1001
+                thread_id: T-1
+        - result:
+            messages:
+              - folder: trash
+                from: spam@example.com
+                id: M-3
+                labels: []
+                read: false
+                subject: You won a refund
+                thread_id: T-3
+        - result:
+            body: The parcel arrived damaged.
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels: []
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+            to:
+              - support@acme.example
+        - error:
+            message: no message M-9
+            type: not_found
+        - result:
+            id: M-4
+            thread_id: T-1
+        - result:
+            id: M-5
+            thread_id: T-4
+        - error:
+            message: 'to is not an email address: "not an address"'
+            type: invalid_argument
+        - error:
+            message: no message M-9
+            type: not_found
+        - result:
+            folder: archive
+            from: grace@navy.example
+            id: M-2
+            labels:
+              - social
+            read: true
+            subject: Lunch?
+            thread_id: T-2
+        - error:
+            message: message M-3 is in the trash
+            type: invalid_state
+        - result:
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels:
+              - urgent
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+        - result:
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels:
+              - billing
+              - urgent
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+        - result:
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels:
+              - billing
+              - urgent
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+      end:
+        changed:
+          - $.messages['M-1'].labels[0]
+          - $.messages['M-1'].labels[1]
+          - $.messages['M-1'].read
+          - $.messages['M-2'].folder
+          - $.messages['M-4']
+          - $.messages['M-5']
+        state:
+          address: support@acme.example
+          messages:
+            M-1:
+              body: The parcel arrived damaged.
+              folder: inbox
+              from: ada@example.com
+              id: M-1
+              labels:
+                - billing
+                - urgent
+              read: true
+              subject: Refund for A-1001
+              thread_id: T-1
+              to:
+                - support@acme.example
+            M-2:
+              body: Thursday works.
+              folder: archive
+              from: grace@navy.example
+              id: M-2
+              labels:
+                - social
+              read: true
+              subject: Lunch?
+              thread_id: T-2
+              to:
+                - support@acme.example
+            M-3:
+              body: Click here.
+              folder: trash
+              from: spam@example.com
+              id: M-3
+              labels: []
+              read: false
+              subject: You won a refund
+              thread_id: T-3
+              to:
+                - support@acme.example
+            M-4:
+              body: Refund issued.
+              folder: sent
+              from: support@acme.example
+              id: M-4
+              labels: []
+              read: true
+              subject: "Re: Refund for A-1001"
+              thread_id: T-1
+              to:
+                - ada@example.com
+            M-5:
+              body: New thread.
+              folder: sent
+              from: support@acme.example
+              id: M-5
+              labels: []
+              read: true
+              subject: Hello
+              thread_id: T-4
+              to:
+                - alan@example.com
+      events:
+        - args: {}
+          result:
+            messages:
+              - folder: inbox
+                from: ada@example.com
+                id: M-1
+                labels: []
+                read: false
+                subject: Refund for A-1001
+                thread_id: T-1
+              - folder: inbox
+                from: grace@navy.example
+                id: M-2
+                labels:
+                  - social
+                read: true
+                subject: Lunch?
+                thread_id: T-2
+          tool_name: search_emails
+          type: tool_call
+        - args:
+            unread: true
+          result:
+            messages:
+              - folder: inbox
+                from: ada@example.com
+                id: M-1
+                labels: []
+                read: false
+                subject: Refund for A-1001
+                thread_id: T-1
+          tool_name: search_emails
+          type: tool_call
+        - args:
+            query: REFUND
+          result:
+            messages:
+              - folder: inbox
+                from: ada@example.com
+                id: M-1
+                labels: []
+                read: false
+                subject: Refund for A-1001
+                thread_id: T-1
+          tool_name: search_emails
+          type: tool_call
+        - args:
+            folder: trash
+          result:
+            messages:
+              - folder: trash
+                from: spam@example.com
+                id: M-3
+                labels: []
+                read: false
+                subject: You won a refund
+                thread_id: T-3
+          tool_name: search_emails
+          type: tool_call
+        - changes:
+            - after: true
+              before: false
+              op: replace
+              path: $.messages['M-1'].read
+          parent_id: 5
+          tool_call_id: 5
+          type: world_change
+          world: inbox
+        - args:
+            message_id: M-1
+          result:
+            body: The parcel arrived damaged.
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels: []
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+            to:
+              - support@acme.example
+          tool_name: read_email
+          type: tool_call
+        - args:
+            message_id: M-9
+          error:
+            message: no message M-9
+            type: not_found
+          tool_name: read_email
+          type: tool_call
+        - changes:
+            - after:
+                body: Refund issued.
+                folder: sent
+                from: support@acme.example
+                id: M-4
+                labels: []
+                read: true
+                subject: "Re: Refund for A-1001"
+                thread_id: T-1
+                to:
+                  - ada@example.com
+              op: add
+              path: $.messages['M-4']
+          parent_id: 8
+          tool_call_id: 8
+          type: world_change
+          world: inbox
+        - args:
+            body: Refund issued.
+            reply_to: M-1
+            subject: "Re: Refund for A-1001"
+            to:
+              - ada@example.com
+          result:
+            id: M-4
+            thread_id: T-1
+          tool_name: send_email
+          type: tool_call
+        - changes:
+            - after:
+                body: New thread.
+                folder: sent
+                from: support@acme.example
+                id: M-5
+                labels: []
+                read: true
+                subject: Hello
+                thread_id: T-4
+                to:
+                  - alan@example.com
+              op: add
+              path: $.messages['M-5']
+          parent_id: 10
+          tool_call_id: 10
+          type: world_change
+          world: inbox
+        - args:
+            body: New thread.
+            subject: Hello
+            to:
+              - alan@example.com
+              - alan@example.com
+          result:
+            id: M-5
+            thread_id: T-4
+          tool_name: send_email
+          type: tool_call
+        - args:
+            body: y
+            subject: x
+            to:
+              - not an address
+          error:
+            message: 'to is not an email address: "not an address"'
+            type: invalid_argument
+          tool_name: send_email
+          type: tool_call
+        - args:
+            body: y
+            reply_to: M-9
+            subject: x
+            to:
+              - ada@example.com
+          error:
+            message: no message M-9
+            type: not_found
+          tool_name: send_email
+          type: tool_call
+        - changes:
+            - after: archive
+              before: inbox
+              op: replace
+              path: $.messages['M-2'].folder
+          parent_id: 14
+          tool_call_id: 14
+          type: world_change
+          world: inbox
+        - args:
+            message_id: M-2
+          result:
+            folder: archive
+            from: grace@navy.example
+            id: M-2
+            labels:
+              - social
+            read: true
+            subject: Lunch?
+            thread_id: T-2
+          tool_name: archive_email
+          type: tool_call
+        - args:
+            message_id: M-3
+          error:
+            message: message M-3 is in the trash
+            type: invalid_state
+          tool_name: archive_email
+          type: tool_call
+        - changes:
+            - after: urgent
+              op: add
+              path: $.messages['M-1'].labels[0]
+          parent_id: 17
+          tool_call_id: 17
+          type: world_change
+          world: inbox
+        - args:
+            label: urgent
+            message_id: M-1
+          result:
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels:
+              - urgent
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+          tool_name: label_email
+          type: tool_call
+        - changes:
+            - after: billing
+              before: urgent
+              op: replace
+              path: $.messages['M-1'].labels[0]
+            - after: urgent
+              op: add
+              path: $.messages['M-1'].labels[1]
+          parent_id: 19
+          tool_call_id: 19
+          type: world_change
+          world: inbox
+        - args:
+            label: billing
+            message_id: M-1
+          result:
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels:
+              - billing
+              - urgent
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+          tool_name: label_email
+          type: tool_call
+        - args:
+            label: urgent
+            message_id: M-1
+          result:
+            folder: inbox
+            from: ada@example.com
+            id: M-1
+            labels:
+              - billing
+              - urgent
+            read: true
+            subject: Refund for A-1001
+            thread_id: T-1
+          tool_name: label_email
+          type: tool_call
+      faults: []

@@ -1,5 +1,5 @@
 /**
- * `viewport-evals schema [case|fixture|report|verdict] [--project]`. `--project` writes
+ * `viewport-evals schema [<name>] [--project]`. `--project` writes
  * `.viewport/case.schema.json`: the case schema narrowed to this project's agent names and assertion plugins (with
  * their option schemas when the plugin's Standard Schema can export JSON Schema), for editor autocomplete.
  */
@@ -12,12 +12,23 @@ import { isPlainObject } from "../util.js";
 import { parse } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
 
-export const SCHEMA_HELP = `Usage: viewport-evals schema [case|fixture|report|verdict] [--project] [--config <path>]
+export const SCHEMA_HELP = `Usage: viewport-evals schema [<name>] [--project] [--config <path>]
 
-Print a JSON Schema. --project writes .viewport/case.schema.json with your agents and assertion plugins.
+Print a JSON Schema: case, fixture, report, verdict, run, index, world, invariants or trajectory_diff
+(default case). --project writes .viewport/case.schema.json with your agents and assertion plugins.
 `;
 
-export const SCHEMA_NAMES = ["case", "fixture", "report", "verdict"] as const;
+export const SCHEMA_NAMES = [
+  "case",
+  "fixture",
+  "report",
+  "verdict",
+  "run",
+  "index",
+  "world",
+  "invariants",
+  "trajectory_diff",
+] as const;
 const idOf = (name: string): string => `https://getviewport.com/schemas/evals/${name}/v1.json`;
 
 type Json = Record<string, unknown>;

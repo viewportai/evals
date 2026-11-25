@@ -67,6 +67,24 @@ def test_init_run_validate_accept(project: Path) -> None:
     assert code == 2 and 'Did you mean "tools"' in err
 
 
+def test_validate_prints_invariant_warnings_once(project: Path) -> None:
+    (project / "evals" / "policy.yaml").write_text(
+        "rules: {}\ninvariants:\n  - { name: grant first, each: { tool: a }, after: { tool: b } }\n"
+    )
+    (project / "evals" / "cases.yaml").write_text(
+        "cases:\n  - { id: c1, input: x, expect: { invariants: { file: policy.yaml } } }\n"
+        "  - { id: c2, input: y, expect: { invariants: { file: policy.yaml } } }\n"
+    )
+    code, out, _ = cli(project, "validate", "evals/cases.yaml")
+    assert code == 0
+    warnings = [line for line in out.splitlines() if line.startswith("warning: ")]
+    assert len(warnings) == 1
+    assert warnings[0].endswith(
+        "policy.yaml:3:5 invariants[0]: after has no same: one earlier event covers every later guarded event "
+        "(invariant.uncorrelated)"
+    )
+
+
 def test_run_reporters_bail_and_modes(project: Path) -> None:
     (project / "evals" / "fail.yaml").write_text("input: x\nallow_empty: true\nexpect: { output: nope }\n")
     code, out, _ = cli(
@@ -155,3 +173,11 @@ def test_parse_trace_and_select() -> None:
     assert [x.case["id"] for x in select_cases(lcs, grep="ze")] == ["b"]
     with pytest.raises(Exception, match="--grep"):
         select_cases(lcs, grep="(")
+
+
+def test_exporter_reporters_never_fail_the_run_unless_strict(project: Path) -> None:
+    env = {"PHOENIX_BASE_URL": "http://127.0.0.1:9"}  # nothing listens: the export fails
+    code, out, _ = cli(project, "run", "--mode", "live", "--reporter", "phoenix", env=env)
+    assert code == 0 and "phoenix export failed (results are unaffected)" in out
+    code, _, err = cli(project, "run", "--mode", "live", "--reporter", "phoenix", "--strict-export", env=env)
+    assert code == 2 and "evals.export_failed" in err

@@ -1,0 +1,365 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/index/v1.json",
+  "title": "Viewport Evals results index",
+  "description": "Index files of the results directory (DESIGN 20.10). <results_dir>/index.json (kind runs) holds the newest 500 runs, newest first, and links older pages index-<k>.json; it is rewritten under the exclusive lock file .index.lock with temp plus rename and is rebuildable with `viewport-evals results reindex`. <run>/index.json (kind cases) and <run>/cases/<case>/index.json (kind attempts) belong to the run's writer. Every path is relative to the index file. A run dir missing from the index is invisible, not an error.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "kind",
+    "items"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://getviewport.com/schemas/evals/index/v1.json"
+    },
+    "kind": {
+      "enum": [
+        "runs",
+        "cases",
+        "attempts"
+      ]
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^evr_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "kind cases and attempts: the run."
+    },
+    "case": {
+      "type": "string",
+      "description": "kind attempts: the case id."
+    },
+    "page": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "kind runs: 0 for index.json, k for index-<k>.json."
+    },
+    "pages": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "kind runs: number of pages."
+    },
+    "next": {
+      "type": "string",
+      "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+      "description": "kind runs: the next older page, absent on the last page."
+    },
+    "prev": {
+      "type": "string",
+      "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+      "description": "kind runs: the next newer page, absent on index.json."
+    },
+    "items": {
+      "type": "array"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "runs"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "page",
+          "pages"
+        ],
+        "properties": {
+          "items": {
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "path",
+                "status",
+                "started_at",
+                "mode",
+                "language",
+                "counts"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^evr_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "description": "evr_<ulid>."
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "<run_id>/run.json."
+                },
+                "index": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "<run_id>/index.json: the run's cases."
+                },
+                "status": {
+                  "enum": [
+                    "running",
+                    "passed",
+                    "failed",
+                    "interrupted"
+                  ]
+                },
+                "started_at": {
+                  "type": "string",
+                  "description": "RFC 3339 UTC with millisecond precision."
+                },
+                "ended_at": {
+                  "type": "string",
+                  "description": "RFC 3339 UTC with millisecond precision."
+                },
+                "duration_ms": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "mode": {
+                  "enum": [
+                    "auto",
+                    "replay",
+                    "record",
+                    "rescore",
+                    "live"
+                  ]
+                },
+                "language": {
+                  "enum": [
+                    "typescript",
+                    "python"
+                  ]
+                },
+                "cases": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "counts": {
+                  "type": "object",
+                  "required": [
+                    "pass",
+                    "fail",
+                    "error",
+                    "skip",
+                    "xfail",
+                    "xpass"
+                  ],
+                  "properties": {
+                    "pass": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fail": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "error": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "skip": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "xfail": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "xpass": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "git": {
+                  "type": "object",
+                  "required": [
+                    "sha"
+                  ],
+                  "properties": {
+                    "sha": {
+                      "type": "string"
+                    },
+                    "branch": {
+                      "type": "string",
+                      "description": "Absent on a detached HEAD."
+                    },
+                    "dirty": {
+                      "type": "boolean",
+                      "description": "Uncommitted changes when the run started."
+                    }
+                  }
+                },
+                "tenant": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "cases"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "run"
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "dir",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "The case id."
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The case file, relative to the working directory, / separators."
+                },
+                "dir": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "cases/<case dir>, relative to this index. The dir is the id when it is a safe path segment, else a sanitized id plus a hash."
+                },
+                "verdict": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "cases/<case dir>/verdict.json; present when the case is done."
+                },
+                "attempts": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "cases/<case dir>/index.json: the case's attempts."
+                },
+                "status": {
+                  "enum": [
+                    "running",
+                    "incomplete",
+                    "pass",
+                    "fail",
+                    "error",
+                    "skip",
+                    "xfail",
+                    "xpass"
+                  ],
+                  "description": "running until the verdict is written; incomplete when the run ended before it."
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "passes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "required": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "duration_ms": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "attempts"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "run",
+          "case"
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "type": "object",
+              "required": [
+                "n",
+                "status",
+                "trajectory"
+              ],
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "1-based attempt number (the verdict's runs[n - 1])."
+                },
+                "status": {
+                  "enum": [
+                    "running",
+                    "passed",
+                    "failed",
+                    "incomplete"
+                  ],
+                  "description": "incomplete: the attempt started but produced no result (the case errored or stopped early)."
+                },
+                "retries": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "latency_ms": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "trajectory": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "attempt-<n>.trajectory.jsonl."
+                },
+                "world": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "attempt-<n>.world.json, when the attempt touched a world."
+                },
+                "invariants": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "attempt-<n>.invariants.json, when the case declares invariants."
+                },
+                "diff": {
+                  "type": "string",
+                  "pattern": "^(?![/\\\\])(?!.*(^|/)\\.\\.?(/|$))[^\\\\]+$",
+                  "description": "attempt-<n>.diff.json, when the case compares against a baseline."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

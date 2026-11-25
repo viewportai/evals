@@ -101,3 +101,53 @@ def test_explicit_handler_and_usage() -> None:
     assert langchain_usage(None) is None
     with pytest.raises(Exception, match="script exhausted"):
         model.invoke("again")
+
+
+def test_hand_emitted_model_call_span_around_a_framework_call_counts_once() -> None:
+    """Harrison's pattern: a core span({"type": "model_call"}) around MODEL.invoke inside a LangGraph run, with the
+    LangGraph adapter installed by trace(). The hand-written span is what the user meant; the adapter's copy goes."""
+    from viewportai.core import span
+
+    auto_instrument()
+    llm = script(tool_call("lookup_order", order_id="A-1"), reply("done")).langgraph()
+
+    def model_step(messages: list[Any]) -> Any:
+        with span({"type": "model_call", "model": "detailer", "provider": "scripted"}) as s:
+            ai = llm.invoke(messages)
+            u = ai.usage_metadata or {}
+            s.set(usage={"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)})
+        return ai
+
+    def call_model(state: MessagesState) -> dict[str, Any]:
+        return {"messages": [model_step(state["messages"])]}
+
+    g = StateGraph(MessagesState)
+    g.add_node("model", call_model)
+    g.add_node("tools", ToolNode([lookup_order]))
+    g.add_edge(START, "model")
+    g.add_conditional_edges("model", tools_condition)
+    g.add_edge("tools", "model")
+    with trace(fixture=False) as t:
+        graph: Any = g.compile(name="support")
+        graph.invoke({"messages": [("user", "refund")]})
+    assert len(t.model_calls) == 2
+    assert {m.provider for m in t.model_calls} == {"scripted"}
+    assert t.meets({"model_calls": 2})
+
+
+def test_instrument_warns_when_the_framework_is_there_but_its_adapter_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import viewportai.evals.langgraph as adapter
+    from viewportai.evals._instrument import instrument, reset_instrumentation
+
+    def broken() -> None:
+        raise RuntimeError("hook API changed")
+
+    monkeypatch.setattr(adapter, "auto_instrument", broken)
+    reset_instrumentation()
+    with caplog.at_level("WARNING", logger="viewportai.evals"):
+        assert instrument(["langgraph"]) == []
+    assert "langchain_core is installed but its capture adapter failed to install" in caplog.text
+    assert "hook API changed" in caplog.text
+    reset_instrumentation()

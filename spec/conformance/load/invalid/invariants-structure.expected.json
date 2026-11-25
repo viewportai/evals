@@ -1,0 +1,74 @@
+{
+  "issues": [
+    {
+      "code": "operator_ambiguous",
+      "column": 7,
+      "line": 4,
+      "message": "an invariant has exactly one of after, not_after, followed_by, limit, never",
+      "path": "expect.invariants[0]"
+    },
+    {
+      "code": "required",
+      "column": 7,
+      "line": 8,
+      "message": "an invariant needs a name",
+      "path": "expect.invariants[1].name"
+    },
+    {
+      "code": "unexpected",
+      "column": 13,
+      "line": 10,
+      "message": "same correlates after, not_after and followed_by",
+      "path": "expect.invariants[1].same"
+    },
+    {
+      "code": "unexpected",
+      "column": 13,
+      "line": 12,
+      "message": "never selects its own events; drop each",
+      "path": "expect.invariants[2].each"
+    },
+    {
+      "code": "required",
+      "column": 7,
+      "line": 14,
+      "message": "after needs each: the guarded events",
+      "path": "expect.invariants[3].each"
+    },
+    {
+      "code": "ok_not_allowed",
+      "column": 52,
+      "line": 18,
+      "message": "ok filters tool_call events; approval selectors use status",
+      "path": "expect.invariants[4].after.ok"
+    },
+    {
+      "code": "selector_invalid",
+      "column": 13,
+      "line": 20,
+      "message": "a selector needs tool, approval or event",
+      "path": "expect.invariants[5].each"
+    },
+    {
+      "code": "unknown_key",
+      "column": 25,
+      "line": 21,
+      "message": "a tool selector has tool, args and ok",
+      "path": "expect.invariants[5].after.event"
+    },
+    {
+      "code": "operator_not_allowed",
+      "column": 48,
+      "line": 23,
+      "message": "operator \"judge\" is not allowed here",
+      "path": "expect.invariants[6].never.args.body.judge"
+    },
+    {
+      "code": "type",
+      "column": 14,
+      "line": 25,
+      "message": "expected a selector: { tool, args?, ok? }, { approval: { tool?, status? } } or { event, where? }",
+      "path": "expect.invariants[7].never"
+    }
+  ]
+}

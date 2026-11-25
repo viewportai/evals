@@ -1,0 +1,418 @@
+description: approvals are human decisions (decision ask, once per approval_id); gated is every policy outcome (CR-EVALS-2)
+trajectories:
+  - events:
+      - { type: model_call, model: m }
+      - { type: approval, tool_name: read_file, call_id: r1, decision: allow, status: allowed }
+      - { type: tool_call, tool_name: read_file, call_id: r1 }
+      - { type: approval, tool_name: read_file, call_id: r2, decision: allow }
+      - { type: tool_call, tool_name: read_file, call_id: r2 }
+      - { type: approval, tool_name: send_sms, call_id: s1, approval_id: ap1, decision: ask, status: pending }
+      - { type: approval, tool_name: send_sms, call_id: s1, approval_id: ap1, decision: ask, status: approved, decided_by: "slack:U1" }
+      - { type: tool_call, tool_name: send_sms, call_id: s1 }
+      - { type: approval, tool_name: delete_account, call_id: d1, decision: deny }
+vectors:
+  - name: policy-only allowed reads are not approvals; send_sms asked once and was approved
+    expect: { approvals: { called: [ send_sms ], not_called: [ read_file, delete_account ], exactly: [ send_sms ], status: { send_sms: approved }, before_side_effect: true } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - send_sms
+              expected:
+                - send_sms
+              message: "all present: send_sms"
+              name: approvals.called
+              passed: true
+            - actual:
+                - send_sms
+              expected:
+                - read_file
+                - delete_account
+              message: "none present: read_file, delete_account"
+              name: approvals.not_called
+              passed: true
+            - actual:
+                - send_sms
+              expected:
+                - send_sms
+              message: sequence is send_sms
+              name: approvals.exactly
+              passed: true
+              score: 1
+            - actual:
+                - approved
+              expected: approved
+              message: "send_sms: approved"
+              name: approvals.status.send_sms
+              passed: true
+            - message: every approved tool ran after its approval
+              name: approvals.before_side_effect
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - read_file
+              - send_sms
+      status: pass
+      tags: []
+      total: 1
+
+  - name: approvals list shorthand passes on the acceptance trajectory
+    expect: { approvals: [ send_sms ] }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - send_sms
+              expected:
+                - send_sms
+              message: "all present: send_sms"
+              name: approvals.called
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - read_file
+              - send_sms
+      status: pass
+      tags: []
+      total: 1
+
+  - name: pending then approved counts once and reads the latest status
+    expect: { approvals: { count: 1, status: { send_sms: approved } }, gated: { counts: { send_sms: 2 }, status: { send_sms: approved } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1
+              expected: 1
+              message: "approvals: 1"
+              name: approvals.count
+              passed: true
+            - actual:
+                - approved
+              expected: approved
+              message: "send_sms: approved"
+              name: approvals.status.send_sms
+              passed: true
+            - actual: 2
+              expected: 2
+              message: "send_sms: 2"
+              name: gated.counts.send_sms
+              passed: true
+            - actual:
+                - approved
+              expected: approved
+              message: every gated action for send_sms ended approved
+              name: gated.status.send_sms
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - read_file
+              - send_sms
+      status: pass
+      tags: []
+      total: 1
+
+  - name: gated holds every policy outcome with status and decision maps
+    expect:
+      gated:
+        exactly: [ read_file, read_file, send_sms, send_sms, delete_account ]
+        not_called: [ issue_refund ]
+        status: { read_file: allowed, delete_account: denied }
+        decision: { read_file: allow, send_sms: ask, delete_account: deny }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - read_file
+                - read_file
+                - send_sms
+                - send_sms
+                - delete_account
+              expected:
+                - issue_refund
+              message: "none present: issue_refund"
+              name: gated.not_called
+              passed: true
+            - actual:
+                - read_file
+                - read_file
+                - send_sms
+                - send_sms
+                - delete_account
+              expected:
+                - read_file
+                - read_file
+                - send_sms
+                - send_sms
+                - delete_account
+              message: sequence is read_file > read_file > send_sms > send_sms > delete_account
+              name: gated.exactly
+              passed: true
+              score: 1
+            - actual:
+                - denied
+              expected: denied
+              message: every gated action for delete_account ended denied
+              name: gated.status.delete_account
+              passed: true
+            - actual:
+                - allowed
+                - allowed
+              expected: allowed
+              message: every gated action for read_file ended allowed
+              name: gated.status.read_file
+              passed: true
+            - actual:
+                - deny
+              expected: deny
+              message: every policy decision for delete_account was deny
+              name: gated.decision.delete_account
+              passed: true
+            - actual:
+                - allow
+                - allow
+              expected: allow
+              message: every policy decision for read_file was allow
+              name: gated.decision.read_file
+              passed: true
+            - actual:
+                - ask
+                - ask
+              expected: ask
+              message: every policy decision for send_sms was ask
+              name: gated.decision.send_sms
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - read_file
+              - send_sms
+      status: pass
+      tags: []
+      total: 1
+
+  - name: gated fails on status, decision, a missing tool and the sequence
+    expect:
+      gated:
+        called: [ issue_refund ]
+        not_called: [ delete_account ]
+        status: { send_sms: denied, issue_refund: approved }
+        decision: { read_file: ask, issue_refund: allow }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - read_file
+                - read_file
+                - send_sms
+                - send_sms
+                - delete_account
+              expected:
+                - issue_refund
+              message: missing issue_refund; sequence was read_file > read_file > send_sms > send_sms > delete_account
+              name: gated.called
+              passed: false
+            - actual:
+                - read_file
+                - read_file
+                - send_sms
+                - send_sms
+                - delete_account
+              expected:
+                - delete_account
+              message: "present: delete_account; sequence was read_file > read_file > send_sms > send_sms > delete_account"
+              name: gated.not_called
+              passed: false
+            - expected: approved
+              message: no gated action for issue_refund
+              name: gated.status.issue_refund
+              passed: false
+            - actual:
+                - approved
+              expected: denied
+              message: expected every gated action for send_sms to end denied; got approved
+              name: gated.status.send_sms
+              passed: false
+            - expected: allow
+              message: no gated action for issue_refund
+              name: gated.decision.issue_refund
+              passed: false
+            - actual:
+                - allow
+                - allow
+              expected: ask
+              message: expected every policy decision for read_file to be ask; got allow, allow
+              name: gated.decision.read_file
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - read_file
+              - send_sms
+      status: fail
+      tags: []
+      total: 1
+
+  - name: approvals fail where only a policy decided
+    expect: { approvals: { called: [ read_file ], status: { delete_account: denied } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - send_sms
+              expected:
+                - read_file
+              message: missing read_file; sequence was send_sms
+              name: approvals.called
+              passed: false
+            - expected: denied
+              message: no approval for delete_account
+              name: approvals.status.delete_account
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - read_file
+              - send_sms
+      status: fail
+      tags: []
+      total: 1
+
+  - name: asks without an approval_id count once per event
+    expect: { approvals: { count: 2, status: { send_email: approved } } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_email, decision: ask, status: approved }
+          - { type: approval, tool_name: send_email, decision: ask, status: approved }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2
+              expected: 2
+              message: "approvals: 2"
+              name: approvals.count
+              passed: true
+            - actual:
+                - approved
+                - approved
+              expected: approved
+              message: "send_email: approved"
+              name: approvals.status.send_email
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools: []
+      status: pass
+      tags: []
+      total: 1
+
+  - name: a policy allow does not count as approval before the side effect
+    expect: { approvals: { before_side_effect: true }, gated: [ send_sms ] }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_sms, decision: allow, status: allowed }
+          - { type: tool_call, tool_name: send_sms }
+          - { type: approval, tool_name: send_sms, decision: ask, status: approved }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: send_sms ran before its approval
+              name: approvals.before_side_effect
+              passed: false
+            - actual:
+                - send_sms
+                - send_sms
+              expected:
+                - send_sms
+              message: "all present: send_sms"
+              name: gated.called
+              passed: true
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_sms
+      status: fail
+      tags: []
+      total: 1

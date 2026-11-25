@@ -19,6 +19,11 @@ from ._errors import ConfigError
 from ._expect.plugins import AssertionPlugin, registered_assertions
 from ._pricing import ModelPrice, PriceTable, merge_prices
 from ._util import did_you_mean
+from ._world import World, WorldInstance
+from .worlds import PACKS
+
+DEFAULT_RESULTS_DIR = ".viewport/evals/runs"
+"""Where runs are written for the viewer, relative to the project root."""
 
 Mode = Literal["auto", "replay", "record", "rescore", "live"]
 MODES: tuple[Mode, ...] = get_args(Mode)
@@ -45,6 +50,9 @@ class CaseInput:
     case_id: str
     turn: int
     """0-based conversation turn."""
+    worlds: dict[str, WorldInstance] = field(default_factory=dict[str, WorldInstance])
+    """The case's simulated worlds by their name under ``world:``: fresh instances per run, the same across turns.
+    Give ``worlds["shop"].tools`` to the agent."""
 
 
 Agent: TypeAlias = Callable[..., "Any | Awaitable[Any]"]
@@ -76,6 +84,10 @@ class EvalsConfig:
     instrument: bool | list[str] = True
     accept_headroom: float = 0.2
     mode: Mode | None = None
+    results_dir: str = ""
+    """Absolute path of the results directory the viewer reads. Default ``<root>/.viewport/evals/runs``."""
+    worlds: Mapping[str, World] = field(default_factory=dict[str, World])
+    """Worlds for YAML ``world: { <name>: { use: <key> } }``. The packs (crm, calendar, payments, inbox) resolve too."""
     root_dir: str = field(default_factory=os.getcwd)
     path: str | None = None
 
@@ -105,6 +117,9 @@ def config_from_env(env: Mapping[str, str]) -> dict[str, Any]:
     cases = get("CASES")
     if cases is not None:
         out["cases"] = _env_list(cases)
+    rd = get("RESULTS_DIR")
+    if rd is not None:
+        out["results_dir"] = rd
     fd = get("FIXTURES_DIR")
     if fd is not None:
         out["fixtures_dir"] = fd
@@ -157,7 +172,7 @@ def registered_agents() -> Mapping[str, Agent]:
 
 _FILE_KEYS = (
     "agent", "agents", "cases", "pricing", "assertions", "judges", "fixtures_dir", "concurrency", "replay",
-    "instrument", "accept_headroom", "mode",
+    "instrument", "accept_headroom", "mode", "worlds", "results_dir",
 )  # fmt: skip
 
 
@@ -175,6 +190,8 @@ def resolve_config(
     instrument: bool | Sequence[str] | None = None,
     accept_headroom: float | None = None,
     mode: Mode | None = None,
+    worlds: Mapping[str, World | str] | None = None,
+    results_dir: str | None = None,
     root_dir: str | None = None,
     path: str | None = None,
     env: Mapping[str, str] | None = None,
@@ -188,6 +205,12 @@ def resolve_config(
         if not callable(obj):
             raise ConfigError("evals.config_invalid", f"agent {a!r} is not callable")
         return cast("Agent", obj)
+
+    def load_world(key: str, w: World | str) -> World:
+        obj = import_object(w) if isinstance(w, str) else w
+        if not isinstance(obj, World):
+            raise ConfigError("evals.config_invalid", f"world {key!r} is not a World (make one with world(...))")
+        return obj
 
     case_globs = from_env.get("cases", cases)
     rep = replay if isinstance(replay, ReplayOptions) else ReplayOptions(**dict(replay or {}))
@@ -212,9 +235,14 @@ def resolve_config(
         ),
         accept_headroom=0.2 if accept_headroom is None else accept_headroom,
         mode=from_env.get("mode", mode),
+        worlds={k: load_world(k, v) for k, v in (worlds or {}).items()},
         root_dir=root,
         path=path,
     )
+    if "results_dir" in from_env:
+        cfg.results_dir = os.path.abspath(from_env["results_dir"])
+    else:
+        cfg.results_dir = os.path.normpath(os.path.join(root, results_dir or DEFAULT_RESULTS_DIR))
     if "fixtures_dir" in from_env:
         cfg.fixtures_dir = os.path.abspath(from_env["fixtures_dir"])
     elif fixtures_dir is not None:
@@ -279,6 +307,19 @@ def resolve_agent(name: str | None, config: EvalsConfig) -> tuple[str, Agent]:
         "no agent is registered: set `agent` in [tool.viewport.evals]"
         if not names
         else f"the case names no agent and several are registered ({', '.join(names)}); add `agent:` to the case",
+    )
+
+
+def resolve_world(key: str, config: EvalsConfig) -> World:
+    """The world ``use: <key>`` names: a configured one, else a pack."""
+    w = config.worlds.get(key) or PACKS.get(key)
+    if w is not None:
+        return w
+    known = sorted({*config.worlds, *PACKS})
+    hint = did_you_mean(key, known)
+    raise ConfigError(
+        "evals.world_not_found",
+        f'unknown world "{key}"; registered: {", ".join(known)}' + (f'. Did you mean "{hint}"?' if hint else ""),
     )
 
 

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ..clock import hold_if_simulated
 from ._types import ServedResponse, WireRequest, WireResponse
 
 if TYPE_CHECKING:
@@ -107,11 +108,12 @@ def _patch(mod: Any) -> tuple[Any, Any]:
         wire = WireRequest(request.method, _url(request.url), request.read() or None)
 
         def upstream(_wire: WireRequest) -> WireResponse:
-            response = original_sync(self, request)
-            try:
-                return _wire_response(response, response.read())  # read() decodes content-encoding
-            finally:
-                response.close()
+            with hold_if_simulated():  # real network time: a simulated clock must not jump meanwhile
+                response = original_sync(self, request)
+                try:
+                    return _wire_response(response, response.read())  # read() decodes content-encoding
+                finally:
+                    response.close()
 
         return _to_response(mod, stream_cls, session.handle(wire, upstream), request)
 
@@ -122,11 +124,12 @@ def _patch(mod: Any) -> tuple[Any, Any]:
         wire = WireRequest(request.method, _url(request.url), (await request.aread()) or None)
 
         async def upstream(_wire: WireRequest) -> WireResponse:
-            response = await original_async(self, request)
-            try:
-                return _wire_response(response, await response.aread())
-            finally:
-                await response.aclose()
+            with hold_if_simulated():  # real network time: a simulated clock must not jump meanwhile
+                response = await original_async(self, request)
+                try:
+                    return _wire_response(response, await response.aread())
+                finally:
+                    await response.aclose()
 
         return _to_response(mod, stream_cls, await session.ahandle(wire, upstream), request)
 

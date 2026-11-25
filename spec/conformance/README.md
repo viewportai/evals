@@ -25,9 +25,10 @@ message is covered.
 | `fixtures/*.fixture.json` | read then write a fixture with stable JSON: output equals the file byte for byte |
 | `load/valid/*.yaml` | a case file that loads -> the normalized cases (`<name>.expected.json`) |
 | `load/invalid/*.yaml` | a case file that fails -> the SpecIssues (`<name>.expected.json`) |
+| `worlds/*.yaml` | simulated worlds: the snapshot diff, world paths, pack descriptors and tool semantics |
 | `capture/<adapter>/` | a scripted model run through an adapter -> the normalized trajectory (owned by the adapter work) |
 
-Output order: `verdicts`, then `runner` (files sorted by path, recursively; vectors in file order), then
+Output order: `verdicts`, then `runner`, then `worlds` (files sorted by path, recursively; vectors in file order), then
 `fixtures` (sorted), then `load/valid`, then `load/invalid` (sorted). Sorting is by code point of the path relative to
 `spec/conformance`, `/`-separated. Vector ids: `<rel path>#<vector name>` for YAML vector files, `<rel path>` for
 fixtures and load vectors.
@@ -83,6 +84,7 @@ vectors:
     agent:                                  # scripted agent: one step per agent invocation, in order
       - { output: "...", events: [...] }    # emit each event into the ambient sink, then return output
       - { crash: { type: RateLimitError, message: "429" } }   # emit events, then throw an error of that type
+      - { calls: [ { world: ledger, tool: append, args: { item: a } } ], output: ok }  # world tools first
     expected:
       verdict: { ... }                      # normalized verdict
       calls: 3                              # how many times the agent was invoked
@@ -90,7 +92,8 @@ vectors:
       fixture: { ... }                      # present only when written (see below)
 ```
 
-The scripted agent throws `ScriptExhausted: script exhausted` when called past its steps. A crash is an error whose
+A step's `calls` run first, in order: `input.worlds[world].tool(tool).execute(args ?? {})`, each error swallowed
+(a framework hands tool errors to the model). The scripted agent throws `ScriptExhausted: script exhausted` when called past its steps. A crash is an error whose
 type (`name` in TS, the class name in Python) is `crash.type` and whose message is `crash.message`. Config: the
 scripted agent is the default agent (no named agents), plugins and judges as for verdict vectors. `runCase` uses the
 vector's mode, `ci`, the memory store and the frozen clock.
@@ -106,8 +109,9 @@ and key order by code point (U+FB01 sorts before U+1F600, unlike UTF-16).
 
 ## Load vectors (`load/`)
 
-Input: the file text, loaded with `parseCaseFile(text, <file name>)`. Output: `{ cases: [normalized case...] }`, or
-on a load error `{ issues: [{ code, path, message, suggestion?, line?, column? }] }` (no `file`). Issues are sorted
+Input: the file text, loaded with `parseCaseFile(text, <file name>)`. Output: `{ cases: [normalized case...] }`, plus
+`warnings` (same shape as issues, every case's warnings in case order) when there are any, or on a load error
+`{ issues: [{ code, path, message, suggestion?, line?, column? }] }` (no `file`). Issues are sorted
 by line, then column; issues without a position keep their order, after positioned ones.
 
 ## Normalization
@@ -115,14 +119,64 @@ by line, then column; issues without a position keep their order, after position
 The verdict is `evals/verdict/v1` without `duration_ms`, `file`, `mode`, and without each run's `trajectory`.
 Wall-clock latency is 0 under the frozen clock.
 
+## World vectors (`worlds/`)
+
+```yaml
+vectors:
+  - name: ...
+    diff: { before: { ... }, after: { ... } }      # -> { changes, replays }
+  - name: ...
+    paths: [ "$.refunds['R-1']", "$.items[*]" ]    # -> [{ path, concrete, pattern }]
+  - name: ...
+    descriptors: crm                               # -> { name, description, invariants, state, tools }
+  - name: ...
+    world: { use: payments, seed: { ... }, name: optional instance name }
+    calls: [ { tool: create_charge, args: { ... } } ]
+    # -> { calls, events, faults, end }
+```
+
+- `diff`: `changes` is the snapshot diff; `replays` is whether applying it to `before` gives `after` (deep equal).
+- `paths`: each authored path parsed as a concrete path (`changed`) and as a pattern (`only_changed`,
+  `not_changed`): the canonical form, or `{ error: message }`.
+- `descriptors`: the world's name, description (or null), invariants, default state, and per tool `{ name,
+  description (or null), input_schema }` from a fresh instance, in definition order.
+- `world` + `calls`: a fresh instance; each call runs `tool(name).execute(args ?? {})` inside one sink. `calls` is
+  `{ result }` (null for none) or `{ error: { type, message } }` (a ViewportError's code as the type, else the
+  error's name in TS and class name in Python). `events` are every event in delivery order without `id`,
+  `started_at` and `latency_ms`, with `parent_id` and `tool_call_id` replaced by the index of the event they name.
+  `faults` is `[{ tool, error }]`. `end` is `{ state, changed }`, or `{ error }` when reading it fails (after a fault).
+
+Worlds the vectors use: the packs (`crm`, `calendar`, `payments`, `inbox`) and `conformance/ledger`, registered by the
+harness for every kind (verdict and runner configs pass it as `worlds`). Its state is `{ items: [], count: 0 }`;
+`append { item }` pushes the item, increments `count` and returns `{ count }`; `append_then_fail { item, code }` pushes,
+then raises `WorldError(code, "refused <item>")`; `append_then_crash { item }` pushes, then raises an error of type
+`Kaput` with message `crashed on <item>`; `leak` sets `count` to NaN; `clear` sets `items` to `[]`; `emit_inside` emits
+a `{ type: note }` event. Every tool returns null unless stated.
+
 ## Engine rules the vectors depend on
 
 - Map-shaped expectations (`counts`, `approvals.status`, `agents.within`) are evaluated in code point order of their
   keys, not authoring order.
 - `evals.nothing_captured` applies only when the case reads the trajectory (any of `tools`, `model_calls`, `budget`,
   `approvals`, `skills`, `agents`, `handoffs`, `events`) and `allow_empty` is not set.
-- An approval's status is `status`, else its `decision` mapped `allow` -> `approved`, `deny` -> `denied`, `ask` ->
-  `pending`.
+- An approval's status is `status`, else its `decision` mapped `allow` -> `allowed`, `deny` -> `denied`, `ask` ->
+  `pending`. `approvals` is the human stream: `decision: ask` events, once per `approval_id` (latest status wins; an
+  event without one counts alone). `gated` is every approval event; its `status` map reads the latest event per
+  `approval_id`, its `decision` map every event.
+- Invariants (`expect.invariants`, `invariant/v1`): one assertion per invariant, `invariants.<name>`, after
+  `events` and before `use`. An approval event without `status` reads its `decision` as above. Event times are RFC 3339 `started_at` parsed to epoch ms (fraction truncated); anything else is no time.
+  A `{ file }` reference is read relative to the case file and inlined by the loader.
+- Worlds (`world:` and `expect.world`): `use` defaults to the name under `world:` and resolves against the config's
+  worlds, then the packs. The initial state is the world's default with the seed deep-merged (objects key by key;
+  arrays, scalars and null replace). The end state is the initial state with every `world_change` of that world
+  applied in trajectory order; a change whose parent is missing or of the wrong kind, an add whose key exists, or a
+  remove or replace whose `before` differs is `world.<name>` failing with `world.mismatch`. Worlds are evaluated after
+  invariants and before `use`, in code point order of their names: `fault` (every declared world with `world_fault`
+  events, even without `expect.world`), then `state`, `changed`, `only_changed`, `not_changed`. Paths are compared in
+  canonical form; `changed` is a sorted set (structural order: indexes numerically and before names, names by code
+  point, parents first). `only_changed` passes when every changed path is at or under a pattern; `not_changed` fails
+  on any changed path at, under or above a pattern (`*` matches one key or index). A world's shipped invariants are
+  unioned before the case's own; `evals.nothing_captured` still reads only the authored expectations.
 - Cost totals are rounded half up to 10 decimals: `floor(x * 1e10 + 0.5) / 1e10`.
 - A judgment cache miss may call the judge unless `ci` is true or the mode is `replay`; otherwise it is
   `evals.judgment_missing`.

@@ -1,0 +1,92 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/report/v1.json",
+  "counts": { "error": 1, "fail": 1, "pass": 1, "skip": 1, "xfail": 0, "xpass": 0 },
+  "duration_ms": 40,
+  "mode": "replay",
+  "ok": false,
+  "recorded": 0,
+  "tool": { "language": "typescript", "package": "@viewportai/evals", "version": "0.1.0" },
+  "verdicts": [
+    {
+      "id": "refund-happy-path",
+      "file": "evals/refunds.yaml",
+      "tags": ["golden"],
+      "status": "pass",
+      "mode": "replay",
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 12,
+      "runs": [
+        {
+          "passed": true,
+          "retries": 0,
+          "recorded": false,
+          "assertions": [
+            { "name": "tools.exactly", "passed": true, "message": "sequence is lookup_order > issue_refund", "score": 1 },
+            { "name": "output", "passed": true, "message": "matched", "score": 0.9 }
+          ],
+          "stats": { "tools": ["lookup_order", "issue_refund"], "model_calls": 3, "tokens": 955, "cost_usd": 0.0041, "latency_ms": 900 },
+          "trajectory": { "events": [], "input": "My order A-1001 arrived damaged.", "output": "Refund R-1001 issued." }
+        }
+      ]
+    },
+    {
+      "id": "flaky",
+      "file": "evals/refunds.yaml",
+      "tags": [],
+      "status": "fail",
+      "mode": "replay",
+      "passes": 1,
+      "required": 2,
+      "total": 3,
+      "duration_ms": 30,
+      "runs": [
+        {
+          "passed": true, "retries": 0, "recorded": false,
+          "assertions": [{ "name": "output", "passed": true, "message": "matched" }],
+          "stats": { "tools": [], "model_calls": 1, "tokens": 10, "cost_usd": null, "latency_ms": 5 },
+          "trajectory": { "events": [], "input": { "prompt": "hi" }, "output": "R-1" }
+        },
+        {
+          "passed": false, "retries": 0, "recorded": false,
+          "assertions": [{ "name": "output", "passed": false, "message": "output: expected to contain \"R-\", got \"no\"" }],
+          "stats": { "tools": [], "model_calls": 1, "tokens": 10, "cost_usd": null, "latency_ms": 5 },
+          "trajectory": { "events": [] }
+        },
+        {
+          "passed": false, "retries": 0, "recorded": false,
+          "assertions": [{ "name": "output", "passed": false, "message": "output: expected to contain \"R-\", got \"later\"" }],
+          "stats": { "tools": [], "model_calls": 1, "tokens": 10, "cost_usd": null, "latency_ms": 5 },
+          "trajectory": { "events": [] }
+        }
+      ]
+    },
+    {
+      "id": "no-fixture",
+      "file": "evals/other.yaml",
+      "tags": [],
+      "status": "error",
+      "mode": "replay",
+      "passes": 0,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 1,
+      "runs": [],
+      "error": { "code": "evals.fixture_missing", "message": "no fixture at evals/__fixtures__/no-fixture.fixture.json" }
+    },
+    {
+      "id": "later",
+      "file": "evals/other.yaml",
+      "tags": [],
+      "status": "skip",
+      "mode": "replay",
+      "passes": 0,
+      "required": 0,
+      "total": 1,
+      "duration_ms": 0,
+      "runs": [],
+      "reason": "upstream outage"
+    }
+  ]
+}

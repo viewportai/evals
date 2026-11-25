@@ -1,5 +1,10 @@
-/** The reporter interface: three hooks, called in order. Every built-in reporter implements only this. */
-import type { Mode, Report, Verdict } from "../run/runner.js";
+/**
+ * The reporter interface: three hooks, called in order, plus optional live hooks for reporters that stream a run
+ * as it happens (the results directory). Every hook is optional.
+ */
+import type { Event } from "@viewportai/core";
+import type { LoadedCase } from "../case/load.js";
+import type { Mode, Report, TrajectoryHeader, Verdict, WorldStates } from "../run/runner.js";
 
 /** Where a reporter writes. `process.stdout` qualifies; so does `{ write: (s) => chunks.push(s) }`. */
 export interface Writer {
@@ -19,6 +24,14 @@ export interface Reporter {
   onRunStart?(info: RunStartInfo): void | Promise<void>;
   onCaseDone?(verdict: Verdict): void | Promise<void>;
   onRunEnd?(report: Report): void | Promise<void>;
+  /** Live, synchronous: a case begins. */
+  onCaseStart?(c: LoadedCase): void;
+  /** Live, synchronous: an attempt begins (again, with the same number, on a retry). */
+  onAttemptStart?(c: LoadedCase, attempt: number, header: TrajectoryHeader): void;
+  /** Live, synchronous: an event of that attempt was captured. */
+  onEvent?(c: LoadedCase, attempt: number, event: Event): void;
+  /** Live, synchronous: the declared worlds' states before and after an evaluated attempt. */
+  onWorlds?(c: LoadedCase, attempt: number, worlds: Readonly<Record<string, WorldStates>>): void;
 }
 
 export interface ReporterOptions {

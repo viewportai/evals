@@ -21,4 +21,8 @@ class CaseLoadError(SpecError):
     """A case file is invalid. ``issues`` carry file, line and column."""
 
 
-__all__ = ["CaseLoadError", "ConfigError", "FixtureError", "ViewportEvalsError"]
+class InvariantLoadError(SpecError):
+    """An invariants document is invalid. ``issues`` carry file, line and column."""
+
+
+__all__ = ["CaseLoadError", "ConfigError", "FixtureError", "InvariantLoadError", "ViewportEvalsError"]

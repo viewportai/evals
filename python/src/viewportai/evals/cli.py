@@ -31,6 +31,9 @@ from ._pricing import PriceTable, call_cost, trajectory_cost
 from ._run.runner import RunOptions, arun_cases, default_mode, is_ci
 from ._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .reporters import Reporter, RunStartInfo, combine_reporters, pretty_reporter, reporter_for, stats_line
+from .results import ResultsReporter, results_enabled, results_reporter
+from .results._cli import UsageError as ResultsUsageError
+from .results._cli import results_command, ui_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -47,10 +50,12 @@ Commands:
   run [globs...]       run cases (records what is missing locally, replays everything in CI)
   validate [globs...]  check case files without running them
   show <fixture>       print a recorded run as a tree
-  schema [name]        print a JSON Schema (case, fixture, report, verdict); --project for your agents and plugins
+  schema [name]        print a JSON Schema (case, verdict, run, world, ...); --project for your agents and plugins
   init                 create a config, an example case and a CI workflow
   import <file>        turn a trajectory or OTLP JSON trace into a fixture (--case <id>)
   migrate [globs...]   upgrade pre-v1 cases and fixtures
+  ui [dir]             serve the results directory to the viewer on 127.0.0.1:7073
+  results reindex      rebuild the results directory's indexes
 
 Run `viewport-evals <command> --help` for options. Docs: https://docs.getviewport.com/evals
 """
@@ -109,11 +114,16 @@ Options:
   --tag <tag>            only cases with this tag (repeatable)
   --exclude-tag <tag>    skip cases with this tag (repeatable)
   --grep <pattern>       only cases whose id or description matches (regex)
-  --reporter <name[=path]>  pretty, json, junit, markdown, github (repeatable)
+  --reporter <name[=path]>  pretty, json, junit, markdown, github, or a score exporter: langfuse, braintrust,
+                         langsmith, phoenix, otel (repeatable; keys from each platform's environment variables)
+  --strict-export        fail the run when a score export fails (default: warn and keep the verdicts)
   --concurrency <n>      cases in parallel (default 4)
   --accept               fill ~ placeholders in expect from this run's recordings
   --watch                re-run when cases, fixtures or code change
   --bail                 stop starting cases after the first failure
+  --results              write the results directory the viewer reads (default: on, off under CI)
+  --no-results           do not write it
+  --tenant <id>          record the run under this tenant
   --config <path>        pyproject.toml with [tool.viewport.evals]
 """
 
@@ -152,7 +162,7 @@ def _positive_int(flag: str, value: str | None) -> int | None:
     return int(value)
 
 
-def reporters_for(specs: Sequence[str] | None, io: CliIo) -> list[Reporter]:
+def reporters_for(specs: Sequence[str] | None, io: CliIo, *, strict_export: bool = False) -> list[Reporter]:
     """The requested reporters (default pretty), plus github under GitHub Actions."""
 
     def resolve(spec: str) -> str:
@@ -160,7 +170,7 @@ def reporters_for(specs: Sequence[str] | None, io: CliIo) -> list[Reporter]:
         return f"{name}={Path(io.cwd, path)}" if eq else spec
 
     out: list[Reporter] = (
-        [reporter_for(resolve(s), out=io.stdout, env=io.env) for s in specs]
+        [reporter_for(resolve(s), out=io.stdout, env=io.env, strict_export=strict_export) for s in specs]
         if specs
         else [pretty_reporter(out=io.stdout, env=io.env)]
     )
@@ -190,7 +200,11 @@ def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
         return EXIT_USAGE
     mode = _mode(ns, cfg, io)
     ci = is_ci(io.env)
-    reporter = combine_reporters(reporters_for(ns.reporter, io))
+    reporters = reporters_for(ns.reporter, io, strict_export=ns.strict_export)
+    results = _results_for(ns, cfg, io)
+    if results is not None:
+        reporters.append(results)
+    reporter = combine_reporters(reporters)
     failed = False
 
     def done(v: Verdict) -> None:
@@ -201,16 +215,42 @@ def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
 
     if ns.bail:
         cases = [_Bailable(lc, lambda: failed) for lc in cases]
-    reporter.on_run_start(RunStartInfo(mode, len(cases), ci))
     opts = RunOptions(
-        config=cfg, mode=mode, ci=ci, concurrency=_positive_int("concurrency", ns.concurrency), on_case_done=done
+        config=cfg,
+        mode=mode,
+        ci=ci,
+        concurrency=_positive_int("concurrency", ns.concurrency),
+        on_case_done=done,
+        on_case_start=results.case_start if results is not None else None,
+        observer=results,
     )
-    report = asyncio.run(arun_cases(cases, opts))
-    reporter.on_run_end(report)
+    try:
+        reporter.on_run_start(RunStartInfo(mode, len(cases), ci))
+        report = asyncio.run(arun_cases(cases, opts))
+        reporter.on_run_end(report)
+    finally:
+        if results is not None:
+            results.writer.interrupt()  # no-op after a normal end
+    if results is not None and results.writer.ok and io.stderr.isatty():
+        io.stderr.write(f"results: {os.path.relpath(results.writer.run_dir, io.cwd)} (open with viewport-evals ui)\n")
     if ns.accept:
         for r in accept_placeholders(cases, report["verdicts"], prices=cfg.prices, headroom=cfg.accept_headroom):
             io.stderr.write(f"{os.path.relpath(r.file, io.cwd)}: accepted {', '.join(r.filled)}\n")
     return EXIT_OK if report["ok"] else EXIT_FAILED
+
+
+def _results_for(ns: argparse.Namespace, cfg: EvalsConfig, io: CliIo) -> ResultsReporter | None:
+    """The results reporter for this run, unless ``--no-results`` or CI (without ``--results``) turns it off."""
+    if ns.results and ns.no_results:
+        raise UsageError("--results and --no-results contradict; drop one")
+    flag = True if ns.results else False if ns.no_results else None
+    if not results_enabled(flag, io.env):
+        return None
+
+    def warn(message: str) -> None:
+        io.stderr.write(f"{message}\n")
+
+    return results_reporter(cfg.results_dir, cwd=io.cwd, config_path=cfg.path, tenant=ns.tenant, warn=warn)
 
 
 class _Bailable(LoadedCase):
@@ -262,6 +302,10 @@ def _run_command(args: Sequence[str], io: CliIo) -> int:
     p.add_argument("--accept", action="store_true")
     p.add_argument("--watch", action="store_true")
     p.add_argument("--bail", action="store_true")
+    p.add_argument("--strict-export", action="store_true")
+    p.add_argument("--results", action="store_true")
+    p.add_argument("--no-results", action="store_true")
+    p.add_argument("--tenant")
     p.add_argument("--config")
     ns = p.parse_args(list(args))
     if ns.help:
@@ -322,6 +366,13 @@ def _validate_command(args: Sequence[str], io: CliIo) -> int:
         n = len(err.issues)
         io.stdout.write(f"{n} issue{'' if n == 1 else 's'}\n")
         return EXIT_USAGE
+    # Warnings never fail validation; one policy file referenced twice warns once.
+    warned: set[str] = set()
+    for w in (w for lc in cases for w in lc.warnings):
+        line = f"warning: {format_issue(w)} ({w.code})"
+        if line not in warned:
+            io.stdout.write(f"{line}\n")
+        warned.add(line)
     for lc in cases:
         expect: Mapping[str, Any] = lc.case.get("expect") or {}
         mc = expect.get("model_calls")
@@ -485,11 +536,12 @@ def _show_command(args: Sequence[str], io: CliIo) -> int:
 
 # ---------------------------------------------------------------- schema
 
-SCHEMA_HELP = """Usage: viewport-evals schema [case|fixture|report|verdict] [--project] [--config <path>]
+SCHEMA_HELP = """Usage: viewport-evals schema [<name>] [--project] [--config <path>]
 
-Print a JSON Schema. --project writes .viewport/case.schema.json with your agents and assertion plugins.
+Print a JSON Schema: case, fixture, report, verdict, run, index, world, invariants or trajectory_diff
+(default case). --project writes .viewport/case.schema.json with your agents and assertion plugins.
 """
-SCHEMA_NAMES = ("case", "fixture", "report", "verdict")
+SCHEMA_NAMES = ("case", "fixture", "report", "verdict", "run", "index", "world", "invariants", "trajectory_diff")
 
 
 def _schema_id(name: str) -> str:
@@ -764,6 +816,20 @@ def _conformance_command(args: Sequence[str], io: CliIo) -> int:
     return EXIT_OK
 
 
+def _ui_command(args: Sequence[str], io: CliIo) -> int:
+    try:
+        return ui_command(args, io)
+    except ResultsUsageError as err:
+        raise UsageError(str(err)) from err
+
+
+def _results_command(args: Sequence[str], io: CliIo) -> int:
+    try:
+        return results_command(args, io)
+    except ResultsUsageError as err:
+        raise UsageError(str(err)) from err
+
+
 COMMANDS: Mapping[str, Callable[[Sequence[str], CliIo], int]] = {
     "run": _run_command,
     "validate": _validate_command,
@@ -772,6 +838,8 @@ COMMANDS: Mapping[str, Callable[[Sequence[str], CliIo], int]] = {
     "init": _init_command,
     "import": _import_command,
     "migrate": _migrate_command,
+    "ui": _ui_command,
+    "results": _results_command,
     "conformance": _conformance_command,
 }
 

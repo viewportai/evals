@@ -112,6 +112,9 @@
         },
         "expect": {
           "$ref": "#/$defs/Expect"
+        },
+        "world": {
+          "$ref": "#/$defs/WorldDecls"
         }
       },
       "not": {
@@ -196,6 +199,9 @@
             },
             "expect": {
               "$ref": "#/$defs/Expect"
+            },
+            "world": {
+              "$ref": "#/$defs/WorldDecls"
             }
           },
           "not": {
@@ -288,6 +294,9 @@
         },
         "expect": {
           "$ref": "#/$defs/Expect"
+        },
+        "world": {
+          "$ref": "#/$defs/WorldDecls"
         }
       },
       "not": {
@@ -575,7 +584,7 @@
             "array",
             "object"
           ],
-          "description": "Approvals by tool_name. A list is shorthand for called.",
+          "description": "Human approvals (decision: ask) by tool_name, once per approval_id. A list is shorthand for called.",
           "if": {
             "type": "array"
           },
@@ -676,6 +685,124 @@
               "before_side_effect": {
                 "type": "boolean",
                 "description": "Each approved tool's first tool_call comes after its approval."
+              }
+            }
+          }
+        },
+        "gated": {
+          "type": [
+            "array",
+            "object"
+          ],
+          "description": "Every policy outcome (each approval event: allow, ask, deny) by tool_name. A list is shorthand for called.",
+          "if": {
+            "type": "array"
+          },
+          "then": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "else": {
+            "additionalProperties": false,
+            "properties": {
+              "called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Each name appears at least once, in any order."
+              },
+              "not_called": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "None of these names appears. Unions across suite defaults."
+              },
+              "in_order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "These names appear as a subsequence; other entries may be interleaved."
+              },
+              "exactly": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence equals this list. ~ is a placeholder filled by --accept."
+              },
+              "unordered": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The full sequence is this multiset, in any order."
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Nothing outside this allow-list appears."
+              },
+              "first": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The first entry."
+              },
+              "last": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The last entry."
+              },
+              "count": {
+                "$ref": "https://getviewport.com/schemas/range/v1.json",
+                "description": "Total number of entries (Range)."
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "https://getviewport.com/schemas/range/v1.json"
+                },
+                "description": "Per-name counts (Ranges)."
+              },
+              "status": {
+                "type": "object",
+                "description": "Every gated action for the tool ended with this status (latest event per approval_id).",
+                "additionalProperties": {
+                  "enum": [
+                    "allowed",
+                    "approved",
+                    "denied",
+                    "expired",
+                    "cancelled",
+                    "pending"
+                  ]
+                }
+              },
+              "decision": {
+                "type": "object",
+                "description": "Every policy decision for the tool was this.",
+                "additionalProperties": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                }
               }
             }
           }
@@ -871,7 +998,12 @@
               "within": {
                 "type": "object",
                 "additionalProperties": {
-                  "$ref": "#/$defs/Expect"
+                  "$ref": "#/$defs/Expect",
+                  "not": {
+                    "required": [
+                      "world"
+                    ]
+                  }
                 },
                 "description": "Expectations on the sub-trajectory under each named agent."
               }
@@ -993,6 +1125,30 @@
               }
             }
           }
+        },
+        "invariants": {
+          "description": "Rules over the whole run (core's invariant/v1, shared with HITL), or { file } references. One assertion per invariant: invariants.<name>.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InvariantsFile"
+            },
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/InvariantsFile"
+                  },
+                  {
+                    "$ref": "https://getviewport.com/schemas/invariant/v1.json"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "world": {
+          "$ref": "#/$defs/WorldExpect"
         },
         "use": {
           "type": "array",
@@ -1160,6 +1316,86 @@
           },
           "message": {
             "$ref": "https://getviewport.com/schemas/matcher/v1.json"
+          }
+        }
+      }
+    },
+    "InvariantsFile": {
+      "description": "A YAML policy file whose invariants: list is read, relative to the case file.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "WorldDecls": {
+      "type": "object",
+      "description": "Simulated worlds by name: a fresh instance of a registered world per run. Agents get the instances as input.worlds.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "use": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The registered world (config worlds, or a pack: crm, calendar, payments, inbox). Default: the name."
+          },
+          "seed": {
+            "type": "object",
+            "description": "Deep-merged over the world's default state: objects merge key by key; arrays and scalars replace."
+          }
+        }
+      }
+    },
+    "WorldExpect": {
+      "type": "object",
+      "description": "End-state assertions per declared world, keyed by its name under world:. The end state is the declared initial state with every recorded world_change applied.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+            "description": "A Matcher over the whole end state."
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\$",
+              "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
+            },
+            "description": "Exactly these paths changed (no wildcards); compared as a sorted set."
+          },
+          "only_changed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\$",
+              "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
+            },
+            "description": "Every change is at or under one of these path patterns (* matches any one key or index)."
+          },
+          "not_changed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\$",
+              "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
+            },
+            "description": "Nothing changed at, under or above these path patterns. Unions across suite defaults."
           }
         }
       }

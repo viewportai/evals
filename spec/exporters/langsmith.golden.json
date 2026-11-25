@@ -1,0 +1,375 @@
+{
+  "env": {
+    "BRAINTRUST_API_KEY": "bt-test",
+    "BRAINTRUST_API_URL": "http://fake.test",
+    "LANGFUSE_BASE_URL": "http://fake.test",
+    "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
+    "LANGFUSE_SECRET_KEY": "sk-lf-test",
+    "LANGSMITH_API_KEY": "ls-test",
+    "LANGSMITH_ENDPOINT": "http://fake.test",
+    "PHOENIX_API_KEY": "px-test",
+    "PHOENIX_BASE_URL": "http://fake.test"
+  },
+  "requests": [
+    {
+      "body": {
+        "name": "viewport-evals",
+        "type": "PROJECT"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v2/sessions?upsert=true"
+    },
+    {
+      "body": {
+        "post": [
+          {
+            "dotted_order": "20260101T000000000000Z0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+            "end_time": "2026-01-01T00:00:00.012000Z",
+            "extra": {
+              "metadata": {
+                "case_id": "refund-happy-path",
+                "file": "evals/refunds.yaml",
+                "mode": "replay",
+                "passes": 1,
+                "required": 1,
+                "run_id": "run-1",
+                "source": "viewport-evals",
+                "status": "pass",
+                "tags": [
+                  "golden"
+                ],
+                "total": 1
+              }
+            },
+            "id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+            "inputs": {
+              "input": "My order A-1001 arrived damaged."
+            },
+            "name": "refund-happy-path",
+            "outputs": {
+              "output": "Refund R-1001 issued."
+            },
+            "run_type": "chain",
+            "session_id": "00000000-0000-8000-8000-000000000001",
+            "start_time": "2026-01-01T00:00:00.000000Z",
+            "tags": [
+              "golden"
+            ],
+            "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+          },
+          {
+            "dotted_order": "20260101T000000000000Za615a606-5538-8085-a6ed-5a2744d62a24",
+            "end_time": "2026-01-01T00:00:00.030000Z",
+            "extra": {
+              "metadata": {
+                "case_id": "flaky",
+                "file": "evals/refunds.yaml",
+                "mode": "replay",
+                "passes": 1,
+                "required": 2,
+                "run_id": "run-1",
+                "source": "viewport-evals",
+                "status": "fail",
+                "tags": [],
+                "total": 3
+              }
+            },
+            "id": "a615a606-5538-8085-a6ed-5a2744d62a24",
+            "inputs": {
+              "input": {
+                "prompt": "hi"
+              }
+            },
+            "name": "flaky",
+            "outputs": {
+              "output": "R-1"
+            },
+            "run_type": "chain",
+            "session_id": "00000000-0000-8000-8000-000000000001",
+            "start_time": "2026-01-01T00:00:00.000000Z",
+            "tags": [],
+            "trace_id": "a615a606-5538-8085-a6ed-5a2744d62a24"
+          },
+          {
+            "dotted_order": "20260101T000000000000Z5023cc27-c2ef-844f-9ce4-abdcd55cb7f1",
+            "end_time": "2026-01-01T00:00:00.001000Z",
+            "error": "no fixture at evals/__fixtures__/no-fixture.fixture.json",
+            "extra": {
+              "metadata": {
+                "case_id": "no-fixture",
+                "file": "evals/other.yaml",
+                "mode": "replay",
+                "passes": 0,
+                "required": 1,
+                "run_id": "run-1",
+                "source": "viewport-evals",
+                "status": "error",
+                "tags": [],
+                "total": 1
+              }
+            },
+            "id": "5023cc27-c2ef-844f-9ce4-abdcd55cb7f1",
+            "inputs": {
+              "input": null
+            },
+            "name": "no-fixture",
+            "outputs": {
+              "output": null
+            },
+            "run_type": "chain",
+            "session_id": "00000000-0000-8000-8000-000000000001",
+            "start_time": "2026-01-01T00:00:00.000000Z",
+            "tags": [],
+            "trace_id": "5023cc27-c2ef-844f-9ce4-abdcd55cb7f1"
+          }
+        ]
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/runs/batch"
+    },
+    {
+      "body": {
+        "comment": "pass",
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "5ff8c824-8fa3-8aff-a2ee-56403fbc2bf8",
+        "key": "viewport.passed",
+        "run_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+        "score": 1,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "94f8f33f-1921-8ffb-9b77-5522f01f125e",
+        "key": "viewport.pass_rate",
+        "run_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+        "score": 1,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "comment": "sequence is lookup_order > issue_refund",
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "4c74171d-82ea-8e99-9b3b-18dfc079f6e5",
+        "key": "tools.exactly",
+        "run_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+        "score": 1,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "69f55150-b666-8348-95fc-be7c312edf8f",
+        "key": "tools.exactly:score",
+        "run_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+        "score": 1,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "comment": "matched",
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "3236c022-aeb2-8f97-8261-92f8dc9b3f26",
+        "key": "output",
+        "run_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+        "score": 1,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "bc620347-4060-876a-b5bc-66252ef394c7",
+        "key": "output:score",
+        "run_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+        "score": 0.9,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "comment": "output: output: expected to contain \"R-\", got \"no\"",
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "cc0f7669-9803-8c45-aa19-80f765d869e7",
+        "key": "viewport.passed",
+        "run_id": "a615a606-5538-8085-a6ed-5a2744d62a24",
+        "score": 0,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "a615a606-5538-8085-a6ed-5a2744d62a24"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "99cfd4e0-4bb8-8af1-8796-d16617189c22",
+        "key": "viewport.pass_rate",
+        "run_id": "a615a606-5538-8085-a6ed-5a2744d62a24",
+        "score": 0.3333333333333333,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "a615a606-5538-8085-a6ed-5a2744d62a24"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "comment": "output: expected to contain \"R-\", got \"no\"",
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "13217221-431e-8022-80fe-59f0950188bd",
+        "key": "output",
+        "run_id": "a615a606-5538-8085-a6ed-5a2744d62a24",
+        "score": 0.3333333333333333,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "a615a606-5538-8085-a6ed-5a2744d62a24"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    },
+    {
+      "body": {
+        "comment": "evals.fixture_missing: no fixture at evals/__fixtures__/no-fixture.fixture.json",
+        "feedback_source": {
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "type": "api"
+        },
+        "id": "217de348-ec81-8744-a68f-858addda0262",
+        "key": "viewport.passed",
+        "run_id": "5023cc27-c2ef-844f-9ce4-abdcd55cb7f1",
+        "score": 0,
+        "session_id": "00000000-0000-8000-8000-000000000001",
+        "trace_id": "5023cc27-c2ef-844f-9ce4-abdcd55cb7f1"
+      },
+      "headers": {
+        "content-type": "application/json",
+        "x-api-key": "ls-test"
+      },
+      "method": "POST",
+      "path": "/api/v1/feedback"
+    }
+  ]
+}

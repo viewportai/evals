@@ -12,6 +12,7 @@
  * | `VIEWPORT_EVALS_CASES`         | `cases`       | comma-separated globs                   |
  * | `VIEWPORT_EVALS_FIXTURES_DIR`  | `fixturesDir` | directory, relative to the working dir  |
  * | `VIEWPORT_EVALS_INSTRUMENT`    | `instrument`  | true, false, or comma-separated slugs   |
+ * | `VIEWPORT_EVALS_RESULTS_DIR`   | `resultsDir`  | directory, relative to the working dir  |
  */
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -24,6 +25,8 @@ import { type ModelPrice, mergePrices, type PriceTable } from "./pricing.js";
 import type { Exchange } from "./replay/index.js";
 import type { Mode } from "./run/runner.js";
 import { didYouMean, isPlainObject } from "./util.js";
+import { type AnyWorld, World, type WorldInstance } from "./world/world.js";
+import { packs } from "./worlds/index.js";
 
 // Kept local (not imported from run/runner) to avoid a runtime import cycle; a test pins it to MODES.
 const MODE_VALUES: readonly Mode[] = ["auto", "replay", "record", "rescore", "live"];
@@ -43,6 +46,11 @@ export interface CaseInput {
   turn: number;
   /** Aborted on `timeout_ms`. */
   signal: AbortSignal;
+  /**
+   * The case's simulated worlds by their name under `world:`: fresh instances per run (and per retry), shared by
+   * the turns of one run. Give `input.worlds.shop.tools` to the agent. Empty when the case declares none.
+   */
+  worlds: Readonly<Record<string, WorldInstance<object>>>;
 }
 
 /** An agent for YAML cases: run one turn, return the output. Capture happens around it. */
@@ -81,6 +89,10 @@ export interface EvalsConfig {
   instrument?: boolean | string[];
   /** Headroom `--accept` adds when it fills budget placeholders, as a fraction. Default 0.2 (20%). */
   acceptHeadroom?: number;
+  /** The results directory the viewer reads, relative to the config file. Default `.viewport/evals/runs`. */
+  resultsDir?: string;
+  /** Worlds for YAML `world: { <name>: { use: <key> } }`. The packs (crm, calendar, payments, inbox) resolve too. */
+  worlds?: Record<string, AnyWorld>;
 }
 
 /** The whole `viewport.config.ts`. Each Viewport package reads only its own key. */
@@ -108,6 +120,9 @@ export interface ResolvedConfig {
   replay: ReplayOptions;
   instrument: boolean | string[];
   acceptHeadroom: number;
+  /** Absolute path of the results directory. */
+  resultsDir: string;
+  worlds: Readonly<Record<string, AnyWorld>>;
   /** Directory of the config file, or the working directory. */
   rootDir: string;
   path?: string;
@@ -128,6 +143,8 @@ const KEYS: Readonly<Record<keyof EvalsConfig, string>> = {
   replay: "{ hosts?, ignore?, redact? }",
   instrument: "true, false or a list of adapter slugs",
   acceptHeadroom: "a number >= 0",
+  resultsDir: "a directory path",
+  worlds: "an object of worlds (defineWorld)",
 };
 
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -153,6 +170,8 @@ const CHECKS: Readonly<Record<keyof EvalsConfig, (v: unknown) => boolean>> = {
     (v.redact === undefined || typeof v.redact === "function"),
   instrument: (v) => typeof v === "boolean" || isStringList(v),
   acceptHeadroom: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
+  resultsDir: (v) => typeof v === "string" && v !== "",
+  worlds: (v) => isPlainObject(v) && Object.values(v).every((w) => w instanceof World),
 };
 
 /** Check the shape of an `evals` config object. Throws ConfigError naming the key, what it expects, and a did-you-mean. */
@@ -201,6 +220,8 @@ export function configFromEnv(env: Env): Partial<EvalsConfig> {
   if (cases !== undefined) out.cases = list(cases);
   const fixturesDir = get("FIXTURES_DIR");
   if (fixturesDir !== undefined) out.fixturesDir = fixturesDir;
+  const resultsDir = get("RESULTS_DIR");
+  if (resultsDir !== undefined) out.resultsDir = resultsDir;
   const instrument = get("INSTRUMENT");
   if (instrument !== undefined) {
     const v = instrument.toLowerCase();
@@ -233,6 +254,11 @@ export function resolveConfig(
     replay: config.replay ?? {},
     instrument: fromEnv.instrument ?? config.instrument ?? true,
     acceptHeadroom: config.acceptHeadroom ?? 0.2,
+    resultsDir:
+      fromEnv.resultsDir !== undefined
+        ? resolve(cwd, fromEnv.resultsDir)
+        : resolve(rootDir, config.resultsDir ?? DEFAULT_RESULTS_DIR),
+    worlds: config.worlds ?? {},
     rootDir,
   };
   const mode = fromEnv.mode ?? config.mode;
@@ -243,6 +269,9 @@ export function resolveConfig(
   if (path !== undefined) r.path = path;
   return r;
 }
+
+/** Where runs are written for the viewer, relative to the project root. */
+export const DEFAULT_RESULTS_DIR = ".viewport/evals/runs";
 
 export const CONFIG_FILES = ["viewport.config.ts", "viewport.config.mts", "viewport.config.js", "viewport.config.mjs"];
 
@@ -305,6 +334,18 @@ export async function loadConfig(
     throw err;
   }
   return resolveConfig(evals, dirname(path), path, env, cwd);
+}
+
+/** The world `use: <key>` names: a configured one, else a pack. Throws `evals.world_not_found`. */
+export function resolveWorld(key: string, config: ResolvedConfig): AnyWorld {
+  const w = config.worlds[key] ?? packs[key];
+  if (w) return w;
+  const known = [...new Set([...Object.keys(config.worlds), ...Object.keys(packs)])].sort();
+  const hint = didYouMean(key, known);
+  throw new ConfigError(
+    "evals.world_not_found",
+    `unknown world "${key}"; registered: ${known.join(", ")}${hint ? `. Did you mean "${hint}"?` : ""}`,
+  );
 }
 
 /** Pick the agent for a case. */

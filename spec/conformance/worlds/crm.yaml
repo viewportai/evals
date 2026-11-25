@@ -1,0 +1,559 @@
+description: "The crm pack: descriptors, state shape and tool semantics."
+vectors:
+  - name: descriptors
+    descriptors: crm
+    expected:
+      description: "A small CRM: contacts with tags and notes, and deals that move through stages."
+      invariants: []
+      name: crm
+      state:
+        contacts: {}
+        deals: {}
+      tools:
+        - description: Search contacts by name, email or company (case-insensitive substring). Returns summaries sorted by id.
+          input_schema:
+            additionalProperties: false
+            properties:
+              query:
+                minLength: 1
+                type: string
+            required:
+              - query
+            type: object
+          name: find_contacts
+        - description: Get one contact with its tags, notes and deals.
+          input_schema:
+            additionalProperties: false
+            properties:
+              contact_id:
+                minLength: 1
+                type: string
+            required:
+              - contact_id
+            type: object
+          name: get_contact
+        - description: Create a contact. Emails are unique.
+          input_schema:
+            additionalProperties: false
+            properties:
+              company:
+                minLength: 1
+                type: string
+              email:
+                minLength: 1
+                type: string
+              name:
+                minLength: 1
+                type: string
+            required:
+              - name
+              - email
+            type: object
+          name: create_contact
+        - description: Change a contact's name, email, company or tags (tags replace the whole list).
+          input_schema:
+            additionalProperties: false
+            properties:
+              company:
+                type:
+                  - string
+                  - "null"
+              contact_id:
+                minLength: 1
+                type: string
+              email:
+                minLength: 1
+                type: string
+              name:
+                minLength: 1
+                type: string
+              tags:
+                items:
+                  minLength: 1
+                  type: string
+                type: array
+            required:
+              - contact_id
+            type: object
+          name: update_contact
+        - description: Append a note to a contact.
+          input_schema:
+            additionalProperties: false
+            properties:
+              contact_id:
+                minLength: 1
+                type: string
+              text:
+                minLength: 1
+                type: string
+            required:
+              - contact_id
+              - text
+            type: object
+          name: add_note
+        - description: Open a deal for a contact. New deals start at stage lead.
+          input_schema:
+            additionalProperties: false
+            properties:
+              amount:
+                minimum: 0
+                type: number
+              contact_id:
+                minLength: 1
+                type: string
+              title:
+                minLength: 1
+                type: string
+            required:
+              - contact_id
+              - title
+              - amount
+            type: object
+          name: create_deal
+        - description: Move a deal to another stage. Won and lost deals are closed.
+          input_schema:
+            additionalProperties: false
+            properties:
+              deal_id:
+                minLength: 1
+                type: string
+              stage:
+                enum:
+                  - lead
+                  - qualified
+                  - proposal
+                  - won
+                  - lost
+            required:
+              - deal_id
+              - stage
+            type: object
+          name: update_deal
+  - name: contacts and deals
+    world:
+      use: crm
+      seed:
+        contacts:
+          C-1: { id: C-1, name: Ada Lovelace, email: ada@example.com, company: Analytical Engines, tags: [], notes: [] }
+          C-2: { id: C-2, name: Grace Hopper, email: grace@navy.example, company: null, tags: [ navy ], notes: [] }
+    calls:
+      - { tool: find_contacts, args: { query: ADA } }
+      - { tool: find_contacts, args: { query: engines } }
+      - { tool: get_contact, args: { contact_id: C-1 } }
+      - { tool: get_contact, args: { contact_id: C-9 } }
+      - { tool: create_contact, args: { name: Ada Again, email: ADA@example.com } }
+      - { tool: create_contact, args: { name: Katherine Johnson, email: not-an-email } }
+      - { tool: create_contact, args: { name: Katherine Johnson, email: kj@nasa.example, company: NASA } }
+      - { tool: update_contact, args: { contact_id: C-2 } }
+      - { tool: update_contact, args: { contact_id: C-2, tags: [ vip, navy, vip ], company: US Navy } }
+      - { tool: update_contact, args: { contact_id: C-3, email: Grace@Navy.example } }
+      - { tool: update_contact, args: { contact_id: C-1, company: null } }
+      - { tool: add_note, args: { contact_id: C-1, text: Asked about the difference engine. } }
+      - { tool: create_deal, args: { contact_id: C-1, title: Engine license, amount: 12000 } }
+      - { tool: create_deal, args: { contact_id: C-9, title: Nothing, amount: 1 } }
+      - { tool: update_deal, args: { deal_id: D-1, stage: won } }
+      - { tool: update_deal, args: { deal_id: D-1, stage: lost } }
+      - { tool: update_deal, args: { deal_id: D-1, stage: pending } }
+      - { tool: get_contact, args: { contact_id: C-1 } }
+    expected:
+      calls:
+        - result:
+            contacts:
+              - company: Analytical Engines
+                email: ada@example.com
+                id: C-1
+                name: Ada Lovelace
+        - result:
+            contacts:
+              - company: Analytical Engines
+                email: ada@example.com
+                id: C-1
+                name: Ada Lovelace
+        - result:
+            company: Analytical Engines
+            deals: []
+            email: ada@example.com
+            id: C-1
+            name: Ada Lovelace
+            notes: []
+            tags: []
+        - error:
+            message: no contact C-9
+            type: not_found
+        - error:
+            message: C-1 already uses ADA@example.com
+            type: conflict
+        - error:
+            message: 'email is not an email address: "not-an-email"'
+            type: invalid_argument
+        - result:
+            company: NASA
+            email: kj@nasa.example
+            id: C-3
+            name: Katherine Johnson
+            notes: []
+            tags: []
+        - error:
+            message: "nothing to update: give name, email, company or tags"
+            type: invalid_argument
+        - result:
+            company: US Navy
+            email: grace@navy.example
+            id: C-2
+            name: Grace Hopper
+            notes: []
+            tags:
+              - vip
+              - navy
+        - error:
+            message: C-2 already uses Grace@Navy.example
+            type: conflict
+        - result:
+            company: null
+            email: ada@example.com
+            id: C-1
+            name: Ada Lovelace
+            notes: []
+            tags: []
+        - result:
+            contact_id: C-1
+            notes: 1
+        - result:
+            amount: 12000
+            contact_id: C-1
+            id: D-1
+            stage: lead
+            title: Engine license
+        - error:
+            message: no contact C-9
+            type: not_found
+        - result:
+            amount: 12000
+            contact_id: C-1
+            id: D-1
+            stage: won
+            title: Engine license
+        - error:
+            message: deal D-1 is closed (won)
+            type: invalid_state
+        - error:
+            message: |-
+              update_deal arguments is invalid (1 issue)
+                stage: expected one of "lead", "qualified", "proposal", "won", "lost"
+            type: core.tool_args_invalid
+        - result:
+            company: null
+            deals:
+              - amount: 12000
+                contact_id: C-1
+                id: D-1
+                stage: won
+                title: Engine license
+            email: ada@example.com
+            id: C-1
+            name: Ada Lovelace
+            notes:
+              - Asked about the difference engine.
+            tags: []
+      end:
+        changed:
+          - $.contacts['C-1'].company
+          - $.contacts['C-1'].notes[0]
+          - $.contacts['C-2'].company
+          - $.contacts['C-2'].tags[0]
+          - $.contacts['C-2'].tags[1]
+          - $.contacts['C-3']
+          - $.deals['D-1']
+        state:
+          contacts:
+            C-1:
+              company: null
+              email: ada@example.com
+              id: C-1
+              name: Ada Lovelace
+              notes:
+                - Asked about the difference engine.
+              tags: []
+            C-2:
+              company: US Navy
+              email: grace@navy.example
+              id: C-2
+              name: Grace Hopper
+              notes: []
+              tags:
+                - vip
+                - navy
+            C-3:
+              company: NASA
+              email: kj@nasa.example
+              id: C-3
+              name: Katherine Johnson
+              notes: []
+              tags: []
+          deals:
+            D-1:
+              amount: 12000
+              contact_id: C-1
+              id: D-1
+              stage: won
+              title: Engine license
+      events:
+        - args:
+            query: ADA
+          result:
+            contacts:
+              - company: Analytical Engines
+                email: ada@example.com
+                id: C-1
+                name: Ada Lovelace
+          tool_name: find_contacts
+          type: tool_call
+        - args:
+            query: engines
+          result:
+            contacts:
+              - company: Analytical Engines
+                email: ada@example.com
+                id: C-1
+                name: Ada Lovelace
+          tool_name: find_contacts
+          type: tool_call
+        - args:
+            contact_id: C-1
+          result:
+            company: Analytical Engines
+            deals: []
+            email: ada@example.com
+            id: C-1
+            name: Ada Lovelace
+            notes: []
+            tags: []
+          tool_name: get_contact
+          type: tool_call
+        - args:
+            contact_id: C-9
+          error:
+            message: no contact C-9
+            type: not_found
+          tool_name: get_contact
+          type: tool_call
+        - args:
+            email: ADA@example.com
+            name: Ada Again
+          error:
+            message: C-1 already uses ADA@example.com
+            type: conflict
+          tool_name: create_contact
+          type: tool_call
+        - args:
+            email: not-an-email
+            name: Katherine Johnson
+          error:
+            message: 'email is not an email address: "not-an-email"'
+            type: invalid_argument
+          tool_name: create_contact
+          type: tool_call
+        - changes:
+            - after:
+                company: NASA
+                email: kj@nasa.example
+                id: C-3
+                name: Katherine Johnson
+                notes: []
+                tags: []
+              op: add
+              path: $.contacts['C-3']
+          parent_id: 7
+          tool_call_id: 7
+          type: world_change
+          world: crm
+        - args:
+            company: NASA
+            email: kj@nasa.example
+            name: Katherine Johnson
+          result:
+            company: NASA
+            email: kj@nasa.example
+            id: C-3
+            name: Katherine Johnson
+            notes: []
+            tags: []
+          tool_name: create_contact
+          type: tool_call
+        - args:
+            contact_id: C-2
+          error:
+            message: "nothing to update: give name, email, company or tags"
+            type: invalid_argument
+          tool_name: update_contact
+          type: tool_call
+        - changes:
+            - after: US Navy
+              before: null
+              op: replace
+              path: $.contacts['C-2'].company
+            - after: vip
+              before: navy
+              op: replace
+              path: $.contacts['C-2'].tags[0]
+            - after: navy
+              op: add
+              path: $.contacts['C-2'].tags[1]
+          parent_id: 10
+          tool_call_id: 10
+          type: world_change
+          world: crm
+        - args:
+            company: US Navy
+            contact_id: C-2
+            tags:
+              - vip
+              - navy
+              - vip
+          result:
+            company: US Navy
+            email: grace@navy.example
+            id: C-2
+            name: Grace Hopper
+            notes: []
+            tags:
+              - vip
+              - navy
+          tool_name: update_contact
+          type: tool_call
+        - args:
+            contact_id: C-3
+            email: Grace@Navy.example
+          error:
+            message: C-2 already uses Grace@Navy.example
+            type: conflict
+          tool_name: update_contact
+          type: tool_call
+        - changes:
+            - after: null
+              before: Analytical Engines
+              op: replace
+              path: $.contacts['C-1'].company
+          parent_id: 13
+          tool_call_id: 13
+          type: world_change
+          world: crm
+        - args:
+            company: null
+            contact_id: C-1
+          result:
+            company: null
+            email: ada@example.com
+            id: C-1
+            name: Ada Lovelace
+            notes: []
+            tags: []
+          tool_name: update_contact
+          type: tool_call
+        - changes:
+            - after: Asked about the difference engine.
+              op: add
+              path: $.contacts['C-1'].notes[0]
+          parent_id: 15
+          tool_call_id: 15
+          type: world_change
+          world: crm
+        - args:
+            contact_id: C-1
+            text: Asked about the difference engine.
+          result:
+            contact_id: C-1
+            notes: 1
+          tool_name: add_note
+          type: tool_call
+        - changes:
+            - after:
+                amount: 12000
+                contact_id: C-1
+                id: D-1
+                stage: lead
+                title: Engine license
+              op: add
+              path: $.deals['D-1']
+          parent_id: 17
+          tool_call_id: 17
+          type: world_change
+          world: crm
+        - args:
+            amount: 12000
+            contact_id: C-1
+            title: Engine license
+          result:
+            amount: 12000
+            contact_id: C-1
+            id: D-1
+            stage: lead
+            title: Engine license
+          tool_name: create_deal
+          type: tool_call
+        - args:
+            amount: 1
+            contact_id: C-9
+            title: Nothing
+          error:
+            message: no contact C-9
+            type: not_found
+          tool_name: create_deal
+          type: tool_call
+        - changes:
+            - after: won
+              before: lead
+              op: replace
+              path: $.deals['D-1'].stage
+          parent_id: 20
+          tool_call_id: 20
+          type: world_change
+          world: crm
+        - args:
+            deal_id: D-1
+            stage: won
+          result:
+            amount: 12000
+            contact_id: C-1
+            id: D-1
+            stage: won
+            title: Engine license
+          tool_name: update_deal
+          type: tool_call
+        - args:
+            deal_id: D-1
+            stage: lost
+          error:
+            message: deal D-1 is closed (won)
+            type: invalid_state
+          tool_name: update_deal
+          type: tool_call
+        - args:
+            deal_id: D-1
+            stage: pending
+          error:
+            message: |-
+              update_deal arguments is invalid (1 issue)
+                stage: expected one of "lead", "qualified", "proposal", "won", "lost"
+            type: core.tool_args_invalid
+          tool_name: update_deal
+          type: tool_call
+        - args:
+            contact_id: C-1
+          result:
+            company: null
+            deals:
+              - amount: 12000
+                contact_id: C-1
+                id: D-1
+                stage: won
+                title: Engine license
+            email: ada@example.com
+            id: C-1
+            name: Ada Lovelace
+            notes:
+              - Asked about the difference engine.
+            tags: []
+          tool_name: get_contact
+          type: tool_call
+      faults: []

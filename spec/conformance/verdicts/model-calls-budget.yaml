@@ -400,3 +400,30 @@ vectors:
       status: pass
       tags: []
       total: 1
+  - name: a hand-emitted model call and an adapter's copy of it count once
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, id: m1, model: detailer, usage: { input_tokens: 10, output_tokens: 5 } }
+          - { type: model_call, model: detailer, usage: { input_tokens: 10, output_tokens: 5 }, attributes: { viewport.evals.source: framework } }
+          - { type: model_call, id: m2, model: detailer, usage: { input_tokens: 20, output_tokens: 5 } }
+    expect: { model_calls: 2, budget: { tokens: 40 } }
+    expected: {"id": "v", "passes": 1, "required": 1, "runs": [{"assertions": [{"actual": 2, "expected": 2, "message": "model calls: 2", "name": "model_calls", "passed": true}, {"actual": 40, "expected": 40, "message": "40 tokens <= 40 tokens", "name": "budget.tokens", "passed": true}], "passed": true, "recorded": false, "retries": 0, "stats": {"cost_usd": null, "latency_ms": 0, "model_calls": 2, "tokens": 40, "tools": []}}], "status": "pass", "tags": [], "total": 1}
+  - name: an adapter's model call nested in a hand-written model_call span counts once
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, id: m1, parent_id: s1, model: ScriptedDetailerModel, usage: { input_tokens: 10, output_tokens: 5 }, attributes: { viewport.evals.source: framework } }
+          - { type: model_call, id: s1, model: detailer, provider: scripted, usage: { input_tokens: 10, output_tokens: 5, cost_usd: 0 } }
+    expect: { model_calls: 1, budget: { tokens: 15 } }
+    expected: {"id": "v", "passes": 1, "required": 1, "runs": [{"assertions": [{"actual": 1, "expected": 1, "message": "model calls: 1", "name": "model_calls", "passed": true}, {"actual": 15, "expected": 15, "message": "15 tokens <= 15 tokens", "name": "budget.tokens", "passed": true}], "passed": true, "recorded": false, "retries": 0, "stats": {"cost_usd": 0.0, "latency_ms": 0, "model_calls": 1, "tokens": 15, "tools": []}}], "status": "pass", "tags": [], "total": 1}
+  - name: an adapter's model call inside a hand-written model_call span's time counts once, whatever the model is called
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, id: f1, parent_id: graph, model: ScriptedDetailerModel, started_at: "2026-01-01T00:00:00.010Z", latency_ms: 5, usage: { input_tokens: 10, output_tokens: 5 }, attributes: { viewport.evals.source: framework } }
+          - { type: model_call, id: s1, model: detailer, provider: scripted, started_at: "2026-01-01T00:00:00.009Z", latency_ms: 7, usage: { input_tokens: 10, output_tokens: 5 } }
+          - { type: model_call, id: f2, parent_id: graph, model: ScriptedDetailerModel, started_at: "2026-01-01T00:00:00.020Z", latency_ms: 5, usage: { input_tokens: 30, output_tokens: 5 }, attributes: { viewport.evals.source: framework } }
+          - { type: model_call, id: s2, model: detailer, provider: scripted, started_at: "2026-01-01T00:00:00.019Z", latency_ms: 7, usage: { input_tokens: 30, output_tokens: 5 } }
+    expect: { model_calls: 2, budget: { tokens: 50 } }
+    expected: {"id": "v", "passes": 1, "required": 1, "runs": [{"assertions": [{"actual": 2, "expected": 2, "message": "model calls: 2", "name": "model_calls", "passed": true}, {"actual": 50, "expected": 50, "message": "50 tokens <= 50 tokens", "name": "budget.tokens", "passed": true}], "passed": true, "recorded": false, "retries": 0, "stats": {"cost_usd": null, "latency_ms": 14, "model_calls": 2, "tokens": 50, "tools": []}}], "status": "pass", "tags": [], "total": 1}

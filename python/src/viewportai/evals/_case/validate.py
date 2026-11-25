@@ -14,7 +14,9 @@ from typing import cast
 
 from viewportai.core import SpecError, SpecIssue, compile_matcher, format_number, json_type
 
+from .._invariants.validate import expect_invariants_issues
 from .._util import did_you_mean, is_int, is_num, is_plain_object, join_path, range_issues
+from .._world._paths import parse_world_path
 
 Check = Callable[[object, str, list[SpecIssue]], None]
 
@@ -269,12 +271,90 @@ _event_expect = _object(
 )
 
 
+# ---------------------------------------------------------------- worlds
+
+_WORLD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
+
+def _world_map(item: Check) -> Check:
+    """A map keyed by world name (``world:`` and ``expect.world``)."""
+
+    def check(v: object, at: str, out: list[SpecIssue]) -> None:
+        if not _expect_type(v, at, out, "object"):
+            return
+        for k, x in cast("Mapping[str, object]", v).items():
+            p = _key(at, k)
+            if not _WORLD_NAME.fullmatch(k):
+                _issue(out, p, "pattern", 'use letters, digits, "_" and "-", starting with a letter')
+            item(x, p, out)
+
+    return check
+
+
+_world_decls = _world_map(
+    _object(
+        {"use": _str(1), "seed": _any_object},
+        hints={"world": "use", "from": "use", "state": "seed", "data": "seed"},
+    )
+)
+
+
+def _world_path(*, concrete: bool) -> Check:
+    def check(v: object, at: str, out: list[SpecIssue]) -> None:
+        if not _expect_type(v, at, out, "string"):
+            return
+        text = cast("str", v)
+        r = parse_world_path(text, concrete=concrete)
+        if not isinstance(r, str):
+            return
+        fixed = None if text.startswith("$") else f"$.{text}"
+        ok = fixed is not None and not isinstance(parse_world_path(fixed, concrete=concrete), str)
+        _issue(out, at, "path_invalid", r, fixed if ok else None)
+
+    return check
+
+
+_world_expect = _world_map(
+    _object(
+        {
+            "state": _matcher,
+            "changed": _array_of(_world_path(concrete=True)),
+            "only_changed": _array_of(_world_path(concrete=False)),
+            "not_changed": _array_of(_world_path(concrete=False)),
+        },
+        hints={"changes": "changed", "unchanged": "not_changed", "only": "only_changed", "end_state": "state"},
+    )
+)
+
+
+def _undeclared_worlds(expect: object, declared: Sequence[str], at: str, out: list[SpecIssue]) -> None:
+    """``expect.world`` names a world the case (or the suite defaults) declares."""
+    if not is_plain_object(expect) or not is_plain_object(expect.get("world")):
+        return
+    for name in cast("Mapping[str, object]", expect["world"]):
+        if name in declared:
+            continue
+        _issue(
+            out,
+            _key(join_path(at, "world"), name),
+            "world_undeclared",
+            f'world "{name}" is not declared; add it under world:',
+            did_you_mean(name, declared),
+        )
+
+
+# ``within`` refers back to Expect, so the expect check is built lazily. ``within`` reads part of the run, so it has
+# no world end state: ``world`` is top level only.
 def _expect_check(v: object, at: str, out: list[SpecIssue]) -> None:
     _EXPECT(v, at, out)
 
 
-_EXPECT: Check = _object(
-    {
+def _within_check(v: object, at: str, out: list[SpecIssue]) -> None:
+    _WITHIN(v, at, out)
+
+
+def _expect_props() -> dict[str, Check]:
+    return {
         "tools": _list_or(
             _object(
                 {**_sequence_props(), "no_errors": _bool, "calls": _array_of(_tool_call)},
@@ -295,25 +375,44 @@ _EXPECT: Check = _object(
                 hints={"requested": "called", "not_requested": "not_called"},
             )
         ),
+        "gated": _list_or(
+            _object(
+                {
+                    **_sequence_props(),
+                    "status": _map_of(_enum_of("allowed", "approved", "denied", "expired", "cancelled", "pending")),
+                    "decision": _map_of(_enum_of("allow", "ask", "deny")),
+                },
+                hints=_SEQUENCE_HINTS,
+            )
+        ),
         "skills": _list_or(
             _object(
                 {**_sequence_props(), "tokens": _non_negative},
                 hints={"loaded": "called", "not_loaded": "not_called"},
             )
         ),
-        "agents": _list_or(_object({**_sequence_props(), "within": _map_of(_expect_check)}, hints=_SEQUENCE_HINTS)),
+        "agents": _list_or(_object({**_sequence_props(), "within": _map_of(_within_check)}, hints=_SEQUENCE_HINTS)),
         "handoffs": _list_or(_object(_sequence_props(), hints=_SEQUENCE_HINTS)),
         "events": _array_of(_event_expect),
+        "invariants": expect_invariants_issues,
         "use": _array_of(_use_item),
-    },
-    hints={
-        "custom": "use",
-        "tool": "tools",
-        "model_call": "model_calls",
-        "round_trips": "model_calls",
-        "budgets": "budget",
-    },
-)
+    }
+
+
+_EXPECT_HINTS: dict[str, str] = {
+    "gates": "gated",
+    "policy": "gated",
+    "invariant": "invariants",
+    "rules": "invariants",
+    "policies": "invariants",
+    "custom": "use",
+    "tool": "tools",
+    "model_call": "model_calls",
+    "round_trips": "model_calls",
+    "budgets": "budget",
+}
+_EXPECT: Check = _object({**_expect_props(), "world": _world_expect}, hints=_EXPECT_HINTS)
+_WITHIN: Check = _object(_expect_props(), hints=_EXPECT_HINTS)
 
 # ---------------------------------------------------------------- case and suite
 
@@ -394,6 +493,7 @@ def _case_props() -> dict[str, Check]:
         **_option_props(),
         "input": _input,
         "fixture": _str(1),
+        "world": _world_decls,
         "expect": _expect_check,
     }
 
@@ -401,7 +501,7 @@ def _case_props() -> dict[str, Check]:
 _EXCLUSIVE = [("pass_threshold", "min_passes")]
 _CASE = _object(_case_props(), required=["input"], exclusive=_EXCLUSIVE, hints=_CASE_HINTS)
 _SUITE_CASE = _object(_case_props(), required=["id", "input"], exclusive=_EXCLUSIVE, hints=_CASE_HINTS)
-_DEFAULTS = _object({**_option_props(), "expect": _expect_check}, exclusive=_EXCLUSIVE)
+_DEFAULTS = _object({**_option_props(), "world": _world_decls, "expect": _expect_check}, exclusive=_EXCLUSIVE)
 _SUITE = _object({"$schema": _str(), "defaults": _DEFAULTS, "cases": _array_of(_SUITE_CASE, 1)}, required=["cases"])
 
 
@@ -431,6 +531,25 @@ def case_file_issues(doc: object) -> list[SpecIssue]:
             check(c, f"cases[{i}]")
     else:
         check(doc, "")
+
+    # Cross-field: ``expect.world`` names declared worlds (the case's, plus the suite's for a suite case).
+    def names(c: object) -> list[str]:
+        return (
+            list(cast("Mapping[str, object]", c["world"]))
+            if is_plain_object(c) and is_plain_object(c.get("world"))
+            else []
+        )
+
+    if is_plain_object(doc) and isinstance(doc.get("cases"), list):
+        defaults = doc.get("defaults")
+        suite = names(defaults)
+        if is_plain_object(defaults):
+            _undeclared_worlds(defaults.get("expect"), suite, "defaults.expect", out)
+        for i, c in enumerate(doc["cases"]):
+            if is_plain_object(c):
+                _undeclared_worlds(c.get("expect"), [*suite, *names(c)], f"cases[{i}].expect", out)
+    elif is_plain_object(doc):
+        _undeclared_worlds(doc.get("expect"), names(doc), "expect", out)
     return out
 
 

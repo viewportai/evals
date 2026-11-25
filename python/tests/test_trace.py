@@ -35,7 +35,7 @@ def run_agent() -> str:
             "args": {"order_id": "A-1001", "amount": 142.5},
         }
     )
-    emit({"type": "approval", "tool_name": "issue_refund", "decision": "allow"})
+    emit({"type": "approval", "tool_name": "issue_refund", "decision": "ask", "status": "approved"})
     emit({"type": "skill_load", "skill": "refunds", "tokens": 10})
     return "Refund R-1001 issued."
 
@@ -196,3 +196,42 @@ def test_instrument_and_slug() -> None:
     assert slug("Refunds a Damaged Order!") == "refunds-a-damaged-order"
     assert slug("Crème brûlée") == "creme-brulee"
     assert slug("???") == "test"
+
+
+def test_approvals_are_human_decisions_and_gated_is_every_policy_outcome() -> None:
+    from viewportai.evals import Trace
+
+    t = Trace(
+        trajectory={
+            "events": [
+                {"type": "model_call", "model": "m"},
+                {"type": "approval", "tool_name": "read_file", "decision": "allow", "status": "allowed"},
+                {
+                    "type": "approval",
+                    "tool_name": "send_sms",
+                    "approval_id": "ap1",
+                    "decision": "ask",
+                    "status": "pending",
+                },
+                {
+                    "type": "approval",
+                    "tool_name": "send_sms",
+                    "approval_id": "ap1",
+                    "decision": "ask",
+                    "status": "approved",
+                },
+                {"type": "approval", "tool_name": "delete_account", "decision": "deny"},
+            ]
+        }
+    )
+    assert [(a.tool_name, a.status) for a in t.approvals] == [("send_sms", "approved")]
+    assert [a.tool_name for a in t.gated] == ["read_file", "send_sms", "send_sms", "delete_account"]
+    assert t.meets({"approvals": ["send_sms"], "gated": {"decision": {"read_file": "allow"}}})
+
+
+def test_an_explicit_sink_gets_events_and_the_trace_still_records_them() -> None:
+    seen: list[Any] = []
+    with trace(fixture=False, sink=seen.append) as t:
+        emit({"type": "model_call", "model": "m"})
+    assert len(seen) == 1
+    assert len(t.model_calls) == 1

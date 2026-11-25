@@ -1077,6 +1077,23 @@ Invariants in suite defaults and packs union (never silently dropped), and are a
 `t.satisfies(after({tool: "send_email"}, {approval: ...}))` and `expect(t).toSatisfy(...)`. Worlds can ship
 default invariants (the payments pack ships "one charge per idempotency key").
 
+**Built (2026-11-25), binding where it refines the text above.** `ts/src/invariants/`, `python/.../_invariants/`.
+- `name` is required and unique (invariant/v1 is shared with HITL; a nameless document would load in Evals and fail
+  in HITL). The assertion is `invariants.<name>`, one per invariant, after `events` and before `use`.
+- `same` is a path, a list, or a map `{ <guarded path>: <other path> }` (HITL refinement b; the args-level
+  `{ same: <path> }` matcher was dropped). In code: `t.upholds(...)` (TS returns a `Check`, Python a truthy `Check`),
+  `t.violations(...)`, `expect(t).toUphold(...)`, `violations(invariants, trajectory)`, `loadInvariants` /
+  `loadInvariantsSync` / `load_invariants`. Warnings (`invariant.uncorrelated`) go to `process.emitWarning` /
+  `InvariantWarning`, to `LoadedCase.warnings` and to `viewport-evals validate`.
+- Fail closed everywhere: an undecidable matcher on `each` / `never` selects; an unresolved `same`, `by` or `sum`
+  path, a non-numeric `sum`, or a missing `started_at` under `per` / `within` is a violation. `limit` counts every
+  earlier guarded event in the partition (violations included; they happened); window `now - per <= at <= now`.
+- Call-id fallback: for `$.call_id` between a tool_call and an approval, a side without `call_id` correlates through
+  the approval's `tool_call_id` equal to the tool_call event `id`. Without `same`, correlation is order only.
+- Messages name the event as `events[<i>] (turn T, step S) tool(args)` and, for `after` / `followed_by`, the
+  nearest candidate and why it did not count. HITL's seed vectors (`hitl/spec/conformance/invariants/`) run in both
+  test suites. Validation is a local stand-in for core's `invariant/v1`; swapping it is one module per language.
+
 ### 20.3 Production replay
 
 - **Importers** (CLI and library): `viewport-evals import langfuse|langsmith|otel <export file | --trace id>` maps
@@ -1102,6 +1119,10 @@ pending task is waiting on the clock, time jumps to the next due sleeper, so a 3
   Opt out per scope.
 - **Bridges**: Temporal's time-skipping test environment (`WorkflowEnvironment` time skipping) and DBOS,
   after a time-boxed feasibility check; infeasible bridges are reported, not faked.
+- **Verified**: DBOS 3.7 `DBOS.sleep_async(24h)` under `trace(clock=c, patch="timers")` completes in ~20 ms wall time,
+  one trajectory in simulated time (Python test `test_dbos.py`). **Temporal bridge deferred past v0.1**: feasible via
+  `WorkflowEnvironment.start_time_skipping()` (advance with `env.sleep(d)`, read `env.get_current_time()`), but the
+  time-skipping test server is a binary downloaded at runtime, so it cannot be verified offline in CI.
 - **Durable runs**: `clock.advance("2d")` between `run` and `resume` for LangGraph interrupts and DBOS workflows
   (`DBOS.sleep`, `recv` timeouts); recipes and tests for both. HITL approval expiry follows the same clock.
 - Trajectory timestamps are simulated time; `latency_ms` budgets read simulated durations.
@@ -1140,6 +1161,10 @@ Host-header check) and embedded in Console at `/evals`.
   library (`<EvalsViewer apiBase basePath link navigate />`, no router of its own) plus a prebuilt static bundle
   shipped in the npm package and the Python wheel. Built by the Console lead on a `viewer/*` branch, reviewed by the
   evals lead, merged after evals' gates pass.
+- **Multi-episode trajectories** (Harrison CR-CONSOLE-1, CR-EVALS-4): the shared `CaseTimeline` renders stitched
+  trajectories with episode bands, collapsed `suspend`/`resume` gaps (active vs elapsed time) and dedupe by event id
+  (needs core's `TrajectoryStore`, `tenant`, `suspend`/`resume` events, `episode_id`). `evals/run/v1` carries an
+  optional `tenant`.
 - **Simulated time** on the timeline: trajectory attribute `viewport.evals.clock = "simulated"`, optional per-event
   `attributes["viewport.evals.wall_ms"]`; virtual time by default, wall time as a toggle.
 
@@ -1215,7 +1240,10 @@ is rebuildable from run dirs (`viewport-evals results reindex`); a run dir missi
 error. (2) Indexes hold relative paths only (no absolute paths, no `..`) and carry `$schema` (`evals/index/v1`).
 (3) `runs/index.json` holds the newest 500 runs and links older pages `runs/index-<k>.json`. (4) While `run.json` is
 `running`, the viewer polls the run and case indexes every 2 s and reads `attempt-<n>.trajectory.jsonl` with HTTP
-Range from its last byte (full fetch fallback); writers append whole lines only. Serving rules for `viewport-evals ui`
+Range from its last byte (full fetch fallback); writers append whole lines only. Implementation notes (2026-11-25, built in be508bc, c43eea1, 43662de): result files reference events by their
+position in the attempt trajectory (event ids are random per run and would break cross-language byte identity);
+`verdict.json` carries no timing (durations live in the indexes and trajectories); `ui` serves results under
+`/results/` and the bundle everywhere else. Serving rules for `viewport-evals ui`
 and Console alike: only `*.json` / `*.jsonl` from the layout, `application/json` / `application/x-ndjson`,
 `X-Content-Type-Options: nosniff`, never HTML or JS from the results dir, no symlinks out, no dotfiles; the viewer
 bundle is served from a separate path.
@@ -1238,6 +1266,22 @@ bundle is served from a separate path.
 - **CR-EVALS-6**: matrix suites with conditional expectations (the model qualification matrix, 20.8).
 - **Durable runs**: captures must survive a DBOS queue worker thread and recovery in another process (core
   CR-CORE-1, CR-CORE-5). Verified by re-running Harrison's POC tests against Evals HEAD.
+
+### 20.12 Durable execution and tenancy (FOUNDATIONS 12.1, 12.2, definition of done 6a)
+
+At-least-once behaviour of every effectful Evals operation:
+- **Fixture writes**: whole-file temp+rename keyed by fixture path; a repeat overwrites with the same content
+  (stable JSON). Idempotency key: the fixture path plus `case_hash`.
+- **Results directory**: `run_id` (`evr_<ulid>`) keys a run; per-attempt files are rewritten whole, JSONL trajectories
+  append whole lines with event ids, and readers dedupe by event id. `runs/index.json` is rebuildable (`reindex`).
+- **Score exporters**: every exported score carries a deterministic id `sha256(run_id, case_id, attempt, assertion)`,
+  so a retried export upserts instead of duplicating (platforms without upsert dedupe client-side by that id).
+- **Capture**: built on core's durable sinks, trajectory stitching and id seed hook (CR-CORE-1, CR-CORE-5): a trace
+  can attach by `trajectory_id` (CR-EVALS-3), events from a DBOS queue worker thread or a recovery in another process
+  stitch into one trajectory, and recorder-level dedupe on id makes replayed steps harmless. Multi-episode cases run
+  on the simulated clock (CR-EVALS-4). Evals runs the shared crash conformance suite for capture and results writes.
+Tenancy: trajectories and events carry an optional `tenant`; `evals/run/v1` has an optional `tenant`; the viewer and
+`viewport-evals` filter by it; fixtures and caches never mix tenants (judgment cache keys include the tenant when set).
 
 ## Build status
 
@@ -1269,8 +1313,8 @@ Shared
 - [~] Examples per 20.9 (six end-to-end, both languages); interim TS examples exist. Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
 - [x] docs/ MDX (20 pages, include-only, `make docs` green); README rewritten. docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
 - [x] README quickstarts match the shipped API
-- [~] v1 standout features (20.0 order; 20.10 binding): invariants (building, TS+Py), worlds, clock + Temporal/DBOS bridges, trace-to-test, exporters; turn-producer hook
-- [~] Score export reporters (building, TS+Py); results viewer (static results-dir contract agreed with Console, 20.10; Console lead builds `viewer/` on a `viewer/*` branch); additions in 20.8
+- [~] v1 standout features (20.0 order; 20.10 binding): invariants DONE (core invariant/v1, CR-EVALS-2, Harrison POC 8/8 with marker patch); simulated clock DONE (DBOS async + sync sleep verified; Temporal deferred); worlds DONE (packs crm, calendar, payments, inbox); exporters DONE; CR-EVALS-4 multi-episode scripts building; trace-to-test and turn-producer hook not started
+- [x] Score export reporters (langfuse, braintrust, langsmith, phoenix, otel; byte-identical goldens in spec/exporters); results viewer (static results-dir contract agreed with Console, 20.10; Console lead builds `viewer/` on a `viewer/*` branch); additions in 20.8
 - [ ] Adversarial review clean
 - [ ] `make check` green, merged to main locally
 

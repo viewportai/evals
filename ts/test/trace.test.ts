@@ -1,4 +1,4 @@
-import { type Event, emit, SpecError, ViewportError } from "@viewportai/core";
+import { type Event, emit, SpecError, type Trajectory, ViewportError } from "@viewportai/core";
 import { FakeClock, SequentialIds } from "@viewportai/core/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fakeJudge, judge, lte, memoryFixtureStore, Trace, type TraceOptions, trace } from "../src/index.js";
@@ -290,5 +290,22 @@ describe("dedupeToolCalls", () => {
     expect(out).toHaveLength(2);
     expect(out[0]).toMatchObject({ call_id: "c1", result: 1, latency_ms: 5, attributes: src("framework") });
     expect(out[1]).toMatchObject({ call_id: "c2" });
+  });
+});
+
+describe("approvals and gated actions (CR-EVALS-2)", () => {
+  const t = new Trace({
+    events: [
+      { type: "model_call", model: "m" },
+      { type: "approval", tool_name: "read_file", decision: "allow", status: "allowed" },
+      { type: "approval", tool_name: "send_sms", approval_id: "ap1", decision: "ask", status: "pending" },
+      { type: "approval", tool_name: "send_sms", approval_id: "ap1", decision: "ask", status: "approved" },
+      { type: "approval", tool_name: "delete_account", decision: "deny" },
+    ],
+  } as Trajectory);
+
+  it("t.approvals holds human approvals once each, as the latest event; t.gated holds every policy outcome", () => {
+    expect(t.approvals.map((a) => [a.tool_name, a.status])).toEqual([["send_sms", "approved"]]);
+    expect(t.gated.map((a) => a.tool_name)).toEqual(["read_file", "send_sms", "send_sms", "delete_account"]);
   });
 });

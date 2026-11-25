@@ -21,6 +21,7 @@ import {
   toErrorInfo,
   withSink,
 } from "@viewportai/core";
+import { type ClockPatch, isSimulatedClock, runOnClock, toolBusySink } from "../clock/index.js";
 import type { ReplayOptions } from "../config.js";
 import { FixtureError, ViewportEvalsError } from "../errors.js";
 import type { EvalContext } from "../expect/evaluate.js";
@@ -52,7 +53,10 @@ export interface TraceOptions {
   replay?: ReplayOptions;
   /** Allow `called()` on a trace that captured nothing. */
   allowEmpty?: boolean;
+  /** Timestamps and waits follow this clock. A `simulatedClock()` also auto-advances while `fn` waits on it. */
   clock?: Clock;
+  /** With a simulated clock: `"wall"` (default) patches `Date`; `"timers"` also `setTimeout`/`setInterval`; `false` neither. */
+  patch?: ClockPatch;
   ids?: IdGenerator;
   store?: FixtureStore;
 }
@@ -103,9 +107,17 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
   }
 
   let thrown: { error: unknown } | undefined;
+  const simulated = isSimulatedClock(options.clock) ? options.clock : undefined;
+  const wallStart = performance.now();
+  const wall: number[] = [];
+  const user = (): T | Promise<T> => (options.sink ? withSink(options.sink, fn) : fn());
   const body = async (): Promise<T | undefined> => {
     try {
-      return await (options.sink ? withSink(options.sink, fn) : fn());
+      if (!simulated) return await user();
+      const record = { emit: () => void wall.push(Math.round(performance.now() - wallStart)) };
+      return await withSink(record, () =>
+        withSink(toolBusySink(simulated), () => runOnClock(simulated, user, options.patch ?? "wall")),
+      );
     } catch (error) {
       thrown = { error };
       return undefined;
@@ -115,7 +127,17 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.ids ? { ids: options.ids } : {}),
   });
-  const trajectory: Trajectory = { ...traced.trajectory, events: dedupeEvents(traced.trajectory.events) };
+  let events = traced.trajectory.events;
+  if (simulated) {
+    // Simulated runs keep the real elapsed time of every event next to its simulated timestamp.
+    events = events.map((e, i) =>
+      wall[i] === undefined
+        ? e
+        : ({ ...e, attributes: { ...(e.attributes ?? {}), "viewport.evals.wall_ms": wall[i] } } as typeof e),
+    );
+  }
+  const trajectory: Trajectory = { ...traced.trajectory, events: dedupeEvents(events) };
+  if (simulated) trajectory.attributes = { ...(trajectory.attributes ?? {}), "viewport.evals.clock": "simulated" };
   if (thrown) {
     delete trajectory.output;
     trajectory.error = toErrorInfo(thrown.error);

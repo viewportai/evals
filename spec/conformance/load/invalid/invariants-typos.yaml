@@ -1,0 +1,18 @@
+input: x
+expect:
+  invariant:
+    - name: x
+      each: { tool: a }
+  invariants:
+    - name: approval first
+      each: { tool_name: send }
+      before: { approval: { tool: send } }
+    - name: args typo
+      never: { tool: send, arg: { to: a } }
+    - name: status typo
+      each: { tool: send }
+      after: { approval: { status: aproved, tol: send } }
+      same: $.call_id
+    - name: limit typo
+      each: { tool: send }
+      limit: { max: 1, perr: 1h }

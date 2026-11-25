@@ -1,0 +1,257 @@
+{
+  "env": {
+    "BRAINTRUST_API_KEY": "bt-test",
+    "BRAINTRUST_API_URL": "http://fake.test",
+    "LANGFUSE_BASE_URL": "http://fake.test",
+    "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
+    "LANGFUSE_SECRET_KEY": "sk-lf-test",
+    "LANGSMITH_API_KEY": "ls-test",
+    "LANGSMITH_ENDPOINT": "http://fake.test",
+    "PHOENIX_API_KEY": "px-test",
+    "PHOENIX_BASE_URL": "http://fake.test"
+  },
+  "requests": [
+    {
+      "body": {
+        "data": [
+          {
+            "attributes": {
+              "input.value": "\"My order A-1001 arrived damaged.\"",
+              "openinference.span.kind": "CHAIN",
+              "output.value": "\"Refund R-1001 issued.\"",
+              "viewport.evals.case.id": "refund-happy-path",
+              "viewport.evals.file": "evals/refunds.yaml",
+              "viewport.evals.mode": "replay",
+              "viewport.evals.passed": true,
+              "viewport.evals.passes": 1,
+              "viewport.evals.required": 1,
+              "viewport.evals.run_id": "run-1",
+              "viewport.evals.status": "pass",
+              "viewport.evals.total": 1
+            },
+            "context": {
+              "span_id": "54af67400168104e",
+              "trace_id": "0a84a95b1de6cebcec075ac9e42672fd"
+            },
+            "end_time": "2026-01-01T00:00:00.012Z",
+            "name": "refund-happy-path",
+            "parent_id": null,
+            "span_kind": "CHAIN",
+            "start_time": "2026-01-01T00:00:00.000Z",
+            "status_code": "OK"
+          },
+          {
+            "attributes": {
+              "input.value": "{\"prompt\":\"hi\"}",
+              "openinference.span.kind": "CHAIN",
+              "output.value": "\"R-1\"",
+              "viewport.evals.case.id": "flaky",
+              "viewport.evals.file": "evals/refunds.yaml",
+              "viewport.evals.mode": "replay",
+              "viewport.evals.passed": false,
+              "viewport.evals.passes": 1,
+              "viewport.evals.required": 2,
+              "viewport.evals.run_id": "run-1",
+              "viewport.evals.status": "fail",
+              "viewport.evals.total": 3
+            },
+            "context": {
+              "span_id": "8f4b13e24f1c67eb",
+              "trace_id": "a615a6065538208566ed5a2744d62a24"
+            },
+            "end_time": "2026-01-01T00:00:00.030Z",
+            "name": "flaky",
+            "parent_id": null,
+            "span_kind": "CHAIN",
+            "start_time": "2026-01-01T00:00:00.000Z",
+            "status_code": "OK"
+          },
+          {
+            "attributes": {
+              "input.value": "null",
+              "openinference.span.kind": "CHAIN",
+              "output.value": "null",
+              "viewport.evals.case.id": "no-fixture",
+              "viewport.evals.file": "evals/other.yaml",
+              "viewport.evals.mode": "replay",
+              "viewport.evals.passed": false,
+              "viewport.evals.passes": 0,
+              "viewport.evals.required": 1,
+              "viewport.evals.run_id": "run-1",
+              "viewport.evals.status": "error",
+              "viewport.evals.total": 1
+            },
+            "context": {
+              "span_id": "53553479940d407f",
+              "trace_id": "5023cc27c2ef244f5ce4abdcd55cb7f1"
+            },
+            "end_time": "2026-01-01T00:00:00.001Z",
+            "name": "no-fixture",
+            "parent_id": null,
+            "span_kind": "CHAIN",
+            "start_time": "2026-01-01T00:00:00.000Z",
+            "status_code": "ERROR",
+            "status_message": "no fixture at evals/__fixtures__/no-fixture.fixture.json"
+          }
+        ]
+      },
+      "headers": {
+        "authorization": "Bearer px-test",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "path": "/v1/projects/viewport-evals/spans"
+    },
+    {
+      "body": {
+        "data": [
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "viewport.passed",
+            "result": {
+              "explanation": "pass",
+              "label": "pass",
+              "score": 1
+            },
+            "span_id": "54af67400168104e"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "viewport.pass_rate",
+            "result": {
+              "score": 1
+            },
+            "span_id": "54af67400168104e"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "tools.exactly",
+            "result": {
+              "explanation": "sequence is lookup_order > issue_refund",
+              "score": 1
+            },
+            "span_id": "54af67400168104e"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "tools.exactly:score",
+            "result": {
+              "score": 1
+            },
+            "span_id": "54af67400168104e"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "output",
+            "result": {
+              "explanation": "matched",
+              "score": 1
+            },
+            "span_id": "54af67400168104e"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "output:score",
+            "result": {
+              "score": 0.9
+            },
+            "span_id": "54af67400168104e"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "viewport.passed",
+            "result": {
+              "explanation": "output: output: expected to contain \"R-\", got \"no\"",
+              "label": "fail",
+              "score": 0
+            },
+            "span_id": "8f4b13e24f1c67eb"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "viewport.pass_rate",
+            "result": {
+              "score": 0.3333333333333333
+            },
+            "span_id": "8f4b13e24f1c67eb"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "output",
+            "result": {
+              "explanation": "output: expected to contain \"R-\", got \"no\"",
+              "score": 0.3333333333333333
+            },
+            "span_id": "8f4b13e24f1c67eb"
+          },
+          {
+            "annotator_kind": "CODE",
+            "identifier": "viewport-evals",
+            "metadata": {
+              "run_id": "run-1",
+              "source": "viewport-evals"
+            },
+            "name": "viewport.passed",
+            "result": {
+              "explanation": "evals.fixture_missing: no fixture at evals/__fixtures__/no-fixture.fixture.json",
+              "label": "fail",
+              "score": 0
+            },
+            "span_id": "53553479940d407f"
+          }
+        ]
+      },
+      "headers": {
+        "authorization": "Bearer px-test",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "path": "/v1/span_annotations?sync=false"
+    }
+  ]
+}

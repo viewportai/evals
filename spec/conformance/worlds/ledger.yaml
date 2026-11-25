@@ -1,0 +1,348 @@
+description: >-
+  World tool semantics on the harness-only `conformance/ledger` world: one world_change per call that changed something (parent and tool_call_id = the tool call), nothing for a call that changed nothing, rollback on WorldError (the model's error), rollback plus a fault on any other exception, state that must stay JSON, argument validation before the handler, and named instances.
+vectors:
+  - name: a call that changes the state emits one world_change under its tool call
+    world: { use: conformance/ledger }
+    calls: [ { tool: append, args: { item: a } }, { tool: append, args: { item: b } } ]
+    expected:
+      calls:
+        - result:
+            count: 1
+        - result:
+            count: 2
+      end:
+        changed:
+          - $.count
+          - $.items[0]
+          - $.items[1]
+        state:
+          count: 2
+          items:
+            - a
+            - b
+      events:
+        - changes:
+            - after: 1
+              before: 0
+              op: replace
+              path: $.count
+            - after: a
+              op: add
+              path: $.items[0]
+          parent_id: 1
+          tool_call_id: 1
+          type: world_change
+          world: ledger
+        - args:
+            item: a
+          result:
+            count: 1
+          tool_name: append
+          type: tool_call
+        - changes:
+            - after: 2
+              before: 1
+              op: replace
+              path: $.count
+            - after: b
+              op: add
+              path: $.items[1]
+          parent_id: 3
+          tool_call_id: 3
+          type: world_change
+          world: ledger
+        - args:
+            item: b
+          result:
+            count: 2
+          tool_name: append
+          type: tool_call
+      faults: []
+  - name: a call that changes nothing emits no world_change
+    world: { use: conformance/ledger }
+    calls: [ { tool: clear } ]
+    expected:
+      calls:
+        - result: null
+      end:
+        changed: []
+        state:
+          count: 0
+          items: []
+      events:
+        - args: {}
+          result: null
+          tool_name: clear
+          type: tool_call
+      faults: []
+  - name: WorldError rolls back and is recorded as the call's error
+    world: { use: conformance/ledger, seed: { items: [ x ], count: 1 } }
+    calls:
+      - { tool: append_then_fail, args: { item: a, code: out_of_stock } }
+      - { tool: append, args: { item: b } }
+    expected:
+      calls:
+        - error:
+            message: refused a
+            type: out_of_stock
+        - result:
+            count: 2
+      end:
+        changed:
+          - $.count
+          - $.items[1]
+        state:
+          count: 2
+          items:
+            - x
+            - b
+      events:
+        - args:
+            code: out_of_stock
+            item: a
+          error:
+            message: refused a
+            type: out_of_stock
+          tool_name: append_then_fail
+          type: tool_call
+        - changes:
+            - after: 2
+              before: 1
+              op: replace
+              path: $.count
+            - after: b
+              op: add
+              path: $.items[1]
+          parent_id: 2
+          tool_call_id: 2
+          type: world_change
+          world: ledger
+        - args:
+            item: b
+          result:
+            count: 2
+          tool_name: append
+          type: tool_call
+      faults: []
+  - name: any other exception rolls back, is a fault, and end-state reads fail
+    world: { use: conformance/ledger }
+    calls:
+      - { tool: append, args: { item: a } }
+      - { tool: append_then_crash, args: { item: b } }
+      - { tool: append, args: { item: c } }
+    expected:
+      calls:
+        - result:
+            count: 1
+        - error:
+            message: crashed on b
+            type: Kaput
+        - result:
+            count: 2
+      end:
+        error:
+          message: 'world "ledger": append_then_crash raised Kaput: crashed on b; the call was rolled back. Raise WorldError for errors the model should see'
+          type: evals.world_fault
+      events:
+        - changes:
+            - after: 1
+              before: 0
+              op: replace
+              path: $.count
+            - after: a
+              op: add
+              path: $.items[0]
+          parent_id: 1
+          tool_call_id: 1
+          type: world_change
+          world: ledger
+        - args:
+            item: a
+          result:
+            count: 1
+          tool_name: append
+          type: tool_call
+        - error:
+            message: crashed on b
+            type: Kaput
+          parent_id: 3
+          tool_call_id: 3
+          tool_name: append_then_crash
+          type: world_fault
+          world: ledger
+        - args:
+            item: b
+          error:
+            message: crashed on b
+            type: Kaput
+          tool_name: append_then_crash
+          type: tool_call
+        - changes:
+            - after: 2
+              before: 1
+              op: replace
+              path: $.count
+            - after: c
+              op: add
+              path: $.items[1]
+          parent_id: 5
+          tool_call_id: 5
+          type: world_change
+          world: ledger
+        - args:
+            item: c
+          result:
+            count: 2
+          tool_name: append
+          type: tool_call
+      faults:
+        - error:
+            message: crashed on b
+            type: Kaput
+          tool: append_then_crash
+  - name: state that stops being JSON is a fault
+    world: { use: conformance/ledger }
+    calls: [ { tool: leak } ]
+    expected:
+      calls:
+        - error:
+            message: leak left NaN at $.count; world state must be plain JSON
+            type: evals.world_invalid
+      end:
+        error:
+          message: 'world "ledger": leak raised evals.world_invalid: leak left NaN at $.count; world state must be plain JSON; the call was rolled back. Raise WorldError for errors the model should see'
+          type: evals.world_fault
+      events:
+        - error:
+            message: leak left NaN at $.count; world state must be plain JSON
+            type: evals.world_invalid
+          parent_id: 1
+          tool_call_id: 1
+          tool_name: leak
+          type: world_fault
+          world: ledger
+        - args: {}
+          error:
+            message: leak left NaN at $.count; world state must be plain JSON
+            type: evals.world_invalid
+          tool_name: leak
+          type: tool_call
+      faults:
+        - error:
+            message: leak left NaN at $.count; world state must be plain JSON
+            type: evals.world_invalid
+          tool: leak
+  - name: invalid arguments fail before the handler runs
+    world: { use: conformance/ledger }
+    calls: [ { tool: append, args: { item: 7 } } ]
+    expected:
+      calls:
+        - error:
+            message: |-
+              append arguments is invalid (1 issue)
+                item: expected string, got number
+            type: core.tool_args_invalid
+      end:
+        changed: []
+        state:
+          count: 0
+          items: []
+      events:
+        - args:
+            item: 7
+          error:
+            message: |-
+              append arguments is invalid (1 issue)
+                item: expected string, got number
+            type: core.tool_args_invalid
+          tool_name: append
+          type: tool_call
+      faults: []
+  - name: removing items diffs by index
+    world: { use: conformance/ledger, seed: { items: [ a, b, c ] } }
+    calls: [ { tool: clear } ]
+    expected:
+      calls:
+        - result: null
+      end:
+        changed:
+          - $.items[0]
+          - $.items[1]
+          - $.items[2]
+        state:
+          count: 0
+          items: []
+      events:
+        - changes:
+            - before: a
+              op: remove
+              path: $.items[0]
+            - before: b
+              op: remove
+              path: $.items[1]
+            - before: c
+              op: remove
+              path: $.items[2]
+          parent_id: 1
+          tool_call_id: 1
+          type: world_change
+          world: ledger
+        - args: {}
+          result: null
+          tool_name: clear
+          type: tool_call
+      faults: []
+  - name: events emitted inside a world tool are children of the call
+    world: { use: conformance/ledger }
+    calls: [ { tool: emit_inside } ]
+    expected:
+      calls:
+        - result: null
+      end:
+        changed: []
+        state:
+          count: 0
+          items: []
+      events:
+        - parent_id: 1
+          type: note
+        - args: {}
+          result: null
+          tool_name: emit_inside
+          type: tool_call
+      faults: []
+  - name: a named instance reports its own name
+    world: { use: conformance/ledger, name: backup }
+    calls: [ { tool: append, args: { item: a } } ]
+    expected:
+      calls:
+        - result:
+            count: 1
+      end:
+        changed:
+          - $.count
+          - $.items[0]
+        state:
+          count: 1
+          items:
+            - a
+      events:
+        - changes:
+            - after: 1
+              before: 0
+              op: replace
+              path: $.count
+            - after: a
+              op: add
+              path: $.items[0]
+          parent_id: 1
+          tool_call_id: 1
+          type: world_change
+          world: backup
+        - args:
+            item: a
+          result:
+            count: 1
+          tool_name: append
+          type: tool_call
+      faults: []

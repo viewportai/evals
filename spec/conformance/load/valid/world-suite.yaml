@@ -1,0 +1,12 @@
+# Suite worlds: a case's declaration of the same name replaces the suite's; expect.world keys replace, except
+# not_changed, which unions (like not_called).
+defaults:
+  world: { crm: { seed: { contacts: {} } }, inbox: {} }
+  expect: { world: { crm: { not_changed: [ $.deals ], changed: [] } } }
+cases:
+  - id: a
+    input: x
+    world: { crm: { use: crm } }
+    expect: { world: { crm: { not_changed: [ $.contacts ], only_changed: [ $.notes ] } } }
+  - id: b
+    input: y

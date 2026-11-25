@@ -9,13 +9,13 @@ trajectories:
       - { type: skill_load, parent_id: a1, skill: refunds, tokens: 300 }
       - { type: skill_load, parent_id: a1, skill: admin, tokens: 50, status: rejected }
       - { type: tool_call, parent_id: a1, tool_name: lookup_order, args: { order_id: A-1 }, result: { total: 5 } }
-      - { type: approval, parent_id: a1, tool_name: issue_refund, decision: allow }
+      - { type: approval, parent_id: a1, tool_name: issue_refund, approval_id: ap1, decision: ask, status: approved }
       - { type: tool_call, parent_id: a1, tool_name: issue_refund, args: { order_id: A-1 }, result: { refund_id: R-1 } }
       - { type: handoff, parent_id: a1, from_agent: support, to_agent: billing }
       - { type: agent, id: a2, name: billing }
       - { type: model_call, parent_id: a2, model: m, usage: { input_tokens: 50, output_tokens: 10 } }
 vectors:
-  - name: approvals called and not_called pass, a policy allow reads as approved
+  - name: approvals called and not_called pass on a human approval
     expect: { approvals: { called: [ issue_refund ], not_called: [ delete_account ], status: { issue_refund: approved } } }
     expected:
       id: v

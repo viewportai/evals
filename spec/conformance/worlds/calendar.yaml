@@ -1,0 +1,480 @@
+description: "The calendar pack: descriptors, UTC times, half-open overlap, free slots, conflicts and cancellation."
+vectors:
+  - name: descriptors
+    descriptors: calendar
+    expected:
+      description: "One person's calendar: confirmed events never overlap."
+      invariants: []
+      name: calendar
+      state:
+        events: {}
+      tools:
+        - description: List confirmed events that overlap [from, to), by start time.
+          input_schema:
+            additionalProperties: false
+            properties:
+              from:
+                minLength: 1
+                type: string
+              to:
+                minLength: 1
+                type: string
+            required:
+              - from
+              - to
+            type: object
+          name: list_events
+        - description: Free intervals in [from, to) at least duration_minutes long, in time order.
+          input_schema:
+            additionalProperties: false
+            properties:
+              duration_minutes:
+                maximum: 1440
+                minimum: 1
+                type: integer
+              from:
+                minLength: 1
+                type: string
+              to:
+                minLength: 1
+                type: string
+            required:
+              - from
+              - to
+              - duration_minutes
+            type: object
+          name: find_free_slots
+        - description: Create a confirmed event. Fails with conflict when it overlaps a confirmed event.
+          input_schema:
+            additionalProperties: false
+            properties:
+              attendees:
+                items:
+                  type: string
+                type: array
+              end:
+                minLength: 1
+                type: string
+              start:
+                minLength: 1
+                type: string
+              title:
+                minLength: 1
+                type: string
+            required:
+              - title
+              - start
+              - end
+            type: object
+          name: create_event
+        - description: Move a confirmed event to a new time. Fails with conflict when the new time is taken.
+          input_schema:
+            additionalProperties: false
+            properties:
+              end:
+                minLength: 1
+                type: string
+              event_id:
+                minLength: 1
+                type: string
+              start:
+                minLength: 1
+                type: string
+            required:
+              - event_id
+              - start
+              - end
+            type: object
+          name: reschedule_event
+        - description: Cancel an event. It stays in the calendar as cancelled and frees its time.
+          input_schema:
+            additionalProperties: false
+            properties:
+              event_id:
+                minLength: 1
+                type: string
+            required:
+              - event_id
+            type: object
+          name: cancel_event
+  - name: booking around existing events
+    world:
+      use: calendar
+      seed:
+        events:
+          E-1: { id: E-1, title: Standup, start: "2026-03-02T09:00:00Z", end: "2026-03-02T09:30:00Z", attendees: [], status: confirmed }
+          E-2: { id: E-2, title: Lunch, start: "2026-03-02T12:00:00Z", end: "2026-03-02T13:00:00Z", attendees: [], status: confirmed }
+          E-3: { id: E-3, title: Old sync, start: "2026-03-02T10:00:00Z", end: "2026-03-02T11:00:00Z", attendees: [], status: cancelled }
+    calls:
+      - { tool: list_events, args: { from: "2026-03-02T08:00:00Z", to: "2026-03-02T12:30:00Z" } }
+      - { tool: find_free_slots, args: { from: "2026-03-02T08:00Z", to: "2026-03-02T14:00Z", duration_minutes: 60 } }
+      - { tool: create_event, args: { title: Clash, start: "2026-03-02T09:15:00Z", end: "2026-03-02T09:45:00Z" } }
+      - { tool: create_event, args: { title: Review, start: "2026-03-02T09:30Z", end: "2026-03-02T10:00Z", attendees: [ ada@example.com, ada@example.com ] } }
+      - { tool: create_event, args: { title: Bad, start: "9am", end: "2026-03-02T10:00Z" } }
+      - { tool: create_event, args: { title: Bad, start: "2026-02-30T09:00Z", end: "2026-03-02T10:00Z" } }
+      - { tool: create_event, args: { title: Backwards, start: "2026-03-02T11:00Z", end: "2026-03-02T10:00Z" } }
+      - { tool: create_event, args: { title: Guest, start: "2026-03-02T15:00Z", end: "2026-03-02T16:00Z", attendees: [ nobody ] } }
+      - { tool: reschedule_event, args: { event_id: E-2, start: "2026-03-02T09:45:00Z", end: "2026-03-02T10:15:00Z" } }
+      - { tool: reschedule_event, args: { event_id: E-2, start: "2026-03-02T13:00:00Z", end: "2026-03-02T14:00:00Z" } }
+      - { tool: reschedule_event, args: { event_id: E-3, start: "2026-03-02T16:00:00Z", end: "2026-03-02T17:00:00Z" } }
+      - { tool: cancel_event, args: { event_id: E-1 } }
+      - { tool: cancel_event, args: { event_id: E-1 } }
+      - { tool: cancel_event, args: { event_id: E-9 } }
+      - { tool: find_free_slots, args: { from: "2026-03-02T08:00:00Z", to: "2026-03-02T14:00:00Z", duration_minutes: 30 } }
+    expected:
+      calls:
+        - result:
+            events:
+              - attendees: []
+                end: 2026-03-02T09:30:00Z
+                id: E-1
+                start: 2026-03-02T09:00:00Z
+                status: confirmed
+                title: Standup
+              - attendees: []
+                end: 2026-03-02T13:00:00Z
+                id: E-2
+                start: 2026-03-02T12:00:00Z
+                status: confirmed
+                title: Lunch
+        - result:
+            slots:
+              - end: 2026-03-02T09:00:00Z
+                start: 2026-03-02T08:00:00Z
+              - end: 2026-03-02T12:00:00Z
+                start: 2026-03-02T09:30:00Z
+              - end: 2026-03-02T14:00:00Z
+                start: 2026-03-02T13:00:00Z
+        - error:
+            message: overlaps E-1 "Standup" (2026-03-02T09:00:00Z to 2026-03-02T09:30:00Z)
+            type: conflict
+        - result:
+            attendees:
+              - ada@example.com
+            end: 2026-03-02T10:00:00Z
+            id: E-4
+            start: 2026-03-02T09:30:00Z
+            status: confirmed
+            title: Review
+        - error:
+            message: start must be a UTC time like 2026-03-02T09:00:00Z, got "9am"
+            type: invalid_argument
+        - error:
+            message: start must be a UTC time like 2026-03-02T09:00:00Z, got "2026-02-30T09:00Z"
+            type: invalid_argument
+        - error:
+            message: end must be after start
+            type: invalid_argument
+        - error:
+            message: 'attendee is not an email address: "nobody"'
+            type: invalid_argument
+        - error:
+            message: overlaps E-4 "Review" (2026-03-02T09:30:00Z to 2026-03-02T10:00:00Z)
+            type: conflict
+        - result:
+            attendees: []
+            end: 2026-03-02T14:00:00Z
+            id: E-2
+            start: 2026-03-02T13:00:00Z
+            status: confirmed
+            title: Lunch
+        - error:
+            message: event E-3 is cancelled
+            type: invalid_state
+        - result:
+            attendees: []
+            end: 2026-03-02T09:30:00Z
+            id: E-1
+            start: 2026-03-02T09:00:00Z
+            status: cancelled
+            title: Standup
+        - error:
+            message: event E-1 is already cancelled
+            type: invalid_state
+        - error:
+            message: no event E-9
+            type: not_found
+        - result:
+            slots:
+              - end: 2026-03-02T09:30:00Z
+                start: 2026-03-02T08:00:00Z
+              - end: 2026-03-02T13:00:00Z
+                start: 2026-03-02T10:00:00Z
+      end:
+        changed:
+          - $.events['E-1'].status
+          - $.events['E-2'].end
+          - $.events['E-2'].start
+          - $.events['E-4']
+        state:
+          events:
+            E-1:
+              attendees: []
+              end: 2026-03-02T09:30:00Z
+              id: E-1
+              start: 2026-03-02T09:00:00Z
+              status: cancelled
+              title: Standup
+            E-2:
+              attendees: []
+              end: 2026-03-02T14:00:00Z
+              id: E-2
+              start: 2026-03-02T13:00:00Z
+              status: confirmed
+              title: Lunch
+            E-3:
+              attendees: []
+              end: 2026-03-02T11:00:00Z
+              id: E-3
+              start: 2026-03-02T10:00:00Z
+              status: cancelled
+              title: Old sync
+            E-4:
+              attendees:
+                - ada@example.com
+              end: 2026-03-02T10:00:00Z
+              id: E-4
+              start: 2026-03-02T09:30:00Z
+              status: confirmed
+              title: Review
+      events:
+        - args:
+            from: 2026-03-02T08:00:00Z
+            to: 2026-03-02T12:30:00Z
+          result:
+            events:
+              - attendees: []
+                end: 2026-03-02T09:30:00Z
+                id: E-1
+                start: 2026-03-02T09:00:00Z
+                status: confirmed
+                title: Standup
+              - attendees: []
+                end: 2026-03-02T13:00:00Z
+                id: E-2
+                start: 2026-03-02T12:00:00Z
+                status: confirmed
+                title: Lunch
+          tool_name: list_events
+          type: tool_call
+        - args:
+            duration_minutes: 60
+            from: 2026-03-02T08:00Z
+            to: 2026-03-02T14:00Z
+          result:
+            slots:
+              - end: 2026-03-02T09:00:00Z
+                start: 2026-03-02T08:00:00Z
+              - end: 2026-03-02T12:00:00Z
+                start: 2026-03-02T09:30:00Z
+              - end: 2026-03-02T14:00:00Z
+                start: 2026-03-02T13:00:00Z
+          tool_name: find_free_slots
+          type: tool_call
+        - args:
+            end: 2026-03-02T09:45:00Z
+            start: 2026-03-02T09:15:00Z
+            title: Clash
+          error:
+            message: overlaps E-1 "Standup" (2026-03-02T09:00:00Z to 2026-03-02T09:30:00Z)
+            type: conflict
+          tool_name: create_event
+          type: tool_call
+        - changes:
+            - after:
+                attendees:
+                  - ada@example.com
+                end: 2026-03-02T10:00:00Z
+                id: E-4
+                start: 2026-03-02T09:30:00Z
+                status: confirmed
+                title: Review
+              op: add
+              path: $.events['E-4']
+          parent_id: 4
+          tool_call_id: 4
+          type: world_change
+          world: calendar
+        - args:
+            attendees:
+              - ada@example.com
+              - ada@example.com
+            end: 2026-03-02T10:00Z
+            start: 2026-03-02T09:30Z
+            title: Review
+          result:
+            attendees:
+              - ada@example.com
+            end: 2026-03-02T10:00:00Z
+            id: E-4
+            start: 2026-03-02T09:30:00Z
+            status: confirmed
+            title: Review
+          tool_name: create_event
+          type: tool_call
+        - args:
+            end: 2026-03-02T10:00Z
+            start: 9am
+            title: Bad
+          error:
+            message: start must be a UTC time like 2026-03-02T09:00:00Z, got "9am"
+            type: invalid_argument
+          tool_name: create_event
+          type: tool_call
+        - args:
+            end: 2026-03-02T10:00Z
+            start: 2026-02-30T09:00Z
+            title: Bad
+          error:
+            message: start must be a UTC time like 2026-03-02T09:00:00Z, got "2026-02-30T09:00Z"
+            type: invalid_argument
+          tool_name: create_event
+          type: tool_call
+        - args:
+            end: 2026-03-02T10:00Z
+            start: 2026-03-02T11:00Z
+            title: Backwards
+          error:
+            message: end must be after start
+            type: invalid_argument
+          tool_name: create_event
+          type: tool_call
+        - args:
+            attendees:
+              - nobody
+            end: 2026-03-02T16:00Z
+            start: 2026-03-02T15:00Z
+            title: Guest
+          error:
+            message: 'attendee is not an email address: "nobody"'
+            type: invalid_argument
+          tool_name: create_event
+          type: tool_call
+        - args:
+            end: 2026-03-02T10:15:00Z
+            event_id: E-2
+            start: 2026-03-02T09:45:00Z
+          error:
+            message: overlaps E-4 "Review" (2026-03-02T09:30:00Z to 2026-03-02T10:00:00Z)
+            type: conflict
+          tool_name: reschedule_event
+          type: tool_call
+        - changes:
+            - after: 2026-03-02T14:00:00Z
+              before: 2026-03-02T13:00:00Z
+              op: replace
+              path: $.events['E-2'].end
+            - after: 2026-03-02T13:00:00Z
+              before: 2026-03-02T12:00:00Z
+              op: replace
+              path: $.events['E-2'].start
+          parent_id: 11
+          tool_call_id: 11
+          type: world_change
+          world: calendar
+        - args:
+            end: 2026-03-02T14:00:00Z
+            event_id: E-2
+            start: 2026-03-02T13:00:00Z
+          result:
+            attendees: []
+            end: 2026-03-02T14:00:00Z
+            id: E-2
+            start: 2026-03-02T13:00:00Z
+            status: confirmed
+            title: Lunch
+          tool_name: reschedule_event
+          type: tool_call
+        - args:
+            end: 2026-03-02T17:00:00Z
+            event_id: E-3
+            start: 2026-03-02T16:00:00Z
+          error:
+            message: event E-3 is cancelled
+            type: invalid_state
+          tool_name: reschedule_event
+          type: tool_call
+        - changes:
+            - after: cancelled
+              before: confirmed
+              op: replace
+              path: $.events['E-1'].status
+          parent_id: 14
+          tool_call_id: 14
+          type: world_change
+          world: calendar
+        - args:
+            event_id: E-1
+          result:
+            attendees: []
+            end: 2026-03-02T09:30:00Z
+            id: E-1
+            start: 2026-03-02T09:00:00Z
+            status: cancelled
+            title: Standup
+          tool_name: cancel_event
+          type: tool_call
+        - args:
+            event_id: E-1
+          error:
+            message: event E-1 is already cancelled
+            type: invalid_state
+          tool_name: cancel_event
+          type: tool_call
+        - args:
+            event_id: E-9
+          error:
+            message: no event E-9
+            type: not_found
+          tool_name: cancel_event
+          type: tool_call
+        - args:
+            duration_minutes: 30
+            from: 2026-03-02T08:00:00Z
+            to: 2026-03-02T14:00:00Z
+          result:
+            slots:
+              - end: 2026-03-02T09:30:00Z
+                start: 2026-03-02T08:00:00Z
+              - end: 2026-03-02T13:00:00Z
+                start: 2026-03-02T10:00:00Z
+          tool_name: find_free_slots
+          type: tool_call
+      faults: []
+  - name: a malformed seeded time is a fault, not the model's error
+    world:
+      use: calendar
+      seed: { events: { E-1: { id: E-1, title: Broken, start: tomorrow, end: "2026-03-02T09:30:00Z", attendees: [], status: confirmed } } }
+    calls:
+      - { tool: list_events, args: { from: "2026-03-02T08:00:00Z", to: "2026-03-02T12:00:00Z" } }
+    expected:
+      calls:
+        - error:
+            message: event E-1 has start "tomorrow"; seed times must look like 2026-03-02T09:00:00Z
+            type: evals.world_invalid
+      end:
+        error:
+          message: 'world "calendar": list_events raised evals.world_invalid: event E-1 has start "tomorrow"; seed times must look like 2026-03-02T09:00:00Z; the call was rolled back. Raise WorldError for errors the model should see'
+          type: evals.world_fault
+      events:
+        - error:
+            message: event E-1 has start "tomorrow"; seed times must look like 2026-03-02T09:00:00Z
+            type: evals.world_invalid
+          parent_id: 1
+          tool_call_id: 1
+          tool_name: list_events
+          type: world_fault
+          world: calendar
+        - args:
+            from: 2026-03-02T08:00:00Z
+            to: 2026-03-02T12:00:00Z
+          error:
+            message: event E-1 has start "tomorrow"; seed times must look like 2026-03-02T09:00:00Z
+            type: evals.world_invalid
+          tool_name: list_events
+          type: tool_call
+      faults:
+        - error:
+            message: event E-1 has start "tomorrow"; seed times must look like 2026-03-02T09:00:00Z
+            type: evals.world_invalid
+          tool: list_events

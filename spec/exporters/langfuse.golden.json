@@ -1,0 +1,432 @@
+{
+  "env": {
+    "BRAINTRUST_API_KEY": "bt-test",
+    "BRAINTRUST_API_URL": "http://fake.test",
+    "LANGFUSE_BASE_URL": "http://fake.test",
+    "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
+    "LANGFUSE_SECRET_KEY": "sk-lf-test",
+    "LANGSMITH_API_KEY": "ls-test",
+    "LANGSMITH_ENDPOINT": "http://fake.test",
+    "PHOENIX_API_KEY": "px-test",
+    "PHOENIX_BASE_URL": "http://fake.test"
+  },
+  "requests": [
+    {
+      "body": {
+        "resourceSpans": [
+          {
+            "resource": {
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "viewport-evals"
+                  }
+                }
+              ]
+            },
+            "scopeSpans": [
+              {
+                "scope": {
+                  "name": "viewport-evals"
+                },
+                "spans": [
+                  {
+                    "attributes": [
+                      {
+                        "key": "viewport.evals.case.id",
+                        "value": {
+                          "stringValue": "refund-happy-path"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.status",
+                        "value": {
+                          "stringValue": "pass"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.passed",
+                        "value": {
+                          "boolValue": true
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.passes",
+                        "value": {
+                          "intValue": "1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.required",
+                        "value": {
+                          "intValue": "1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.total",
+                        "value": {
+                          "intValue": "1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.run_id",
+                        "value": {
+                          "stringValue": "run-1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.mode",
+                        "value": {
+                          "stringValue": "replay"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.file",
+                        "value": {
+                          "stringValue": "evals/refunds.yaml"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.name",
+                        "value": {
+                          "stringValue": "refund-happy-path"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.input",
+                        "value": {
+                          "stringValue": "\"My order A-1001 arrived damaged.\""
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.output",
+                        "value": {
+                          "stringValue": "\"Refund R-1001 issued.\""
+                        }
+                      }
+                    ],
+                    "endTimeUnixNano": "1767225600012000000",
+                    "kind": 1,
+                    "name": "refund-happy-path",
+                    "spanId": "54af67400168104e",
+                    "startTimeUnixNano": "1767225600000000000",
+                    "status": {
+                      "code": 1
+                    },
+                    "traceId": "0a84a95b1de6cebcec075ac9e42672fd"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "viewport.evals.case.id",
+                        "value": {
+                          "stringValue": "flaky"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.status",
+                        "value": {
+                          "stringValue": "fail"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.passed",
+                        "value": {
+                          "boolValue": false
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.passes",
+                        "value": {
+                          "intValue": "1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.required",
+                        "value": {
+                          "intValue": "2"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.total",
+                        "value": {
+                          "intValue": "3"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.run_id",
+                        "value": {
+                          "stringValue": "run-1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.mode",
+                        "value": {
+                          "stringValue": "replay"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.file",
+                        "value": {
+                          "stringValue": "evals/refunds.yaml"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.name",
+                        "value": {
+                          "stringValue": "flaky"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.input",
+                        "value": {
+                          "stringValue": "{\"prompt\":\"hi\"}"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.output",
+                        "value": {
+                          "stringValue": "\"R-1\""
+                        }
+                      }
+                    ],
+                    "endTimeUnixNano": "1767225600030000000",
+                    "kind": 1,
+                    "name": "flaky",
+                    "spanId": "8f4b13e24f1c67eb",
+                    "startTimeUnixNano": "1767225600000000000",
+                    "status": {
+                      "code": 1
+                    },
+                    "traceId": "a615a6065538208566ed5a2744d62a24"
+                  },
+                  {
+                    "attributes": [
+                      {
+                        "key": "viewport.evals.case.id",
+                        "value": {
+                          "stringValue": "no-fixture"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.status",
+                        "value": {
+                          "stringValue": "error"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.passed",
+                        "value": {
+                          "boolValue": false
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.passes",
+                        "value": {
+                          "intValue": "0"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.required",
+                        "value": {
+                          "intValue": "1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.total",
+                        "value": {
+                          "intValue": "1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.run_id",
+                        "value": {
+                          "stringValue": "run-1"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.mode",
+                        "value": {
+                          "stringValue": "replay"
+                        }
+                      },
+                      {
+                        "key": "viewport.evals.file",
+                        "value": {
+                          "stringValue": "evals/other.yaml"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.name",
+                        "value": {
+                          "stringValue": "no-fixture"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.input",
+                        "value": {
+                          "stringValue": "null"
+                        }
+                      },
+                      {
+                        "key": "langfuse.trace.output",
+                        "value": {
+                          "stringValue": "null"
+                        }
+                      }
+                    ],
+                    "endTimeUnixNano": "1767225600001000000",
+                    "kind": 1,
+                    "name": "no-fixture",
+                    "spanId": "53553479940d407f",
+                    "startTimeUnixNano": "1767225600000000000",
+                    "status": {
+                      "code": 2,
+                      "message": "no fixture at evals/__fixtures__/no-fixture.fixture.json"
+                    },
+                    "traceId": "5023cc27c2ef244f5ce4abdcd55cb7f1"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "headers": {
+        "authorization": "Basic cGstbGYtdGVzdDpzay1sZi10ZXN0",
+        "content-type": "application/json",
+        "x-langfuse-ingestion-version": "4"
+      },
+      "method": "POST",
+      "path": "/api/public/otel/v1/traces"
+    },
+    {
+      "body": [
+        {
+          "comment": "pass",
+          "dataType": "BOOLEAN",
+          "id": "5ff8c824-8fa3-8aff-a2ee-56403fbc2bf8",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "viewport.passed",
+          "traceId": "0a84a95b1de6cebcec075ac9e42672fd",
+          "value": 1
+        },
+        {
+          "dataType": "NUMERIC",
+          "id": "94f8f33f-1921-8ffb-9b77-5522f01f125e",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "viewport.pass_rate",
+          "traceId": "0a84a95b1de6cebcec075ac9e42672fd",
+          "value": 1
+        },
+        {
+          "comment": "sequence is lookup_order > issue_refund",
+          "dataType": "NUMERIC",
+          "id": "4c74171d-82ea-8e99-9b3b-18dfc079f6e5",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "tools.exactly",
+          "traceId": "0a84a95b1de6cebcec075ac9e42672fd",
+          "value": 1
+        },
+        {
+          "dataType": "NUMERIC",
+          "id": "69f55150-b666-8348-95fc-be7c312edf8f",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "tools.exactly:score",
+          "traceId": "0a84a95b1de6cebcec075ac9e42672fd",
+          "value": 1
+        },
+        {
+          "comment": "matched",
+          "dataType": "NUMERIC",
+          "id": "3236c022-aeb2-8f97-8261-92f8dc9b3f26",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "output",
+          "traceId": "0a84a95b1de6cebcec075ac9e42672fd",
+          "value": 1
+        },
+        {
+          "dataType": "NUMERIC",
+          "id": "bc620347-4060-876a-b5bc-66252ef394c7",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "output:score",
+          "traceId": "0a84a95b1de6cebcec075ac9e42672fd",
+          "value": 0.9
+        },
+        {
+          "comment": "output: output: expected to contain \"R-\", got \"no\"",
+          "dataType": "BOOLEAN",
+          "id": "cc0f7669-9803-8c45-aa19-80f765d869e7",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "viewport.passed",
+          "traceId": "a615a6065538208566ed5a2744d62a24",
+          "value": 0
+        },
+        {
+          "dataType": "NUMERIC",
+          "id": "99cfd4e0-4bb8-8af1-8796-d16617189c22",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "viewport.pass_rate",
+          "traceId": "a615a6065538208566ed5a2744d62a24",
+          "value": 0.3333333333333333
+        },
+        {
+          "comment": "output: expected to contain \"R-\", got \"no\"",
+          "dataType": "NUMERIC",
+          "id": "13217221-431e-8022-80fe-59f0950188bd",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "output",
+          "traceId": "a615a6065538208566ed5a2744d62a24",
+          "value": 0.3333333333333333
+        },
+        {
+          "comment": "evals.fixture_missing: no fixture at evals/__fixtures__/no-fixture.fixture.json",
+          "dataType": "BOOLEAN",
+          "id": "217de348-ec81-8744-a68f-858addda0262",
+          "metadata": {
+            "run_id": "run-1",
+            "source": "viewport-evals"
+          },
+          "name": "viewport.passed",
+          "traceId": "5023cc27c2ef244f5ce4abdcd55cb7f1",
+          "value": 0
+        }
+      ],
+      "headers": {
+        "authorization": "Basic cGstbGYtdGVzdDpzay1sZi10ZXN0",
+        "content-type": "application/json",
+        "x-langfuse-ingestion-version": "4"
+      },
+      "method": "POST",
+      "path": "/api/public/scores"
+    }
+  ]
+}

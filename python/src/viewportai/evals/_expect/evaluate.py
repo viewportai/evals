@@ -1,7 +1,8 @@
 """``aevaluate(expect, trajectory, ctx)``: the one evaluation engine behind YAML cases, ``t.meets()``, ``t.called()``
 and the pytest plugin. A pure function of its inputs (plus judges, which the runner caches), so Python and
 TypeScript produce byte-identical results. Groups run in a fixed order: error, tools, model_calls, budget, output,
-approvals, skills, agents, handoffs, events, use.
+approvals, gated, skills, agents, handoffs, events, invariants,
+world, use.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, TypeVar, cast
 
@@ -30,15 +31,19 @@ from viewportai.core import (
 from viewportai.core._matcher import _MISSING as _CORE_MISSING  # pyright: ignore[reportPrivateUsage]
 
 from .._errors import ViewportEvalsError
+from .._invariants.evaluate import assert_invariants
 from .._messages import error_text, failures, msg, usd
 from .._pricing import DEFAULT_PRICES, PriceTable, trajectory_cost
 from .._trajectory import (
     Json,
     agent_ran,
     agent_subtree,
+    approval_requests,
+    approval_status,
     events,
     events_of,
     failed,
+    gated_events,
     latency_ms,
     loaded_skills,
     model_calls,
@@ -47,6 +52,7 @@ from .._trajectory import (
     within,
 )
 from .._util import is_plain_object, join_path
+from .._world._expect import assert_worlds
 from .plugins import AssertionPlugin, Outcome
 from .result import MISSING, AssertionResult, result, sorted_entries
 from .sequence import assert_sequence
@@ -61,6 +67,9 @@ class EvalContext:
     """Judges for ``judge`` matchers (the runner wraps them with the fixture's judgment cache)."""
     plugins: Mapping[str, AssertionPlugin] = field(default_factory=dict[str, AssertionPlugin])
     case: Mapping[str, Any] | None = None
+    worlds: Mapping[str, Any] | None = None
+    """The initial state of each world the case declares, keyed by its name under ``world:``. With it, every declared
+    world reports faults and ``expect.world`` rebuilds end states from the recorded ``world_change`` events."""
 
 
 # ---------------------------------------------------------------- matchers
@@ -330,48 +339,35 @@ async def _assert_output(spec: object, t: Json, ctx: EvalContext) -> list[Assert
     return out
 
 
-_DECISION_STATUS = {"allow": "approved", "deny": "denied", "ask": "pending"}
-
-
-def _approval_status(a: Json) -> str:
-    s = a.get("status")
-    if s is not None:
-        return str(s)
-    d = a.get("decision")
-    return _DECISION_STATUS.get(d or "", d if d is not None else "pending")
+def _status_results(
+    out: list[AssertionResult], prefix: str, key: str, tool: str, want: str, got: list[str], codes: tuple[str, str, str]
+) -> None:
+    """``<prefix>.<tool>``: every value in ``got`` equals ``want``; ``codes`` are the none, pass and fail messages."""
+    none, ok, bad = codes
+    name = f"{prefix}.{tool}"
+    if not got:
+        out.append(result(name, False, msg(none, {"tool": tool}), want))
+    elif all(s == want for s in got):
+        out.append(result(name, True, msg(ok, {"tool": tool, key: want}), want, got))
+    else:
+        out.append(result(name, False, msg(bad, {"tool": tool, key: want, "names": ", ".join(got)}), want, got))
 
 
 def _assert_approvals(spec: Mapping[str, Any], t: Json) -> list[AssertionResult]:
-    approvals = [a for a in events_of(t, "approval") if isinstance(a.get("tool_name"), str)]
-    out = assert_sequence("approvals", spec, [a["tool_name"] for a in approvals])
+    """``approvals``: human approvals only (``decision: ask``), once per ``approval_id``, each with its latest status.
+    Policy-only outcomes (an ``allow``ed read, a ``deny``) are ``gated``, never approvals."""
+    requests = approval_requests(t)
+    out = assert_sequence("approvals", spec, [r.tool_name for r in requests])
     for tool, want in sorted_entries(spec.get("status") or {}):
-        name = f"approvals.status.{tool}"
-        mine = [a for a in approvals if a["tool_name"] == tool]
-        if not mine:
-            out.append(result(name, False, msg("approvals.status.none", {"tool": tool}), want))
-            continue
-        statuses = [_approval_status(a) for a in mine]
-        out.append(
-            result(name, True, msg("approvals.status.pass", {"tool": tool, "status": want}), want, statuses)
-            if all(s == want for s in statuses)
-            else result(
-                name,
-                False,
-                msg("approvals.status.fail", {"tool": tool, "status": want, "names": ", ".join(statuses)}),
-                want,
-                statuses,
-            )
-        )
+        got = [r.status for r in requests if r.tool_name == tool]
+        codes = ("approvals.status.none", "approvals.status.pass", "approvals.status.fail")
+        _status_results(out, "approvals.status", "status", tool, want, got, codes)
     if spec.get("before_side_effect"):
         name = "approvals.before_side_effect"
         bad: str | None = None
-        tools = list(dict.fromkeys(a["tool_name"] for a in approvals))
         evs = events(t)
-        for tool in tools:
-            first_approval = next(
-                (i for i, e in enumerate(evs) if e.get("type") == "approval" and e.get("tool_name") == tool),
-                -1,
-            )
+        for tool in dict.fromkeys(r.tool_name for r in requests):
+            first_approval = next(r.index for r in requests if r.tool_name == tool)
             first_call = next(
                 (i for i, e in enumerate(evs) if e.get("type") == "tool_call" and e.get("tool_name") == tool),
                 -1,
@@ -387,7 +383,49 @@ def _assert_approvals(spec: Mapping[str, Any], t: Json) -> list[AssertionResult]
     return out
 
 
-_TRAJECTORY_GROUPS = ("tools", "model_calls", "budget", "approvals", "skills", "agents", "handoffs", "events")
+def _gated_statuses(gated: list[Json], tool: str) -> list[str]:
+    """Final status of every gated action for ``tool``: one per ``approval_id`` (latest event), else one per event."""
+    out: list[str] = []
+    at: dict[str, int] = {}
+    for e in gated:
+        if e.get("tool_name") != tool:
+            continue
+        aid = e.get("approval_id")
+        if isinstance(aid, str) and aid in at:
+            out[at[aid]] = approval_status(e)
+            continue
+        if isinstance(aid, str):
+            at[aid] = len(out)
+        out.append(approval_status(e))
+    return out
+
+
+def _assert_gated(spec: Mapping[str, Any], t: Json) -> list[AssertionResult]:
+    """``gated``: every policy outcome (each approval event), keyed by tool, with ``status`` and ``decision`` maps."""
+    gated = gated_events(t)
+    out = assert_sequence("gated", spec, [a["tool_name"] for a in gated])
+    for tool, want in sorted_entries(spec.get("status") or {}):
+        codes = ("gated.none", "gated.status.pass", "gated.status.fail")
+        _status_results(out, "gated.status", "status", tool, want, _gated_statuses(gated, tool), codes)
+    for tool, want in sorted_entries(spec.get("decision") or {}):
+        got = [str(a.get("decision")) for a in gated if a["tool_name"] == tool]
+        codes = ("gated.none", "gated.decision.pass", "gated.decision.fail")
+        _status_results(out, "gated.decision", "decision", tool, want, got, codes)
+    return out
+
+
+_TRAJECTORY_GROUPS = (
+    "tools",
+    "model_calls",
+    "budget",
+    "approvals",
+    "gated",
+    "skills",
+    "agents",
+    "handoffs",
+    "events",
+    "invariants",
+)
 
 
 def reads_trajectory(expect: Mapping[str, Any] | None) -> bool:
@@ -480,6 +518,10 @@ async def aevaluate(expect: Mapping[str, Any] | None, t: Json, ctx: EvalContext)
     if approvals is not None:
         out.extend(_assert_approvals(approvals, t))
 
+    gated = _as_sequence(e.get("gated"))
+    if gated is not None:
+        out.extend(_assert_gated(gated, t))
+
     skills = _as_sequence(e.get("skills"))
     if skills is not None:
         loaded = loaded_skills(t)
@@ -510,7 +552,8 @@ async def aevaluate(expect: Mapping[str, Any] | None, t: Json, ctx: EvalContext)
             if not agent_ran(t, agent):
                 out.append(result(prefix, False, msg("agents.within.missing", {"agent": agent})))
                 continue
-            for r in await aevaluate(sub, within(t, agent), ctx):
+            part = replace(ctx, worlds=None)  # a part of the run has no world end state
+            for r in await aevaluate(sub, within(t, agent), part):
                 out.append({**r, "name": f"{prefix}.{r['name']}"})
 
     handoffs = _as_sequence(e.get("handoffs"))
@@ -537,6 +580,16 @@ async def aevaluate(expect: Mapping[str, Any] | None, t: Json, ctx: EvalContext)
                 n,
             )
         )
+
+    if "invariants" in e:
+        out.extend(assert_invariants(e["invariants"], t))
+
+    if ctx.worlds is not None or "world" in e:
+
+        async def match_world(spec: object, value: object, at: str) -> list[MatchFailure]:
+            return (await _match_failures(spec, value, at, ctx))[0]
+
+        out.extend(await assert_worlds(e.get("world"), t, ctx.worlds or {}, match_world))
 
     use: list[object] = e.get("use") or []
     for item in use:

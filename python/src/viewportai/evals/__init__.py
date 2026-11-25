@@ -9,12 +9,13 @@ from viewportai.core import JudgeRequest, JudgeVerdict, Trajectory
 from ._case.files import find_case_files, load_cases
 from ._case.load import Case, LoadedCase, parse_case_file
 from ._config import CaseInput, EvalsConfig, Mode, agent, load_config, resolve_config
-from ._errors import CaseLoadError, ConfigError, FixtureError, ViewportEvalsError
+from ._errors import CaseLoadError, ConfigError, FixtureError, InvariantLoadError, ViewportEvalsError
 from ._expect.evaluate import EvalContext, aevaluate, evaluate
 from ._expect.plugins import Outcome, assertion
 from ._fixture import FileFixtureStore, Fixture, FixtureStore, MemoryFixtureStore
 from ._generated import VERSION
 from ._instrument import instrument
+from ._invariants import Invariant, InvariantWarning, Violation, load_invariants, parse_invariants_file, violations
 from ._matchers import (
     all_of,
     any_of,
@@ -41,6 +42,8 @@ from ._matchers import (
 from ._pricing import DEFAULT_PRICES, ModelPrice
 from ._run.runner import Report, RunOptions, Verdict, arun_case, arun_cases, run_case, run_cases
 from ._trace import Check, Trace, TraceUsage, trace, trace_fixture
+from ._world import World, WorldCall, WorldChange, WorldError, WorldFault, WorldInstance, world
+from .clock import ClockPatch, SimulatedClock, current_simulated_clock, simulated_clock
 from .judges import fake_judge, llm_judge
 
 __version__ = VERSION
@@ -51,6 +54,7 @@ __all__ = [
     "CaseInput",
     "CaseLoadError",
     "Check",
+    "ClockPatch",
     "ConfigError",
     "EvalContext",
     "EvalsConfig",
@@ -58,6 +62,9 @@ __all__ = [
     "Fixture",
     "FixtureError",
     "FixtureStore",
+    "Invariant",
+    "InvariantLoadError",
+    "InvariantWarning",
     "JudgeRequest",
     "JudgeVerdict",
     "LoadedCase",
@@ -67,11 +74,19 @@ __all__ = [
     "Outcome",
     "Report",
     "RunOptions",
+    "SimulatedClock",
     "Trace",
     "TraceUsage",
     "Trajectory",
     "Verdict",
     "ViewportEvalsError",
+    "Violation",
+    "World",
+    "WorldCall",
+    "WorldChange",
+    "WorldError",
+    "WorldFault",
+    "WorldInstance",
     "__version__",
     "aevaluate",
     "agent",
@@ -81,6 +96,7 @@ __all__ = [
     "arun_cases",
     "assertion",
     "contains",
+    "current_simulated_clock",
     "ends_with",
     "equals",
     "evaluate",
@@ -100,16 +116,21 @@ __all__ = [
     "llm_judge",
     "load_cases",
     "load_config",
+    "load_invariants",
     "lt",
     "lte",
     "not_",
     "not_contains",
     "parse_case_file",
+    "parse_invariants_file",
     "regex",
     "resolve_config",
     "run_case",
     "run_cases",
+    "simulated_clock",
     "starts_with",
     "trace",
     "trace_fixture",
+    "violations",
+    "world",
 ]

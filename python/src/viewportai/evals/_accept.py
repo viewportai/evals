@@ -16,7 +16,16 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from ._pricing import PriceTable, trajectory_cost
-from ._trajectory import events_of, latency_ms, loaded_skills, model_calls, token_totals, tool_names
+from ._trajectory import (
+    approval_requests,
+    events_of,
+    gated_events,
+    latency_ms,
+    loaded_skills,
+    model_calls,
+    token_totals,
+    tool_names,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -56,7 +65,8 @@ def placeholder_values(t: Mapping[str, Any], *, prices: PriceTable, headroom: fl
         "agents.exactly": _names([e.get("name") for e in events_of(t, "agent")]),
         "skills.exactly": _names([s.get("skill") for s in loaded_skills(t)]),
         "handoffs.exactly": _names([h.get("to_agent") for h in events_of(t, "handoff")]),
-        "approvals.exactly": _names([a.get("tool_name") for a in events_of(t, "approval")]),
+        "approvals.exactly": [r.tool_name for r in approval_requests(t)],
+        "gated.exactly": _names([a.get("tool_name") for a in gated_events(t)]),
         "model_calls": len(model_calls(t)),
         "budget.tokens": up(tokens.tokens),
         "budget.input_tokens": up(tokens.input_tokens),

@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import os
 import re
+import time
 import unicodedata
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from viewportai.core import (
@@ -42,6 +43,7 @@ from viewportai.core import (
     to_json_value,
     with_sink,
 )
+from viewportai.core._sink import InScope, current_scope  # pyright: ignore[reportPrivateUsage]
 
 from ._case.validate import expect_issues
 from ._dedupe import dedupe_events
@@ -50,14 +52,17 @@ from ._expect.evaluate import EvalContext, aevaluate, run_sync
 from ._fixture import FIXTURE_SCHEMA_URL, Fixture, FixtureStore, file_fixture_store
 from ._generated import VERSION
 from ._instrument import InstrumentOption, instrument
+from ._invariants.evaluate import Violation, assert_invariants, find_violations
+from ._invariants.load import ResolveResult, invariant_list, resolve_expect_invariants
 from ._messages import msg
 from ._pricing import ModelPrice, PriceTable, merge_prices, trajectory_cost
 from ._replay import ReplaySession, replay_scope
 from ._run.runner import default_mode
-from ._trajectory import latency_ms, token_totals, within
+from ._trajectory import approval_requests, gated_events, latency_ms, token_totals, within
+from .clock import ClockPatch, Driver, SimulatedClock
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from types import TracebackType
 
     from ._config import Mode
@@ -181,6 +186,7 @@ class Trace:
         ids: IdGenerator | None = None,
         store: FixtureStore | None = None,
         trajectory: Mapping[str, Any] | Trajectory | None = None,
+        patch: ClockPatch = "wall",
     ) -> None:
         self._sink = sink
         self._fixture_opt = fixture
@@ -191,6 +197,10 @@ class Trace:
         self._allow_empty = allow_empty
         self._input = input
         self._clock = clock
+        self._patch: ClockPatch = patch
+        self._driver: Driver | None = None
+        self._wall: list[float] = []
+        self._wall_start = 0.0
         self._ids = ids
         self._store = store or file_fixture_store
         self._recorder: TrajectoryRecorder | None = None
@@ -238,22 +248,46 @@ class Trace:
             if self._input is _MISSING
             else TrajectoryRecorder(input=self._input, clock=self._clock, ids=self._ids)
         )
-        scopes: list[Any] = [with_sink(self._recorder)]
-        if self._sink is not None:
-            scopes.append(with_sink(self._sink))
-        if self._session is not None:
-            scopes.append(replay_scope(self._session))
-        for s in scopes:
+
+        # Each scope is built from the scope entered before it, so they nest instead of replacing each other.
+        def enter(make: Callable[[], Any]) -> None:
+            s = make()
             s.__enter__()
             self._exits.append(s)
+
+        clock = self._clock
+        if isinstance(clock, SimulatedClock):
+            self._driver = Driver(clock, self._patch)
+            self._wall_start = time.perf_counter()
+            enter(lambda: InScope(replace(current_scope(), clock=clock)))
+            # Simulated runs keep each event's real elapsed time next to its simulated timestamp.
+            enter(
+                lambda: with_sink(lambda _e: self._wall.append(round((time.perf_counter() - self._wall_start) * 1000)))
+            )
+            driver = self._driver
+            enter(lambda: with_sink(driver.sink))
+        recorder = self._recorder
+        enter(lambda: with_sink(recorder))
+        if self._sink is not None:
+            user_sink = self._sink
+            enter(lambda: with_sink(user_sink))
+        if self._session is not None:
+            session = self._session
+            enter(lambda: replay_scope(session))
+        if self._driver is not None:
+            self._driver.start()
         return self
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
+        if self._driver is not None:
+            self._driver.stop_sync()
         while self._exits:
             self._exits.pop().__exit__(exc_type, exc, tb)
         assert self._recorder is not None
+        if self._driver is not None and self._driver.error is not None:
+            exc = self._driver.error
         output = self.output if self.output is not None else _MISSING
         t = (
             self._recorder.finish(error=exc)
@@ -261,6 +295,12 @@ class Trace:
             else (self._recorder.finish(output=output) if output is not _MISSING else self._recorder.finish())
         )
         data = cast("dict[str, Any]", to_json_value(t))
+        if self._driver is not None:
+            events: list[dict[str, Any]] = data["events"]
+            for i, e in enumerate(events):
+                if i < len(self._wall):
+                    e["attributes"] = {**(e.get("attributes") or {}), "viewport.evals.wall_ms": self._wall[i]}
+            data["attributes"] = {**(data.get("attributes") or {}), "viewport.evals.clock": "simulated"}
         data["events"] = dedupe_events(data["events"])
         self._final = data
         if self._session is not None and self._session.misses:
@@ -283,6 +323,12 @@ class Trace:
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
+        if self._driver is not None:
+            await self._driver.stop()
+            if self._driver.error is not None:
+                # The clock stopped the block (a runaway timer): report that instead of the cancellation.
+                self.__exit__(type(self._driver.error), self._driver.error, None)
+                raise self._driver.error from None
         self.__exit__(exc_type, exc, tb)
 
     def _write_fixture(self, data: dict[str, Any]) -> None:
@@ -355,7 +401,13 @@ class Trace:
 
     @property
     def approvals(self) -> list[ApprovalEvent]:
-        return self.to_trajectory().events_of("approval")
+        """Human approvals (``decision: ask``), once per approval, each as its latest event."""
+        return [ApprovalEvent.model_validate(r.event) for r in approval_requests(self._data())]
+
+    @property
+    def gated(self) -> list[ApprovalEvent]:
+        """Every policy outcome: each approval event (``allow``, ``ask`` and ``deny`` alike)."""
+        return [ApprovalEvent.model_validate(a) for a in gated_events(self._data())]
 
     @property
     def skills(self) -> list[SkillLoadEvent]:
@@ -413,7 +465,22 @@ class Trace:
         issues = expect_issues(expect)
         if issues:
             raise SpecError(issues, code="evals.case_invalid", subject="expect")
-        return expect
+        # ``invariants: {"file": ...}`` is relative to the working directory in code.
+        resolved = ResolveResult()
+        e = resolve_expect_invariants(expect, "expect", os.getcwd(), resolved)
+        if resolved.issues:
+            raise SpecError(resolved.issues, code="evals.case_invalid", subject="expect")
+        return e or expect
+
+    def upholds(self, invariants: Mapping[str, Any] | Sequence[Mapping[str, Any]], /) -> Check:
+        """Check invariants (one, or a list, e.g. from ``load_invariants("policies/booking.yaml")``). Truthy when every
+        one holds; ``repr`` names the first violation of each that does not. Raises ``evals.invariant_invalid`` for an
+        invalid document."""
+        return Check(assert_invariants(invariant_list(invariants), self._data()))
+
+    def violations(self, invariants: Mapping[str, Any] | Sequence[Mapping[str, Any]], /) -> list[Violation]:
+        """Every violation of ``invariants``, in invariant order then event order. Empty when all hold."""
+        return find_violations(invariant_list(invariants), self._data())
 
     def meets(self, expect: Mapping[str, Any]) -> Check:
         """Evaluate a full Expect block (the YAML ``expect:`` shape). Judges need ``await t.ameets(...)``."""
@@ -452,6 +519,7 @@ def trace(
     clock: Clock | None = None,
     ids: IdGenerator | None = None,
     store: FixtureStore | None = None,
+    patch: ClockPatch = "wall",
 ) -> Trace:
     """Capture everything inside ``with trace() as t:`` (or ``async with``). ``fixture`` overrides the test's fixture
     file (``False`` disables record and replay); ``mode`` defaults to ``VIEWPORT_EVALS_MODE``, else ``replay`` in CI,
@@ -468,4 +536,5 @@ def trace(
         clock=clock,
         ids=ids,
         store=store,
+        patch=patch,
     )

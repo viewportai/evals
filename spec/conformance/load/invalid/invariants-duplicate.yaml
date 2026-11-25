@@ -1,0 +1,7 @@
+input: x
+expect:
+  invariants:
+    - name: x
+      never: { tool: a }
+    - name: x
+      never: { tool: b }

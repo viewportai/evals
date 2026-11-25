@@ -4,6 +4,7 @@
  * published contract; `validateCaseFile` enforces it with better messages, and a test keeps the two in sync.
  */
 import type { Matcher, Range } from "@viewportai/core";
+import type { InvariantsExpect } from "../invariants/types.js";
 
 export type Names = string[];
 
@@ -49,6 +50,15 @@ export interface ApprovalsExpect extends SequenceExpect {
   before_side_effect?: boolean;
 }
 
+/** Every policy outcome's final status (`allowed`: a policy allowed it with no human). */
+export type GatedStatus = "allowed" | "approved" | "denied" | "expired" | "cancelled" | "pending";
+
+/** `gated`: every policy outcome (allow, ask, deny), keyed by tool. `approvals` is the human (`ask`) subset. */
+export interface GatedExpect extends SequenceExpect {
+  status?: Record<string, GatedStatus>;
+  decision?: Record<string, "allow" | "ask" | "deny">;
+}
+
 export interface SkillsExpect extends SequenceExpect {
   tokens?: number;
 }
@@ -67,6 +77,18 @@ export type BudgetKey = "tokens" | "input_tokens" | "output_tokens" | "cost_usd"
 /** Each number means at most N; `null` is a placeholder. */
 export type BudgetExpect = Partial<Record<BudgetKey, number | null>>;
 
+/** `expect.world.<name>`: assertions on a declared world's end state (DESIGN 20.1, 20.10 item 7). */
+export interface WorldExpect {
+  /** A Matcher over the whole end state. */
+  state?: Matcher;
+  /** Exactly these paths changed (`$.refunds['R-1001']`); compared as a sorted set. */
+  changed?: string[];
+  /** Every change is at or under one of these path patterns (`*` matches any one key or index). */
+  only_changed?: string[];
+  /** Nothing changed at, under or above these path patterns. Unions with the suite's, like `not_called`. */
+  not_changed?: string[];
+}
+
 /** A plugin name, or `{ name: options }`. */
 export type UseItem = string | Record<string, unknown>;
 
@@ -76,11 +98,18 @@ export interface Expect {
   budget?: BudgetExpect;
   output?: Matcher | Matcher[];
   error?: ErrorExpect;
+  /** Human approvals (`decision: ask`), once per approval. */
   approvals?: Names | ApprovalsExpect;
+  /** Every policy outcome (each approval event). */
+  gated?: Names | GatedExpect;
   skills?: Names | SkillsExpect;
   agents?: Names | AgentsExpect;
   handoffs?: Names | SequenceExpect;
   events?: EventExpect[];
+  /** Rules over the whole run (`invariant/v1`, shared with HITL), or `{ file }` references to policy files. */
+  invariants?: InvariantsExpect;
+  /** End-state assertions per declared world, keyed by the name under `world:`. */
+  world?: Record<string, WorldExpect>;
   use?: UseItem[];
 }
 
@@ -92,6 +121,14 @@ export interface ChatMessage {
 export type CaseInputSpec =
   | string
   | { prompt?: string; turns?: string[]; messages?: ChatMessage[]; context?: Record<string, unknown> };
+
+/** `world.<name>`: a fresh instance of a registered world for every run. */
+export interface WorldDecl {
+  /** The registered world (config `worlds`, or a pack: crm, calendar, payments, inbox). Default: the name. */
+  use?: string;
+  /** Deep-merged over the world's default state. */
+  seed?: Record<string, unknown>;
+}
 
 export interface CaseOptions {
   tags?: string[];
@@ -113,10 +150,13 @@ export interface Case extends CaseOptions {
   description?: string;
   input: CaseInputSpec;
   fixture?: string;
+  /** Simulated worlds for this case; agents get the instances as `input.worlds`. */
+  world?: Record<string, WorldDecl>;
   expect?: Expect;
 }
 
 export interface CaseDefaults extends CaseOptions {
+  world?: Record<string, WorldDecl>;
   expect?: Expect;
 }
 

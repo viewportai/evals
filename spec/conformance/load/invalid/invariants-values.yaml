@@ -1,0 +1,20 @@
+input: x
+expect:
+  invariants:
+    - name: bad paths and durations
+      each: { tool: a }
+      limit: { max: 1.5, by: args.id, per: 1 hour }
+    - name: bad sum
+      each: { tool: a }
+      limit: { max: -1, sum: "$..amount" }
+    - name: bad tool patterns
+      each: { tool: [] }
+      followed_by: { tool: "send_[", within: soon }
+    - name: within only on followed_by
+      each: { tool: a }
+      after: { tool: b, within: 1h }
+      same: { args.id: $.args.id }
+    - name: ""
+      never: { event: "", where: { score: { gt: high } } }
+      scope: galaxy
+      effect: block

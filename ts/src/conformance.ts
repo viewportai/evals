@@ -31,6 +31,7 @@ import {
 } from "./fixture.js";
 import { fakeJudge } from "./judge/index.js";
 import { type Mode, runCase, type Verdict } from "./run/runner.js";
+import { CONFORMANCE_WORLDS, runWorldVector, type WorldVector } from "./world/conformance.js";
 
 export const CONFORMANCE_PLUGINS: Readonly<Record<string, AssertionPlugin>> = {
   "conformance/pass": () => true,
@@ -83,6 +84,7 @@ async function runVerdictVector(file: Record<string, unknown>, v: VerdictVector)
   const config = resolveConfig({
     pricing: file.prices as Record<string, never> | undefined,
     assertions: CONFORMANCE_PLUGINS,
+    worlds: CONFORMANCE_WORLDS,
   });
   const store = memoryFixtureStore({
     [FIXTURE_PATH]: { id: c.id, runs: trajectories.map((trajectory) => ({ trajectory })) },
@@ -95,6 +97,8 @@ async function runVerdictVector(file: Record<string, unknown>, v: VerdictVector)
 }
 
 interface ScriptStep {
+  /** World tool calls made first, through `input.worlds`; errors are swallowed as a framework would. */
+  calls?: Array<{ world: string; tool: string; args?: unknown }>;
   output?: unknown;
   events?: Event[];
   crash?: { type: string; message: string };
@@ -122,10 +126,17 @@ async function runRunnerVector(v: RunnerVector): Promise<unknown> {
   const c = validated(v.case, "v");
   const steps = [...(v.agent ?? [])];
   let calls = 0;
-  const agent: Agent = () => {
+  const agent: Agent = async (input) => {
     calls++;
     const step = steps.shift();
     if (!step) throw Object.assign(new Error("script exhausted"), { name: "ScriptExhausted" });
+    for (const c of step.calls ?? []) {
+      try {
+        await input.worlds[c.world]?.tool(c.tool).execute(c.args ?? {});
+      } catch {
+        // A framework hands tool errors to the model; the script swallows them the same way.
+      }
+    }
     for (const e of step.events ?? []) emit(e);
     if (step.crash) throw Object.assign(new Error(step.crash.message), { name: step.crash.type });
     return step.output;
@@ -147,7 +158,12 @@ async function runRunnerVector(v: RunnerVector): Promise<unknown> {
   }
   const store = memoryFixtureStore(files);
   const before = store.files.get(FIXTURE_PATH);
-  const config = resolveConfig({ agent, assertions: CONFORMANCE_PLUGINS, judges: judgesFor(v.judge) });
+  const config = resolveConfig({
+    agent,
+    assertions: CONFORMANCE_PLUGINS,
+    judges: judgesFor(v.judge),
+    worlds: CONFORMANCE_WORLDS,
+  });
   const ci = v.env?.CI !== undefined && v.env.CI !== "" && v.env.CI !== "false";
   const verdict = await runCase(
     { case: c, file: "conformance/v.yaml", index: 0 },
@@ -184,7 +200,9 @@ function issueView(i: SpecIssue): Record<string, unknown> {
 
 async function runLoadVector(text: string, name: string): Promise<unknown> {
   try {
-    return { cases: parseCaseFile(text, name).map((l) => l.case) };
+    const loaded = parseCaseFile(text, name);
+    const warnings = loaded.flatMap((l) => l.warnings ?? []).map(issueView);
+    return warnings.length ? { cases: loaded.map((l) => l.case), warnings } : { cases: loaded.map((l) => l.case) };
   } catch (err) {
     if (err instanceof CaseLoadError || (err instanceof Error && "issues" in err)) {
       return { issues: (err as { issues: SpecIssue[] }).issues.map(issueView) };
@@ -220,12 +238,17 @@ async function jsonFiles(dir: string): Promise<string[]> {
 /** Run every vector under `root` (spec/conformance) and return outputs in a stable order. */
 export async function runConformance(root: string): Promise<VectorOutput[]> {
   const out: VectorOutput[] = [];
-  for (const kind of ["verdicts", "runner"] as const) {
+  for (const kind of ["verdicts", "runner", "worlds"] as const) {
     for (const path of await yamlFiles(join(root, kind)).catch(() => [])) {
       const rel = relative(root, path).split("\\").join("/");
       const file = loadYaml(await readFile(path, "utf8"), { file: rel }).value as Record<string, unknown>;
-      for (const v of (file.vectors as Array<VerdictVector & RunnerVector>) ?? []) {
-        const output = kind === "verdicts" ? await runVerdictVector(file, v) : await runRunnerVector(v);
+      for (const v of (file.vectors as Array<VerdictVector & RunnerVector & WorldVector>) ?? []) {
+        const output =
+          kind === "verdicts"
+            ? await runVerdictVector(file, v)
+            : kind === "runner"
+              ? await runRunnerVector(v)
+              : await runWorldVector(v);
         out.push({ id: `${rel}#${v.name}`, output, ...(v.expected !== undefined ? { expected: v.expected } : {}) });
       }
     }

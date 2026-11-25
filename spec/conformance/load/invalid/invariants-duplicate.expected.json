@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "code": "duplicate_name",
+      "column": 13,
+      "line": 6,
+      "message": "invariant \"x\" is defined twice",
+      "path": "expect.invariants[1].name"
+    }
+  ]
+}

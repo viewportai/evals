@@ -21,6 +21,13 @@ export async function validateCommand(args: readonly string[], io: CliIo): Promi
     const cases = positionals.length
       ? await loadCases(positionals, { cwd: io.cwd })
       : await loadCases(config.cases, { cwd: config.rootDir });
+    // Warnings never fail validation; one policy file referenced twice warns once.
+    const warned = new Set<string>();
+    for (const w of cases.flatMap((c) => c.warnings ?? [])) {
+      const line = `warning: ${formatIssue(w)} (${w.code})`;
+      if (!warned.has(line)) io.stdout.write(`${line}\n`);
+      warned.add(line);
+    }
     for (const { case: c, file } of cases) {
       // The common misreading: a bare number on a Range means exactly N, not at most N.
       const mc = c.expect?.model_calls;

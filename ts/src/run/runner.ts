@@ -12,6 +12,7 @@
  */
 import {
   type Clock,
+  compareCodePoints,
   type ErrorInfo,
   type Event,
   type IdGenerator,
@@ -29,8 +30,8 @@ import {
   withSink,
 } from "@viewportai/core";
 import type { LoadedCase } from "../case/load.js";
-import type { Case, ChatMessage } from "../case/types.js";
-import { type Agent, type CaseInput, type ResolvedConfig, resolveAgent } from "../config.js";
+import type { Case, ChatMessage, Expect } from "../case/types.js";
+import { type Agent, type CaseInput, type ResolvedConfig, resolveAgent, resolveWorld } from "../config.js";
 import { ViewportEvalsError } from "../errors.js";
 import { type AssertionResult, evaluate, readsTrajectory } from "../expect/evaluate.js";
 import {
@@ -44,12 +45,16 @@ import {
   newFixture,
   staleness,
 } from "../fixture.js";
+import { unionInvariants } from "../invariants/load.js";
+import type { Invariant } from "../invariants/types.js";
 import { msg } from "../messages.js";
 import { trajectoryCost } from "../pricing.js";
 import { ReplaySession, withReplay } from "../replay/index.js";
 import { dedupeEvents } from "../trace/dedupe.js";
 import { latencyMs, modelCalls, tokenTotals, toolNames } from "../trajectory.js";
 import { isPlainObject } from "../util.js";
+import { rebuildState } from "../world/expect.js";
+import type { AnyWorld, WorldInstance } from "../world/world.js";
 
 export type Mode = "auto" | "replay" | "record" | "rescore" | "live";
 export const MODES: readonly Mode[] = ["auto", "replay", "record", "rescore", "live"];
@@ -103,6 +108,64 @@ export interface Report {
   duration_ms: number;
 }
 
+/** What is known about a trajectory before its first event: the first line of a `*.trajectory.jsonl`. */
+export interface TrajectoryHeader {
+  $schema: string;
+  id: string;
+  started_at: string;
+  input?: unknown;
+}
+
+/**
+ * Live hooks for writers that stream a run as it happens (the results directory). Called synchronously and in
+ * order: \`attemptStart\` when an attempt (1-based, the verdict's \`runs[attempt - 1]\`) begins, again with the same
+ * number when a retry replaces it, then \`event\` for every captured event of that attempt. Observers must not throw.
+ */
+export interface RunObserver {
+  attemptStart?(c: LoadedCase, attempt: number, header: TrajectoryHeader): void;
+  event?(c: LoadedCase, attempt: number, event: Event): void;
+  /**
+   * After each evaluated run of a case that declares worlds: every world's initial state and its end state (the
+   * initial state with the run's `world_change` events applied; `null` when they do not apply).
+   */
+  worlds?(c: LoadedCase, attempt: number, worlds: Readonly<Record<string, WorldStates>>): void;
+}
+
+/** A declared world's state before and after one run. */
+export interface WorldStates {
+  initial: unknown;
+  final: unknown;
+}
+
+/** A world a case declares: the registered world and the seed for its instances. */
+interface DeclaredWorld {
+  world: AnyWorld;
+  seed?: Record<string, unknown>;
+}
+
+/** `world:` of a case, resolved against the config and the packs. Throws `evals.world_not_found`. */
+function declaredWorlds(c: Case, config: ResolvedConfig): Record<string, DeclaredWorld> {
+  const out: Record<string, DeclaredWorld> = {};
+  for (const [name, d] of Object.entries(c.world ?? {}).sort(([a], [b]) => compareCodePoints(a, b))) {
+    out[name] =
+      d.seed === undefined
+        ? { world: resolveWorld(d.use ?? name, config) }
+        : { world: resolveWorld(d.use ?? name, config), seed: d.seed };
+  }
+  return out;
+}
+
+/** The case's expectations plus the invariants its worlds ship (unioned, like suite invariants). */
+function withWorldInvariants(
+  expect: Expect | undefined,
+  worlds: Readonly<Record<string, DeclaredWorld>>,
+): Expect | undefined {
+  const shipped = Object.values(worlds).flatMap((d) => d.world.invariants);
+  if (shipped.length === 0) return expect;
+  const own = Array.isArray(expect?.invariants) ? (expect.invariants as Invariant[]) : [];
+  return { ...expect, invariants: unionInvariants(shipped, own) };
+}
+
 export interface RunOptions {
   mode?: Mode;
   config: ResolvedConfig;
@@ -117,6 +180,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   onCaseStart?: (c: LoadedCase) => void;
   onCaseDone?: (v: Verdict) => void;
+  /** Streams attempts and events while cases run. */
+  observer?: RunObserver;
 }
 
 export const isCi = (env: Record<string, string | undefined> = process.env): boolean =>
@@ -175,16 +240,45 @@ class Timeout extends Error {
 export async function runAgentOnce(
   c: Case,
   agent: Agent,
-  opts: { timeoutMs?: number; signal?: AbortSignal; clock?: Clock; ids?: IdGenerator } = {},
+  opts: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    clock?: Clock;
+    ids?: IdGenerator;
+    /** Called once, before the agent runs. */
+    onStart?: (header: TrajectoryHeader) => void;
+    /** Called with every event as the recorder keeps it (with its id). */
+    onEvent?: (event: Event) => void;
+    /** Worlds to give the agent: fresh instances for this call, shared by its turns. */
+    worlds?: Readonly<Record<string, DeclaredWorld>>;
+  } = {},
 ): Promise<Trajectory> {
   const { history, turns, context } = turnsOf(c);
+  const worlds = Object.fromEntries(
+    Object.entries(opts.worlds ?? {}).map(([name, d]) => [
+      name,
+      d.world.create(d.seed, { name }) as WorldInstance<object>,
+    ]),
+  );
   const recorder = new TrajectoryRecorder({
     input: c.input,
     ...(opts.clock ? { clock: opts.clock } : {}),
     ...(opts.ids ? { ids: opts.ids } : {}),
   });
+  opts.onStart?.({
+    $schema: TRAJECTORY_SCHEMA_URL,
+    id: recorder.id,
+    started_at: isoTimestamp(recorder.startedAt),
+    input: c.input,
+  });
   let turn = 0;
-  const sink: Sink = { emit: (e: Event) => recorder.emit(e.turn === undefined ? { ...e, turn } : e) };
+  const { onEvent } = opts;
+  const sink: Sink = {
+    emit: (e: Event) => {
+      recorder.emit(e.turn === undefined ? { ...e, turn } : e);
+      if (onEvent) onEvent(recorder.events[recorder.events.length - 1] as Event);
+    },
+  };
   const messages = [...history];
   const session: Record<string, unknown> = {};
   const ac = new AbortController();
@@ -208,6 +302,7 @@ export async function runAgentOnce(
           caseId: c.id,
           turn: i,
           signal: ac.signal,
+          worlds,
         };
         const r = await withSink(sink, () => agent(input));
         if (isTrajectory(r)) {
@@ -340,7 +435,14 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
     const judgments: Record<string, Judgment> = { ...(fixture?.judgments ?? {}) };
     // A judgment cache miss may call the judge, except in CI and in strict replay: CI never pays for a model.
     const mayJudge = !ci && mode !== "replay";
+    const worlds = declaredWorlds(c, config);
+    const initials = Object.fromEntries(
+      Object.entries(worlds).map(([name, d]) => [name, d.world.initialState(d.seed) as unknown]),
+    );
+    const declares = Object.keys(worlds).length > 0;
+    const expect = withWorldInvariants(c.expect, worlds);
     const ctxFor = () => ({
+      ...(declares ? { worlds: initials } : {}),
       prices: config.prices,
       judge: cachedJudges(config, judgments, mayJudge),
       plugins: config.assertions,
@@ -362,7 +464,15 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
       if (!t.error && !c.allow_empty && readsTrajectory(c.expect) && modelCalls(t).length === 0) {
         return { error: errorVerdict("evals.nothing_captured", msg("verdict.nothing_captured", { hint: "" })) };
       }
-      const assertions = await evaluate(c.expect, t, ctxFor());
+      const assertions = await evaluate(expect, t, ctxFor());
+      if (declares && opts.observer?.worlds) {
+        const states: Record<string, WorldStates> = {};
+        for (const [name, initial] of Object.entries(initials)) {
+          const end = rebuildState(initial, name, t);
+          states[name] = { initial, final: end.ok ? end.state : null };
+        }
+        opts.observer.worlds(lc, runs.length + 1, states);
+      }
       return {
         passed: assertions.every((a) => a.passed),
         retries,
@@ -397,6 +507,14 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
         let retries = 0;
         let t: Trajectory;
         let session: ReplaySession;
+        const attempt = runs.length + 1;
+        const observer = opts.observer;
+        const observe = observer
+          ? {
+              onStart: (h: TrajectoryHeader) => observer.attemptStart?.(lc, attempt, h),
+              onEvent: (e: Event) => observer.event?.(lc, attempt, e),
+            }
+          : {};
         for (;;) {
           session = new ReplaySession({
             mode: effective === "replay" ? "replay" : effective === "record" ? "record" : "passthrough",
@@ -409,6 +527,8 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
               ...(opts.signal ? { signal: opts.signal } : {}),
               ...(opts.clock ? { clock: opts.clock } : {}),
               ...(opts.ids ? { ids: opts.ids } : {}),
+              ...(declares ? { worlds } : {}),
+              ...observe,
             }),
           );
           if (session.misses.length) {

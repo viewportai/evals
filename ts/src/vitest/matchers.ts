@@ -5,6 +5,7 @@
 import { formatRange, inRange, type Range, type Trajectory } from "@viewportai/core";
 import type { BudgetExpect, Expect } from "../case/types.js";
 import { assertBudget } from "../expect/evaluate.js";
+import type { Invariant } from "../invariants/types.js";
 import { DEFAULT_PRICES } from "../pricing.js";
 import { Trace } from "../trace/view.js";
 
@@ -21,6 +22,8 @@ export interface ViewportMatchers<R = unknown> {
   toHaveRequestedApproval(tool: string): R;
   /** Skill `name` loaded. */
   toHaveLoadedSkill(name: string): R;
+  /** Every invariant holds (one or a list; `loadInvariantsSync(path)` reads a policy file). */
+  toUphold(invariants: Invariant | readonly Invariant[]): R;
   /** Every expectation in an `expect:` block holds. Async: `await expect(t).toMeet({...})`. */
   toMeet(expect: Expect): Promise<R>;
 }
@@ -99,6 +102,17 @@ export const viewportMatchers = {
     const skills = asTrace(received, "toHaveLoadedSkill").skills.map((s) => s.skill);
     const pass = skills.includes(name);
     return { pass, message: () => `expected skill ${name} ${pass ? "not " : ""}to load; loaded: ${joinNames(skills)}` };
+  },
+
+  toUphold(received: unknown, invariants: Invariant | readonly Invariant[]): MatcherResult {
+    const check = asTrace(received, "toUphold").upholds(invariants);
+    return {
+      pass: check.passed,
+      message: () =>
+        check.passed
+          ? `expected a violation, but every invariant held: ${check.assertions.map((a) => a.name).join(", ")}`
+          : check.message,
+    };
   },
 
   async toMeet(received: unknown, expect: Expect): Promise<MatcherResult> {

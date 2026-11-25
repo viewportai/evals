@@ -2,9 +2,11 @@
  * `evaluate(expect, trajectory, ctx)`: the one evaluation engine behind YAML cases, `t.meets()`, `t.called()` and
  * the vitest matchers. A pure function of its inputs (plus judges, which the runner caches), so Python and
  * TypeScript produce byte-identical results for the same inputs. Groups are evaluated in a fixed order:
- * error, tools, model_calls, budget, output, approvals, skills, agents, handoffs, events, use.
+ * error, tools, model_calls, budget, output, approvals, gated, skills, agents, handoffs, events, invariants,
+ * world, use.
  */
 import {
+  type ApprovalEvent,
   type CompiledMatcher,
   compileMatcher,
   formatRange,
@@ -21,18 +23,25 @@ import type {
   Case,
   ErrorExpect,
   Expect,
+  GatedExpect,
   Names,
   SequenceExpect,
   ToolCallExpect,
   ToolsExpect,
 } from "../case/types.js";
+import { assertInvariants } from "../invariants/evaluate.js";
+import type { Invariant } from "../invariants/types.js";
 import { errorText, failures, msg, usd } from "../messages.js";
 import { type PriceTable, trajectoryCost } from "../pricing.js";
 import {
+  type ApprovalRequest,
   agentRan,
   agentSubtree,
+  approvalRequests,
+  approvalStatus,
   eventsOf,
   failed,
+  gatedEvents,
   latencyMs,
   loadedSkills,
   modelCalls,
@@ -41,6 +50,7 @@ import {
   within,
 } from "../trajectory.js";
 import { isPlainObject, joinPath } from "../util.js";
+import { assertWorlds } from "../world/expect.js";
 import { type AssertionResult, result, sortedEntries } from "./result.js";
 import { assertSequence } from "./sequence.js";
 
@@ -65,6 +75,11 @@ export interface EvalContext {
   plugins?: Readonly<Record<string, AssertionPlugin>>;
   case?: Case;
   signal?: AbortSignal;
+  /**
+   * The initial state of each world the case declares, keyed by its name under `world:`. With it, every declared
+   * world reports faults and `expect.world` rebuilds end states from the recorded `world_change` events.
+   */
+  worlds?: Readonly<Record<string, unknown>>;
 }
 
 // ---------------------------------------------------------------- matcher compilation (memoized per spec object)
@@ -320,26 +335,24 @@ async function assertOutput(spec: Matcher | Matcher[], t: Trajectory, ctx: EvalC
   return out;
 }
 
-/** An approval's final status. A policy-only outcome carries just a decision: allow is approved, deny is denied. */
-const DECISION_STATUS: Readonly<Record<string, string>> = { allow: "approved", deny: "denied", ask: "pending" };
-const approvalStatus = (a: { status?: string; decision?: string }): string =>
-  a.status ?? DECISION_STATUS[a.decision ?? ""] ?? a.decision ?? "pending";
-
+/**
+ * `approvals`: human approvals only (`decision: ask`), once per `approval_id`, each with its latest status. Policy-only
+ * outcomes (an `allow`ed read, a `deny`) are `gated`, never approvals.
+ */
 function assertApprovals(spec: ApprovalsExpect, t: Trajectory): AssertionResult[] {
-  const approvals = eventsOf(t, "approval").filter((a) => typeof a.tool_name === "string");
+  const requests = approvalRequests(t);
   const out = assertSequence(
     "approvals",
     spec,
-    approvals.map((a) => a.tool_name as string),
+    requests.map((r) => r.tool_name),
   );
   for (const [tool, want] of sortedEntries(spec.status ?? {})) {
     const name = `approvals.status.${tool}`;
-    const mine = approvals.filter((a) => a.tool_name === tool);
-    if (!mine.length) {
+    const statuses = requests.filter((r) => r.tool_name === tool).map((r) => r.status);
+    if (!statuses.length) {
       out.push(result(name, false, msg("approvals.status.none", { tool }), want));
       continue;
     }
-    const statuses = mine.map(approvalStatus);
     out.push(
       statuses.every((s) => s === want)
         ? result(name, true, msg("approvals.status.pass", { tool, status: want }), want, statuses)
@@ -356,11 +369,9 @@ function assertApprovals(spec: ApprovalsExpect, t: Trajectory): AssertionResult[
     const name = "approvals.before_side_effect";
     let bad: string | undefined;
     const tools: string[] = [];
-    for (const a of approvals) if (!tools.includes(a.tool_name as string)) tools.push(a.tool_name as string);
+    for (const r of requests) if (!tools.includes(r.tool_name)) tools.push(r.tool_name);
     for (const tool of tools) {
-      const firstApproval = t.events.findIndex(
-        (e) => e.type === "approval" && (e as { tool_name?: string }).tool_name === tool,
-      );
+      const firstApproval = (requests.find((r) => r.tool_name === tool) as ApprovalRequest).index;
       const firstCall = t.events.findIndex((e) => e.type === "tool_call" && (e as ToolCallEvent).tool_name === tool);
       if (firstCall >= 0 && firstCall < firstApproval) {
         bad = tool;
@@ -376,6 +387,53 @@ function assertApprovals(spec: ApprovalsExpect, t: Trajectory): AssertionResult[
   return out;
 }
 
+/** Final status of every gated action for `tool`: one per `approval_id` (latest event), else one per event. */
+function gatedStatuses(events: readonly ApprovalEvent[], tool: string): string[] {
+  const out: string[] = [];
+  const at = new Map<string, number>();
+  for (const e of events) {
+    if (e.tool_name !== tool) continue;
+    const id = typeof e.approval_id === "string" ? e.approval_id : undefined;
+    const prev = id === undefined ? undefined : at.get(id);
+    if (prev !== undefined) out[prev] = approvalStatus(e);
+    else {
+      if (id !== undefined) at.set(id, out.length);
+      out.push(approvalStatus(e));
+    }
+  }
+  return out;
+}
+
+/** `gated`: every policy outcome (each approval event), keyed by tool, with `status` and `decision` maps. */
+function assertGated(spec: GatedExpect, t: Trajectory): AssertionResult[] {
+  const gated = gatedEvents(t);
+  const out = assertSequence(
+    "gated",
+    spec,
+    gated.map((a) => a.tool_name as string),
+  );
+  const check = (key: "status" | "decision", tool: string, want: string, got: string[]): AssertionResult => {
+    const name = `gated.${key}.${tool}`;
+    if (!got.length) return result(name, false, msg("gated.none", { tool }), want);
+    return got.every((s) => s === want)
+      ? result(name, true, msg(`gated.${key}.pass`, { tool, [key]: want }), want, got)
+      : result(name, false, msg(`gated.${key}.fail`, { tool, [key]: want, names: got.join(", ") }), want, got);
+  };
+  for (const [tool, want] of sortedEntries(spec.status ?? {}))
+    out.push(check("status", tool, want, gatedStatuses(gated, tool)));
+  for (const [tool, want] of sortedEntries(spec.decision ?? {})) {
+    out.push(
+      check(
+        "decision",
+        tool,
+        want,
+        gated.filter((a) => a.tool_name === tool).map((a) => a.decision),
+      ),
+    );
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- evaluate
 
 /** Groups that read what the agent did. With any of them present, a run that captured nothing cannot be judged. */
@@ -384,10 +442,12 @@ const TRAJECTORY_GROUPS = [
   "model_calls",
   "budget",
   "approvals",
+  "gated",
   "skills",
   "agents",
   "handoffs",
   "events",
+  "invariants",
 ] as const;
 
 /** True when `expect` asserts on captured events (not only on output, error or plugins). */
@@ -448,6 +508,9 @@ export async function evaluate(
   const approvals = asSequence<ApprovalsExpect>(e.approvals);
   if (approvals) out.push(...assertApprovals(approvals, t));
 
+  const gated = asSequence<GatedExpect>(e.gated);
+  if (gated) out.push(...assertGated(gated, t));
+
   const skills = asSequence(e.skills);
   if (skills) {
     const loaded = loadedSkills(t);
@@ -496,7 +559,8 @@ export async function evaluate(
         out.push(result(prefix, false, msg("agents.within.missing", { agent })));
         continue;
       }
-      for (const r of await evaluate(sub, within(t, agent), ctx)) out.push({ ...r, name: `${prefix}.${r.name}` });
+      const { worlds: _w, ...part } = ctx; // a part of the run has no world end state
+      for (const r of await evaluate(sub, within(t, agent), part)) out.push({ ...r, name: `${prefix}.${r.name}` });
     }
   }
 
@@ -524,6 +588,14 @@ export async function evaluate(
         ? result(name, true, msg("events.pass", { n, type: ev.type }), range, n)
         : result(name, false, msg("events.fail", { range: formatRange(range), type: ev.type, n }), range, n),
     );
+  }
+
+  if (e.invariants !== undefined) out.push(...assertInvariants(e.invariants as readonly Invariant[], t));
+
+  if (ctx.worlds !== undefined || e.world !== undefined) {
+    const match = async (spec: Matcher, value: unknown, at: string) =>
+      (await matchFailures(spec, value, at, ctx)).failures;
+    out.push(...(await assertWorlds(e.world, t, ctx.worlds ?? {}, match)));
   }
 
   for (const item of e.use ?? []) {

@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "code": "file_missing",
+      "column": 13,
+      "line": 6,
+      "message": "cannot read invariants file \"policies/no-such-policy.yaml\"",
+      "path": "expect.invariants[1].file"
+    }
+  ]
+}

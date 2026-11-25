@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/world/v1.json",
+  "title": "Viewport Evals world changes",
+  "description": "attempt-<n>.world.json: what one attempt did to each simulated world (DESIGN 20.1, 20.7), derived from the trajectory's world_change and world_fault events, so the trajectory stays the source of truth. Written only when the attempt touched a world. Byte-identical between TypeScript and Python. Events are referenced by index, never by id (ids are random per run).",
+  "type": "object",
+  "required": [
+    "$schema",
+    "worlds"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://getviewport.com/schemas/evals/world/v1.json"
+    },
+    "worlds": {
+      "type": "object",
+      "description": "Per world name, in code point order.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "properties": {
+          "before": {
+            "description": "The initial state, when the writer knows it."
+          },
+          "after": {
+            "description": "The end state, when the writer knows the initial state."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "op",
+                "path",
+                "event"
+              ],
+              "properties": {
+                "op": {
+                  "enum": [
+                    "add",
+                    "remove",
+                    "replace"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "description": "Core JSONPath subset, relative to the world, starting with $."
+                },
+                "before": {
+                  "description": "remove and replace."
+                },
+                "after": {
+                  "description": "add and replace."
+                },
+                "event": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The world_change event that carries this change."
+                },
+                "tool_call": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The tool_call event that caused it (the world_change's parent), when recorded."
+                }
+              }
+            },
+            "description": "In trajectory order, then in each event's order."
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "event",
+                "tool_name",
+                "error"
+              ],
+              "properties": {
+                "event": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "0-based index into the attempt trajectory's events (line index + 2 of attempt-<n>.trajectory.jsonl, after the header)."
+                },
+                "tool_name": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "message"
+                  ],
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "tool_call": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "0-based index into the attempt trajectory's events (line index + 2 of attempt-<n>.trajectory.jsonl, after the header)."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "env": {
+    "BRAINTRUST_API_KEY": "bt-test",
+    "BRAINTRUST_API_URL": "http://fake.test",
+    "LANGFUSE_BASE_URL": "http://fake.test",
+    "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
+    "LANGFUSE_SECRET_KEY": "sk-lf-test",
+    "LANGSMITH_API_KEY": "ls-test",
+    "LANGSMITH_ENDPOINT": "http://fake.test",
+    "PHOENIX_API_KEY": "px-test",
+    "PHOENIX_BASE_URL": "http://fake.test"
+  },
+  "requests": [
+    {
+      "body": {
+        "name": "viewport-evals"
+      },
+      "headers": {
+        "authorization": "Bearer bt-test",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "path": "/v1/project"
+    },
+    {
+      "body": {
+        "ensure_new": true,
+        "metadata": {
+          "mode": "replay",
+          "run_id": "run-1",
+          "source": "viewport-evals"
+        },
+        "name": "viewport-evals run-1",
+        "project_id": "proj-1"
+      },
+      "headers": {
+        "authorization": "Bearer bt-test",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "path": "/v1/experiment"
+    },
+    {
+      "body": {
+        "events": [
+          {
+            "id": "0a84a95b-1de6-8ebc-ac07-5ac9e42672fd",
+            "input": "My order A-1001 arrived damaged.",
+            "metadata": {
+              "case_id": "refund-happy-path",
+              "comments": {
+                "output": "matched",
+                "tools.exactly": "sequence is lookup_order > issue_refund",
+                "viewport.passed": "pass"
+              },
+              "file": "evals/refunds.yaml",
+              "mode": "replay",
+              "passes": 1,
+              "required": 1,
+              "run_id": "run-1",
+              "source": "viewport-evals",
+              "status": "pass",
+              "tags": [
+                "golden"
+              ],
+              "total": 1
+            },
+            "metrics": {
+              "end": 1767225600.012,
+              "start": 1767225600
+            },
+            "output": "Refund R-1001 issued.",
+            "scores": {
+              "output": 1,
+              "output:score": 0.9,
+              "tools.exactly": 1,
+              "tools.exactly:score": 1,
+              "viewport.pass_rate": 1,
+              "viewport.passed": 1
+            },
+            "tags": [
+              "golden"
+            ]
+          },
+          {
+            "id": "a615a606-5538-8085-a6ed-5a2744d62a24",
+            "input": {
+              "prompt": "hi"
+            },
+            "metadata": {
+              "case_id": "flaky",
+              "comments": {
+                "output": "output: expected to contain \"R-\", got \"no\"",
+                "viewport.passed": "output: output: expected to contain \"R-\", got \"no\""
+              },
+              "file": "evals/refunds.yaml",
+              "mode": "replay",
+              "passes": 1,
+              "required": 2,
+              "run_id": "run-1",
+              "source": "viewport-evals",
+              "status": "fail",
+              "tags": [],
+              "total": 3
+            },
+            "metrics": {
+              "end": 1767225600.03,
+              "start": 1767225600
+            },
+            "output": "R-1",
+            "scores": {
+              "output": 0.3333333333333333,
+              "viewport.pass_rate": 0.3333333333333333,
+              "viewport.passed": 0
+            },
+            "tags": []
+          },
+          {
+            "error": "no fixture at evals/__fixtures__/no-fixture.fixture.json",
+            "id": "5023cc27-c2ef-844f-9ce4-abdcd55cb7f1",
+            "input": null,
+            "metadata": {
+              "case_id": "no-fixture",
+              "comments": {
+                "viewport.passed": "evals.fixture_missing: no fixture at evals/__fixtures__/no-fixture.fixture.json"
+              },
+              "file": "evals/other.yaml",
+              "mode": "replay",
+              "passes": 0,
+              "required": 1,
+              "run_id": "run-1",
+              "source": "viewport-evals",
+              "status": "error",
+              "tags": [],
+              "total": 1
+            },
+            "metrics": {
+              "end": 1767225600.001,
+              "start": 1767225600
+            },
+            "output": null,
+            "scores": {
+              "viewport.passed": 0
+            },
+            "tags": []
+          }
+        ]
+      },
+      "headers": {
+        "authorization": "Bearer bt-test",
+        "content-type": "application/json"
+      },
+      "method": "POST",
+      "path": "/v1/experiment/exp-1/insert"
+    }
+  ]
+}

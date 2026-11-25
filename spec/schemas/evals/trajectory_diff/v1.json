@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/trajectory_diff/v1.json",
+  "title": "Viewport Evals trajectory diff",
+  "description": "attempt-<n>.diff.json: a baseline trajectory against this attempt's (DESIGN 20.3, 20.10 item 8): tool steps aligned by LCS, argument diffs per aligned call, the output, and deltas. Written only when the case compares against a baseline. Byte-identical between TypeScript and Python.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "steps",
+    "deltas"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://getviewport.com/schemas/evals/trajectory_diff/v1.json"
+    },
+    "baseline": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "fixture, report, imported, or a path relative to this file."
+        },
+        "trajectory": {
+          "type": "string",
+          "description": "The baseline trajectory id."
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "op",
+          "tool"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "same",
+              "changed",
+              "added",
+              "removed"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "baseline": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The baseline's tool_call event; absent for added."
+          },
+          "candidate": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "This attempt's tool_call event; absent for removed."
+          },
+          "args": {
+            "type": "array",
+            "description": "changed: argument differences, core JSONPath subset relative to the args.",
+            "items": {
+              "type": "object",
+              "required": [
+                "op",
+                "path"
+              ],
+              "properties": {
+                "op": {
+                  "enum": [
+                    "add",
+                    "remove",
+                    "replace"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "before": {},
+                "after": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "same"
+      ],
+      "properties": {
+        "same": {
+          "type": "boolean"
+        },
+        "baseline": {},
+        "candidate": {}
+      }
+    },
+    "deltas": {
+      "type": "object",
+      "properties": {
+        "model_calls": {
+          "type": "object",
+          "required": [
+            "baseline",
+            "candidate"
+          ],
+          "properties": {
+            "baseline": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "candidate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "delta": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "candidate - baseline; null when either side is unknown."
+            }
+          }
+        },
+        "tokens": {
+          "type": "object",
+          "required": [
+            "baseline",
+            "candidate"
+          ],
+          "properties": {
+            "baseline": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "candidate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "delta": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "candidate - baseline; null when either side is unknown."
+            }
+          }
+        },
+        "cost_usd": {
+          "type": "object",
+          "required": [
+            "baseline",
+            "candidate"
+          ],
+          "properties": {
+            "baseline": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "candidate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "delta": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "candidate - baseline; null when either side is unknown."
+            }
+          }
+        },
+        "latency_ms": {
+          "type": "object",
+          "required": [
+            "baseline",
+            "candidate"
+          ],
+          "properties": {
+            "baseline": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "candidate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "delta": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "candidate - baseline; null when either side is unknown."
+            }
+          }
+        }
+      }
+    },
+    "violations": {
+      "type": "array",
+      "description": "Invariant violations in this attempt that the baseline did not have.",
+      "items": {
+        "type": "object",
+        "required": [
+          "invariant",
+          "event",
+          "message"
+        ],
+        "properties": {
+          "invariant": {
+            "type": "string"
+          },
+          "event": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0-based index into the attempt trajectory's events (line index + 2 of attempt-<n>.trajectory.jsonl, after the header)."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

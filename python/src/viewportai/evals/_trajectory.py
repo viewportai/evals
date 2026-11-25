@@ -125,3 +125,56 @@ def latency_ms(t: Json) -> float:
         if "parent_id" not in e and isinstance(el, (int, float)) and not isinstance(el, bool):
             top = (top or 0) + el
     return top if top is not None else 0
+
+
+# ---------------------------------------------------------------- approvals and gated actions
+
+_DECISION_STATUS = {"allow": "allowed", "deny": "denied", "ask": "pending"}
+
+
+def approval_status(a: Json) -> str:
+    """An approval event's status; a policy-only event carries just a decision (``allow`` is ``allowed``)."""
+    status = a.get("status")
+    if isinstance(status, str):
+        return status
+    decision = a.get("decision")
+    return _DECISION_STATUS.get(decision, "pending") if isinstance(decision, str) else "pending"
+
+
+@dataclass(slots=True)
+class ApprovalRequest:
+    """One human approval: its tool, its latest status and the event that carries it."""
+
+    tool_name: str
+    status: str
+    """The latest event's status (``pending`` then ``approved`` reads ``approved``)."""
+    index: int
+    """Index of its first event in ``trajectory["events"]``."""
+    event: Json
+    """Its latest event."""
+
+
+def approval_requests(t: Json) -> list[ApprovalRequest]:
+    """Human approvals: ``decision: ask`` events with a tool name, once per ``approval_id`` (an event without one counts
+    on its own). HITL may emit ``pending`` at suspension and the terminal event later, both with the same id."""
+    out: list[ApprovalRequest] = []
+    by_id: dict[str, ApprovalRequest] = {}
+    for index, a in enumerate(events(t)):
+        if a.get("type") != "approval" or a.get("decision") != "ask" or not isinstance(a.get("tool_name"), str):
+            continue
+        aid = a.get("approval_id")
+        prev = by_id.get(aid) if isinstance(aid, str) else None
+        if prev is not None:
+            prev.status = approval_status(a)
+            prev.event = a
+            continue
+        r = ApprovalRequest(a["tool_name"], approval_status(a), index, a)
+        out.append(r)
+        if isinstance(aid, str):
+            by_id[aid] = r
+    return out
+
+
+def gated_events(t: Json) -> list[Json]:
+    """Every policy outcome: each approval event with a tool name (``allow``, ``ask`` and ``deny`` alike)."""
+    return [a for a in events_of(t, "approval") if isinstance(a.get("tool_name"), str)]

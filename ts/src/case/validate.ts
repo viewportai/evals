@@ -7,7 +7,9 @@
  * Issue paths use core's notation (`expect.tools.calls[0].args`). Checks run in document order, depth first.
  */
 import { compileMatcher, jsonType, SpecError, type SpecIssue } from "@viewportai/core";
+import { expectInvariantsIssues } from "../invariants/validate.js";
 import { didYouMean, isPlainObject, joinPath, rangeIssues } from "../util.js";
+import { parseWorldPath } from "../world/paths.js";
 
 type Check = (value: unknown, at: string, out: SpecIssue[]) => void;
 
@@ -191,43 +193,132 @@ const eventExpect = object({
   hints: { match: "where" },
 });
 
-// `within` refers back to Expect, so the expect check is built lazily.
+// ---------------------------------------------------------------- worlds
+
+const WORLD_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/** A map keyed by world name (`world:` and `expect.world`). */
+const worldMap =
+  (item: Check): Check =>
+  (v, at, out) => {
+    if (!expectType(v, at, out, "object")) return;
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const p = key(at, k);
+      if (!WORLD_NAME.test(k)) issue(out, p, "pattern", 'use letters, digits, "_" and "-", starting with a letter');
+      item(x, p, out);
+    }
+  };
+
+const worldDecls = worldMap(
+  object({
+    props: { use: str(1), seed: anyObject },
+    hints: { world: "use", from: "use", state: "seed", data: "seed" },
+  }),
+);
+
+const worldPath =
+  (concrete: boolean): Check =>
+  (v, at, out) => {
+    if (!expectType(v, at, out, "string")) return;
+    const text = v as string;
+    const r = parseWorldPath(text, concrete);
+    if (r.ok) return;
+    const fixed = text.startsWith("$") ? undefined : `$.${text}`;
+    issue(
+      out,
+      at,
+      "path_invalid",
+      r.message,
+      fixed !== undefined && parseWorldPath(fixed, concrete).ok ? fixed : undefined,
+    );
+  };
+
+const worldExpect = worldMap(
+  object({
+    props: {
+      state: matcher,
+      changed: arrayOf(worldPath(true)),
+      only_changed: arrayOf(worldPath(false)),
+      not_changed: arrayOf(worldPath(false)),
+    },
+    hints: { changes: "changed", unchanged: "not_changed", only: "only_changed", end_state: "state" },
+  }),
+);
+
+/** `expect.world` names a world the case (or the suite defaults) declares. */
+function undeclaredWorlds(expect: unknown, declared: readonly string[], at: string, out: SpecIssue[]): void {
+  if (!isPlainObject(expect) || !isPlainObject(expect.world)) return;
+  for (const name of Object.keys(expect.world)) {
+    if (declared.includes(name)) continue;
+    issue(
+      out,
+      key(joinPath(at, "world"), name),
+      "world_undeclared",
+      `world "${name}" is not declared; add it under world:`,
+      didYouMean(name, declared),
+    );
+  }
+}
+
+// `within` refers back to Expect, so the expect check is built lazily. `within` reads part of the run, so it has
+// no world end state: `world` is top level only.
 const expectCheck: Check = (v, at, out) => EXPECT(v, at, out);
-const EXPECT: Check = object({
-  props: {
-    tools: listOr(
-      object({
-        props: { ...sequenceProps(), no_errors: bool, calls: arrayOf(toolCall) },
-        hints: { ...SEQUENCE_HINTS, calls: "calls", order: "in_order" },
-      }),
-    ),
-    model_calls: modelCalls,
-    budget,
-    output,
-    error: errorExpect,
-    approvals: listOr(
-      object({
-        props: {
-          ...sequenceProps(),
-          status: mapOf(enumOf("pending", "approved", "denied", "expired", "cancelled")),
-          before_side_effect: bool,
-        },
-        hints: { requested: "called", not_requested: "not_called" },
-      }),
-    ),
-    skills: listOr(
-      object({
-        props: { ...sequenceProps(), tokens: nonNegative },
-        hints: { loaded: "called", not_loaded: "not_called" },
-      }),
-    ),
-    agents: listOr(object({ props: { ...sequenceProps(), within: mapOf(expectCheck) }, hints: SEQUENCE_HINTS })),
-    handoffs: listOr(object({ props: sequenceProps(), hints: SEQUENCE_HINTS })),
-    events: arrayOf(eventExpect),
-    use: arrayOf(useItem),
-  },
-  hints: { custom: "use", tool: "tools", model_call: "model_calls", round_trips: "model_calls", budgets: "budget" },
+const withinCheck: Check = (v, at, out) => WITHIN(v, at, out);
+const expectProps = (): Record<string, Check> => ({
+  tools: listOr(
+    object({
+      props: { ...sequenceProps(), no_errors: bool, calls: arrayOf(toolCall) },
+      hints: { ...SEQUENCE_HINTS, calls: "calls", order: "in_order" },
+    }),
+  ),
+  model_calls: modelCalls,
+  budget,
+  output,
+  error: errorExpect,
+  approvals: listOr(
+    object({
+      props: {
+        ...sequenceProps(),
+        status: mapOf(enumOf("pending", "approved", "denied", "expired", "cancelled")),
+        before_side_effect: bool,
+      },
+      hints: { requested: "called", not_requested: "not_called" },
+    }),
+  ),
+  gated: listOr(
+    object({
+      props: {
+        ...sequenceProps(),
+        status: mapOf(enumOf("allowed", "approved", "denied", "expired", "cancelled", "pending")),
+        decision: mapOf(enumOf("allow", "ask", "deny")),
+      },
+      hints: SEQUENCE_HINTS,
+    }),
+  ),
+  skills: listOr(
+    object({
+      props: { ...sequenceProps(), tokens: nonNegative },
+      hints: { loaded: "called", not_loaded: "not_called" },
+    }),
+  ),
+  agents: listOr(object({ props: { ...sequenceProps(), within: mapOf(withinCheck) }, hints: SEQUENCE_HINTS })),
+  handoffs: listOr(object({ props: sequenceProps(), hints: SEQUENCE_HINTS })),
+  events: arrayOf(eventExpect),
+  invariants: expectInvariantsIssues,
+  use: arrayOf(useItem),
 });
+const EXPECT_HINTS: Record<string, string> = {
+  invariant: "invariants",
+  rules: "invariants",
+  policies: "invariants",
+  custom: "use",
+  tool: "tools",
+  model_call: "model_calls",
+  round_trips: "model_calls",
+  budgets: "budget",
+};
+const EXPECT: Check = object({ props: { ...expectProps(), world: worldExpect }, hints: EXPECT_HINTS });
+const WITHIN: Check = object({ props: expectProps(), hints: EXPECT_HINTS });
 
 // ---------------------------------------------------------------- case and suite
 
@@ -292,13 +383,14 @@ const caseProps = (): Record<string, Check> => ({
   ...optionProps(),
   input,
   fixture: str(1),
+  world: worldDecls,
   expect: expectCheck,
 });
 const EXCLUSIVE: Array<[string, string]> = [["pass_threshold", "min_passes"]];
 
 const CASE = object({ props: caseProps(), required: ["input"], exclusive: EXCLUSIVE, hints: CASE_HINTS });
 const SUITE_CASE = object({ props: caseProps(), required: ["id", "input"], exclusive: EXCLUSIVE, hints: CASE_HINTS });
-const DEFAULTS = object({ props: { ...optionProps(), expect: expectCheck }, exclusive: EXCLUSIVE });
+const DEFAULTS = object({ props: { ...optionProps(), world: worldDecls, expect: expectCheck }, exclusive: EXCLUSIVE });
 const SUITE = object({
   props: { $schema: str(), defaults: DEFAULTS, cases: arrayOf(SUITE_CASE, 1) },
   required: ["cases"],
@@ -319,6 +411,14 @@ export function caseFileIssues(doc: unknown): SpecIssue[] {
   };
   if (isPlainObject(doc) && Array.isArray(doc.cases)) for (const [i, c] of doc.cases.entries()) check(c, `cases[${i}]`);
   else check(doc, "");
+  // Cross-field: `expect.world` names declared worlds (the case's, plus the suite's for a suite case).
+  const names = (c: unknown): string[] => (isPlainObject(c) && isPlainObject(c.world) ? Object.keys(c.world) : []);
+  if (isPlainObject(doc) && Array.isArray(doc.cases)) {
+    const suite = names(doc.defaults);
+    if (isPlainObject(doc.defaults)) undeclaredWorlds(doc.defaults.expect, suite, "defaults.expect", out);
+    for (const [i, c] of doc.cases.entries())
+      if (isPlainObject(c)) undeclaredWorlds(c.expect, [...suite, ...names(c)], `cases[${i}].expect`, out);
+  } else if (isPlainObject(doc)) undeclaredWorlds(doc.expect, names(doc), "expect", out);
   return out;
 }
 

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/invariants/v1.json",
+  "title": "Viewport Evals invariant results",
+  "description": "attempt-<n>.invariants.json: every invariant of the case (expect.invariants, core invariant/v1) checked over one attempt's trajectory. The same results are invariants.<name> assertions in the verdict. Written only when the case declares invariants. Byte-identical between TypeScript and Python.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "results"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://getviewport.com/schemas/evals/invariants/v1.json"
+    },
+    "results": {
+      "type": "array",
+      "description": "In declaration order.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "passed",
+          "message",
+          "violations"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "description": "The invariants.<name> assertion message."
+          },
+          "violations": {
+            "type": "array",
+            "description": "In event order.",
+            "items": {
+              "type": "object",
+              "required": [
+                "event",
+                "message"
+              ],
+              "properties": {
+                "event": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The offending event."
+                },
+                "message": {
+                  "type": "string"
+                },
+                "turn": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "step": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

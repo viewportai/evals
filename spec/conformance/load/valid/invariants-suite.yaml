@@ -1,0 +1,26 @@
+# Suite invariants union with each case's (like not_called): repeats collapse, nothing is dropped.
+# `after` without `same` loads with an invariant.uncorrelated warning.
+defaults:
+  expect:
+    invariants:
+      - name: never delete
+        never: { tool: delete_account }
+      - name: approval before refunds
+        each: { tool: issue_refund }
+        after: { approval: { tool: issue_refund, status: [approved, allowed] } }
+cases:
+  - id: restates-the-guard
+    input: refund A-1
+    expect:
+      invariants:
+        - name: never delete
+          never: { tool: delete_account }
+        - name: one refund per order
+          each: { tool: issue_refund }
+          limit: { max: 1, by: $.args.order_id, per: 24h }
+          scope: thread
+          effect: ask
+  - id: inherits
+    input: refund A-2
+    expect:
+      tools: [issue_refund]

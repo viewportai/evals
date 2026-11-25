@@ -14,6 +14,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { STATUS_CODES } from "node:http";
 import { Dispatcher, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { holdIfSimulated } from "../clock/index.js";
 import type { ReplaySession } from "./session.js";
 import type { ServedResponse, WireRequest, WireResponse } from "./types.js";
 
@@ -74,7 +75,7 @@ function makeReplayFetch(original: typeof globalThis.fetch): typeof globalThis.f
 
     const body = request.body === null ? null : new Uint8Array(await request.arrayBuffer());
     const wire: WireRequest = { method: request.method, url, body };
-    const upstream = (r: WireRequest): Promise<WireResponse> =>
+    const upstreamRaw = (r: WireRequest): Promise<WireResponse> =>
       als.exit(async () => {
         const headers = new Headers(request.headers);
         headers.delete("content-length");
@@ -87,7 +88,7 @@ function makeReplayFetch(original: typeof globalThis.fetch): typeof globalThis.f
         });
         return toWireResponse(res);
       });
-    const served = await session.handle(wire, upstream);
+    const served = await session.handle(wire, (r) => holdIfSimulated(upstreamRaw(r)));
     return toFetchResponse(served, url, request.signal);
   };
 }
@@ -248,7 +249,7 @@ async function serveThroughDispatcher(
   try {
     respond.start();
     const body = await bufferBody(opts.body);
-    const upstream = (r: WireRequest): Promise<WireResponse> =>
+    const upstreamRaw = (r: WireRequest): Promise<WireResponse> =>
       als.exit(() =>
         collect(inner, {
           ...opts,
@@ -256,7 +257,7 @@ async function serveThroughDispatcher(
           headers: upstreamHeaders(opts.headers),
         }),
       );
-    const served = await session.handle({ method: opts.method, url, body }, upstream);
+    const served = await session.handle({ method: opts.method, url, body }, (r) => holdIfSimulated(upstreamRaw(r)));
     if (controller.aborted) throw controller.reasonOrAbort();
     respond.headers(served.status, served.headers);
     for (const chunk of served.chunks) {

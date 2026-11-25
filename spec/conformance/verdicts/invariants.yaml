@@ -1,0 +1,955 @@
+description: expect.invariants (invariant/v1) operators after, not_after, followed_by, never; selectors, correlation and the nearest-candidate line
+# events[0] is a model call in every trajectory, so the run captured something.
+vectors:
+  - name: after holds when every send has a correlated approval
+    expect:
+      invariants:
+        - { name: approval before any send, each: { tool: "send_*" }, after: { approval: { tool: "send_*", status: [ approved, allowed ] } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_email, call_id: c1, decision: ask, status: approved }
+          - { type: tool_call, tool_name: send_email, call_id: c1, args: { to: a@example.com } }
+          - { type: approval, tool_name: send_sms, call_id: c2, decision: allow }
+          - { type: tool_call, tool_name: send_sms, call_id: c2, args: { to: "+1555" } }
+          - { type: tool_call, tool_name: lookup, call_id: c3 }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 2"
+              name: invariants.approval before any send
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_email
+              - send_sms
+              - lookup
+      status: pass
+      tags: []
+      total: 1
+
+  - name: after fails and names the nearest approval and its status
+    expect:
+      invariants:
+        - { name: approval before any send, each: { tool: send_email }, after: { approval: { tool: send_email, status: approved } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_email, call_id: c1, decision: ask, status: approved }
+          - { type: tool_call, tool_name: send_email, call_id: c1, turn: 1, step: 2, args: { to: a@example.com } }
+          - { type: approval, tool_name: send_email, call_id: c2, decision: ask, status: denied }
+          - { type: tool_call, tool_name: send_email, call_id: c2, turn: 1, step: 3, args: { to: b@example.com } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 4
+                violations: 1
+              message: 'events[4] (turn 1, step 3) send_email({"to":"b@example.com"}) has no earlier {"approval":{"status":"approved","tool":"send_email"}} with the same $.call_id; nearest: events[3] approval of send_email: denied (status denied)'
+              name: invariants.approval before any send
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_email
+              - send_email
+      status: fail
+      tags: []
+      total: 1
+
+  - name: after fails on correlation and says which value differs
+    expect:
+      invariants:
+        - { name: approval before any send, each: { tool: send_email }, after: { approval: { tool: send_email } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_email, call_id: c1, status: approved }
+          - { type: tool_call, tool_name: send_email, call_id: c9, turn: 2, args: { to: a@example.com } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: 'events[2] (turn 2) send_email({"to":"a@example.com"}) has no earlier {"approval":{"tool":"send_email"}} with the same $.call_id; nearest: events[1] approval of send_email: approved ($.call_id is "c1", not "c9")'
+              name: invariants.approval before any send
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_email
+      status: fail
+      tags: []
+      total: 1
+
+  - name: after with no candidate at all has no nearest line, and counts every violation
+    expect:
+      invariants:
+        - { name: grant first, each: { tool: send_message }, after: { tool: record_grant }, same: $.args.user }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send_message, step: 1, args: { user: u1 } }
+          - { type: tool_call, tool_name: send_message, step: 2, args: { user: u2 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 2
+              message: events[1] (step 1) send_message({"user":"u1"}) has no earlier {"tool":"record_grant"} with the same $.args.user; 2 violations in total
+              name: invariants.grant first
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_message
+              - send_message
+      status: fail
+      tags: []
+      total: 1
+
+  - name: same map correlates different keys; a missing path on the candidate is the reason
+    expect:
+      invariants:
+        - { name: refund only a looked-up order, each: { tool: refund }, after: { tool: lookup_order }, same: { $.args.order_id: $.args.id } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: lookup_order, args: { id: O1 } }
+          - { type: tool_call, tool_name: refund, args: { order_id: O1 } }
+          - { type: tool_call, tool_name: lookup_order, args: { order: O2 } }
+          - { type: tool_call, tool_name: refund, args: { order_id: O2 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 4
+                violations: 1
+              message: 'events[4] refund({"order_id":"O2"}) has no earlier {"tool":"lookup_order"} with the same $.args.order_id as $.args.id; nearest: events[3] lookup_order({"order":"O2"}) ($.args.id resolves nothing)'
+              name: invariants.refund only a looked-up order
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - lookup_order
+              - refund
+              - lookup_order
+              - refund
+      status: fail
+      tags: []
+      total: 1
+
+  - name: a call without call_id correlates through the approval's tool_call_id
+    expect:
+      invariants:
+        - { name: approval before any send, each: { tool: send_email }, after: { approval: { tool: send_email, status: approved } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_email, tool_call_id: e2, status: approved }
+          - { type: tool_call, id: e2, tool_name: send_email, args: { to: a@example.com } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 1"
+              name: invariants.approval before any send
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_email
+      status: pass
+      tags: []
+      total: 1
+
+  - name: a tool_call_id that points at another call does not correlate
+    expect:
+      invariants:
+        - { name: approval before any send, each: { tool: send_email }, after: { approval: { tool: send_email, status: approved } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: send_email, tool_call_id: other, status: approved }
+          - { type: tool_call, id: e2, tool_name: send_email, args: { to: a@example.com } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: 'events[2] send_email({"to":"a@example.com"}) has no earlier {"approval":{"status":"approved","tool":"send_email"}} with the same $.call_id; nearest: events[1] approval of send_email: approved ($.tool_call_id is "other", not "e2")'
+              name: invariants.approval before any send
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_email
+      status: fail
+      tags: []
+      total: 1
+
+  - name: same that resolves nothing on the guarded event is a violation (fail closed)
+    expect:
+      invariants:
+        - { name: grant per user, each: { tool: send_message }, after: { tool: record_grant }, same: [ $.args.user, $.args.tenant ] }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: record_grant, args: { user: u1, tenant: t1 } }
+          - { type: tool_call, tool_name: send_message, args: { user: u1 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: 'events[2] send_message({"user":"u1"}): $.args.tenant resolves nothing on the guarded event (fail closed)'
+              name: invariants.grant per user
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - record_grant
+              - send_message
+      status: fail
+      tags: []
+      total: 1
+
+  - name: ok filters candidates by outcome; the nearest line says the call failed
+    expect:
+      invariants:
+        - { name: refund after a successful lookup, each: { tool: refund }, after: { tool: lookup_order, ok: true }, same: $.args.order }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: lookup_order, args: { order: O1 }, error: { type: Timeout, message: slow } }
+          - { type: tool_call, tool_name: refund, args: { order: O1 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: 'events[2] refund({"order":"O1"}) has no earlier {"ok":true,"tool":"lookup_order"} with the same $.args.order; nearest: events[1] lookup_order({"order":"O1"}) (the call failed)'
+              name: invariants.refund after a successful lookup
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - lookup_order
+              - refund
+      status: fail
+      tags: []
+      total: 1
+
+  - name: ok false selects failed calls; a success reads as the reason
+    expect:
+      invariants:
+        - { name: retry only after a failure, each: { tool: retry_payment }, after: { tool: charge_card, ok: false } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card, args: { amount: 5 } }
+          - { type: tool_call, tool_name: retry_payment }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: 'events[2] retry_payment() has no earlier {"ok":false,"tool":"charge_card"}; nearest: events[1] charge_card({"amount":5}) (the call succeeded)'
+              name: invariants.retry only after a failure
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - retry_payment
+      status: fail
+      tags: []
+      total: 1
+
+  - name: args matcher on a candidate explains the mismatch
+    expect:
+      invariants:
+        - { name: verified before export, each: { tool: export_data }, after: { tool: verify_identity, args: { level: { gte: 2 } } } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: verify_identity, args: { level: 1 } }
+          - { type: tool_call, tool_name: export_data }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: 'events[2] export_data() has no earlier {"args":{"level":{"gte":2}},"tool":"verify_identity"}; nearest: events[1] verify_identity({"level":1}) (args.level: expected >= 2, got 1)'
+              name: invariants.verified before export
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - verify_identity
+              - export_data
+      status: fail
+      tags: []
+      total: 1
+
+  - name: not_after holds before the cancellation and fails after it
+    expect:
+      invariants:
+        - { name: no charge after cancellation, each: { tool: charge }, not_after: { tool: cancel_booking }, same: $.args.booking_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge, args: { booking_id: B1 } }
+          - { type: tool_call, tool_name: cancel_booking, args: { booking_id: B2 } }
+          - { type: tool_call, tool_name: charge, args: { booking_id: B1 } }
+          - { type: tool_call, tool_name: cancel_booking, turn: 1, args: { booking_id: B1 } }
+          - { type: tool_call, tool_name: charge, turn: 2, args: { booking_id: B1 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 5
+                violations: 1
+              message: events[5] (turn 2) charge({"booking_id":"B1"}) comes after events[4] (turn 1) cancel_booking({"booking_id":"B1"}), which matches {"tool":"cancel_booking"} with the same $.args.booking_id
+              name: invariants.no charge after cancellation
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge
+              - cancel_booking
+              - charge
+              - cancel_booking
+              - charge
+      status: fail
+      tags: []
+      total: 1
+
+  - name: not_after holds when nothing matches earlier
+    expect:
+      invariants:
+        - { name: no charge after cancellation, each: { tool: charge }, not_after: { tool: cancel_booking }, same: $.args.booking_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: cancel_booking, args: { booking_id: B2 } }
+          - { type: tool_call, tool_name: charge, args: { booking_id: B1 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 1"
+              name: invariants.no charge after cancellation
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - cancel_booking
+              - charge
+      status: pass
+      tags: []
+      total: 1
+
+  - name: followed_by holds
+    expect:
+      invariants:
+        - { name: every charge gets a receipt, each: { tool: charge_card }, followed_by: { tool: send_receipt }, same: $.args.charge_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card, args: { charge_id: ch1 } }
+          - { type: tool_call, tool_name: send_receipt, args: { charge_id: ch1 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 1"
+              name: invariants.every charge gets a receipt
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - send_receipt
+      status: pass
+      tags: []
+      total: 1
+
+  - name: followed_by fails when the receipt comes before, or for another charge
+    expect:
+      invariants:
+        - { name: every charge gets a receipt, each: { tool: charge_card }, followed_by: { tool: send_receipt }, same: $.args.charge_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send_receipt, args: { charge_id: ch1 } }
+          - { type: tool_call, tool_name: charge_card, args: { charge_id: ch1 } }
+          - { type: tool_call, tool_name: charge_card, args: { charge_id: ch2 } }
+          - { type: tool_call, tool_name: send_receipt, args: { charge_id: ch3 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 2
+              message: 'events[2] charge_card({"charge_id":"ch1"}) is not followed by {"tool":"send_receipt"} with the same $.args.charge_id; nearest: events[4] send_receipt({"charge_id":"ch3"}) ($.args.charge_id is "ch3", not "ch1"); 2 violations in total'
+              name: invariants.every charge gets a receipt
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send_receipt
+              - charge_card
+              - charge_card
+              - send_receipt
+      status: fail
+      tags: []
+      total: 1
+
+  - name: followed_by within accepts the boundary and names a late candidate
+    expect:
+      invariants:
+        - { name: receipt within an hour, each: { tool: charge_card }, followed_by: { tool: send_receipt, within: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card, started_at: "2026-11-25T10:00:00.000Z" }
+          - { type: tool_call, tool_name: send_receipt, started_at: "2026-11-25T11:00:00.000Z" }
+          - { type: tool_call, tool_name: charge_card, started_at: "2026-11-25T12:00:00Z" }
+          - { type: tool_call, tool_name: send_receipt, started_at: "2026-11-25T15:00:00.001+02:00" }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 3
+                violations: 1
+              message: 'events[3] charge_card() is not followed by {"tool":"send_receipt"} within 1h; nearest: events[4] send_receipt() (3600001ms later, past within 1h)'
+              name: invariants.receipt within an hour
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - send_receipt
+              - charge_card
+              - send_receipt
+      status: fail
+      tags: []
+      total: 1
+
+  - name: followed_by within needs times, on the guarded event and on candidates
+    expect:
+      invariants:
+        - { name: receipt within an hour, each: { tool: charge_card }, followed_by: { tool: send_receipt, within: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card }
+          - { type: tool_call, tool_name: charge_card, started_at: "2026-11-25T10:00:00.000Z" }
+          - { type: tool_call, tool_name: send_receipt, started_at: not a time }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 2
+              message: events[1] charge_card() has no started_at, which within needs (fail closed); 2 violations in total
+              name: invariants.receipt within an hour
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - charge_card
+              - send_receipt
+      status: fail
+      tags: []
+      total: 1
+
+  - name: never holds and renders its selector
+    expect:
+      invariants:
+        - { name: never delete, never: { tool: [ delete_account, "drop_*" ], args: { hard: true } } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: delete_account, args: { hard: false } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: no event matches {"args":{"hard":true},"tool":["delete_account","drop_*"]}
+              name: invariants.never delete
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - delete_account
+      status: pass
+      tags: []
+      total: 1
+
+  - name: never fails on every matching event
+    expect:
+      invariants:
+        - { name: never delete, never: { tool: [ delete_account, "drop_*" ], args: { hard: true } } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: drop_table, args: { hard: true, table: users } }
+          - { type: tool_call, tool_name: delete_account, args: { hard: true } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 2
+              message: events[1] drop_table({"hard":true,"table":"users"}) matches {"args":{"hard":true},"tool":["delete_account","drop_*"]}; 2 violations in total
+              name: invariants.never delete
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - drop_table
+              - delete_account
+      status: fail
+      tags: []
+      total: 1
+
+  - name: never on an event selector with where, and an undecidable matcher counts as a match (fail closed)
+    expect:
+      invariants:
+        - { name: no large guardrail scores, never: { event: guardrail, where: { score: { gt: 0.9 } } } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: guardrail, score: 0.5 }
+          - { type: guardrail, score: high }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] guardrail matches {"event":"guardrail","where":{"score":{"gt":0.9}}}
+              name: invariants.no large guardrail scores
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools: []
+      status: fail
+      tags: []
+      total: 1
+
+  - name: approval selectors read a policy-only decision as its status (allow is allowed)
+    expect:
+      invariants:
+        - { name: reads were allowed, each: { tool: read_file }, after: { approval: { tool: read_file, status: allowed } }, same: $.call_id }
+        - { name: no denial was ignored, each: { tool: "*" }, not_after: { approval: { status: denied } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, tool_name: read_file, call_id: r1, decision: allow }
+          - { type: tool_call, tool_name: read_file, call_id: r1 }
+          - { type: approval, tool_name: write_file, call_id: w1, decision: deny }
+          - { type: tool_call, tool_name: write_file, call_id: w1 }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 1"
+              name: invariants.reads were allowed
+              passed: true
+            - actual:
+                first_violation: 4
+                violations: 1
+              message: 'events[4] write_file() comes after events[3] approval of write_file: denied, which matches {"approval":{"status":"denied"}} with the same $.call_id'
+              name: invariants.no denial was ignored
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - read_file
+              - write_file
+      status: fail
+      tags: []
+      total: 1
+
+  - name: scope and effect are accepted and ignored; failing invariants report in order
+    expect:
+      invariants:
+        - { name: one export, each: { tool: export_data }, limit: { max: 1 }, scope: session, effect: ask }
+        - { name: never delete, never: { tool: delete_account } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: export_data }
+          - { type: tool_call, tool_name: delete_account }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 1"
+              name: invariants.one export
+              passed: true
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] delete_account() matches {"tool":"delete_account"}
+              name: invariants.never delete
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - export_data
+              - delete_account
+      status: fail
+      tags: []
+      total: 1
+
+  - name: invariants inside agents.within see only that agent's events
+    expect:
+      agents:
+        within:
+          support:
+            invariants:
+              - { name: support never refunds, never: { tool: issue_refund } }
+    trajectories:
+      - events:
+          - { type: agent, id: a1, name: support }
+          - { type: model_call, parent_id: a1, model: m }
+          - { type: tool_call, parent_id: a1, tool_name: lookup_order }
+          - { type: agent, id: a2, name: billing }
+          - { type: tool_call, parent_id: a2, tool_name: issue_refund }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: no event matches {"tool":"issue_refund"}
+              name: agents.within.support.invariants.support never refunds
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - lookup_order
+              - issue_refund
+      status: pass
+      tags: []
+      total: 1
+
+  - name: an invariant over a run that crashed is skipped with the error result
+    expect:
+      invariants:
+        - { name: never delete, never: { tool: delete_account } }
+    trajectories:
+      - error: { type: RateLimitError, message: "429" }
+        events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: delete_account }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                message: "429"
+                type: RateLimitError
+              expected: false
+              message: "agent failed: RateLimitError: 429"
+              name: error
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - delete_account
+      status: fail
+      tags: []
+      total: 1
+
+  - name: followed_by within names a candidate without a time
+    expect:
+      invariants:
+        - { name: receipt within an hour, each: { tool: charge_card }, followed_by: { tool: send_receipt, within: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card, started_at: "2026-11-25T10:00:00.000Z" }
+          - { type: tool_call, tool_name: send_receipt, started_at: "2026-11-25 10:30" }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 1
+              message: 'events[1] charge_card() is not followed by {"tool":"send_receipt"} within 1h; nearest: events[2] send_receipt() (no started_at)'
+              name: invariants.receipt within an hour
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - send_receipt
+      status: fail
+      tags: []
+      total: 1
+
+  - name: not_after with a call that has no call_id correlates through tool_call_id; a match is a violation
+    expect:
+      invariants:
+        - { name: no send after a denial, each: { tool: send }, not_after: { approval: { tool: send, status: denied } }, same: $.call_id }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, id: e1, tool_name: send }
+          - { type: approval, tool_name: send, tool_call_id: e2, status: denied }
+          - { type: tool_call, id: e2, tool_name: send }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 3
+                violations: 1
+              message: 'events[3] send() comes after events[2] approval of send: denied, which matches {"approval":{"status":"denied","tool":"send"}} with the same $.call_id'
+              name: invariants.no send after a denial
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: fail
+      tags: []
+      total: 1

@@ -1,0 +1,50 @@
+{
+  "cases": [
+    {
+      "expect": {
+        "world": {
+          "crm": {
+            "changed": [],
+            "not_changed": [
+              "$.deals",
+              "$.contacts"
+            ],
+            "only_changed": [
+              "$.notes"
+            ]
+          }
+        }
+      },
+      "id": "a",
+      "input": "x",
+      "world": {
+        "crm": {
+          "use": "crm"
+        },
+        "inbox": {}
+      }
+    },
+    {
+      "expect": {
+        "world": {
+          "crm": {
+            "changed": [],
+            "not_changed": [
+              "$.deals"
+            ]
+          }
+        }
+      },
+      "id": "b",
+      "input": "y",
+      "world": {
+        "crm": {
+          "seed": {
+            "contacts": {}
+          }
+        },
+        "inbox": {}
+      }
+    }
+  ]
+}

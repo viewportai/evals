@@ -5,6 +5,8 @@ exposes ``auto_instrument() -> None`` (idempotent); a missing framework is skipp
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import logging
 import threading
 from collections.abc import Sequence
 from typing import Literal
@@ -18,16 +20,34 @@ _done: dict[str, bool] = {}
 _lock = threading.Lock()
 
 
+_FRAMEWORKS: dict[str, str] = {"langgraph": "langchain_core", "openai_agents": "agents"}
+"""The package whose presence means the user runs that framework."""
+
+_log = logging.getLogger("viewportai.evals")
+
+
 def _install(slug: str) -> bool:
     module = slug.replace("-", "_")
+    framework = _FRAMEWORKS.get(module)
+    if framework is not None and importlib.util.find_spec(framework) is None:
+        return False  # the framework is not installed: nothing to capture, nothing to say
     try:
         mod = importlib.import_module(f"viewportai.evals.{module}")
         hook = getattr(mod, "auto_instrument", None)
         if not callable(hook):
             return False
         hook()
-    except ImportError:
-        return False  # the framework (or the adapter) is not installed
+    except Exception as err:
+        # CR-EVALS-3: the framework is there but its adapter did not install, so this run would capture nothing.
+        _log.warning(
+            "viewport-evals: %s is installed but its capture adapter failed to install (%s: %s); "
+            "this run will not capture %s events",
+            framework or module,
+            type(err).__name__,
+            err,
+            module,
+        )
+        return False
     return True
 
 

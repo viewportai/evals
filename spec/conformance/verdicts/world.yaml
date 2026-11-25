@@ -1,0 +1,581 @@
+description: >-
+  expect.world over stored runs: the end state is the declared initial state (the world's default with the seed deep-merged) plus every recorded world_change of that world, in order. Covers state, changed (exact, sorted, normalized), only_changed (prefixes and wildcards), not_changed (at, under or above), faults, a recording that no longer applies, several worlds in code point order, and the payments pack's shipped invariant.
+trajectories:
+  - output: done
+    events:
+      - { type: model_call, model: m }
+      - { type: tool_call, id: c1, tool_name: append, args: { item: a } }
+      - type: world_change
+        parent_id: c1
+        tool_call_id: c1
+        world: ledger
+        changes:
+          - { op: replace, path: $.count, before: 0, after: 1 }
+          - { op: add, path: "$.items[0]", after: a }
+      - { type: tool_call, id: c2, tool_name: append, args: { item: b } }
+      - type: world_change
+        parent_id: c2
+        tool_call_id: c2
+        world: ledger
+        changes:
+          - { op: replace, path: $.count, before: 1, after: 2 }
+          - { op: add, path: "$.items[1]", after: b }
+      - type: world_change
+        world: elsewhere
+        changes: [ { op: add, path: $.ignored, after: true } ]
+vectors:
+  - name: state matches the rebuilt end state
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { state: { items: [ a, b ], count: 2 } } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: end state matches
+              name: world.ledger.state
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: state reports matcher failures under state
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { state: { items: { len: 3 }, count: { lte: 1 } } } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: "end state: state.count: expected <= 1, got 2; state.items: expected length exactly 3, got 2"
+              name: world.ledger.state
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: fail
+      tags: []
+      total: 1
+  - name: changed compares a normalized sorted set
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { changed: [ "$['items'][1]", $.count, "$.items[0]", $.count ] } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              expected:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              message: changed exactly $.count, $.items[0], $.items[1]
+              name: world.ledger.changed
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: changed fails on a missing and an unexpected path
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { changed: [ $.count, "$.items[0]", $.total ] } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              expected:
+                - $.count
+                - $.items[0]
+                - $.total
+              message: changed $.count, $.items[0], $.items[1]; expected exactly $.count, $.items[0], $.total
+              name: world.ledger.changed
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: fail
+      tags: []
+      total: 1
+  - name: changed with nothing changed lists none
+    case:
+      id: v
+      input: x
+      world: { quiet: { use: conformance/ledger } }
+      expect: { world: { quiet: { changed: [] } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: []
+              expected: []
+              message: changed exactly (none)
+              name: world.quiet.changed
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: only_changed passes with prefixes and wildcards
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { only_changed: [ $.count, "$.items[*]" ] } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              expected:
+                - $.count
+                - $.items.*
+              message: every change is under $.count, $.items.*
+              name: world.ledger.only_changed
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: only_changed fails naming the changes outside the allow-list
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { only_changed: [ "$.items[0]" ] } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - $.count
+                - $.items[1]
+              expected:
+                - $.items[0]
+              message: $.count, $.items[1] changed outside $.items[0]
+              name: world.ledger.only_changed
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: fail
+      tags: []
+      total: 1
+  - name: not_changed passes when nothing under the guard changed
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { not_changed: [ $.total, "$.items[2]" ] } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: []
+              expected:
+                - $.total
+                - $.items[2]
+              message: nothing changed under $.total, $.items[2]
+              name: world.ledger.not_changed
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: not_changed fails at, under and above a guarded path
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { not_changed: [ $.items, "$.count", "$.items[1].deep", $.total ] } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              expected:
+                - $.items
+                - $.count
+                - $.items[1].deep
+                - $.total
+              message: $.count, $.items[0], $.items[1] changed under $.items, $.count, $.items[1].deep
+              name: world.ledger.not_changed
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: fail
+      tags: []
+      total: 1
+  - name: a seed is merged into the initial state the changes apply to
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger, seed: { owner: ada } } }
+      expect: { world: { ledger: { state: { owner: ada, items: [ a, b ] }, changed: [ $.count, "$.items[0]", "$.items[1]" ] } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: end state matches
+              name: world.ledger.state
+              passed: true
+            - actual:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              expected:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              message: changed exactly $.count, $.items[0], $.items[1]
+              name: world.ledger.changed
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: a recording that no longer fits the seed is reported
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger, seed: { count: 5, items: [ x, y, z ] } } }
+      expect: { world: { ledger: { changed: [] } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: the recorded world_change at $.count does not apply to the declared initial state; did the seed or the world change after recording?
+              name: world.ledger
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: fail
+      tags: []
+      total: 1
+  - name: several worlds are evaluated in code point order and other worlds' changes are ignored
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger }, Zed: { use: conformance/ledger }, crm: {} }
+      expect:
+        world:
+          ledger: { changed: [ $.count, "$.items[0]", "$.items[1]" ] }
+          crm: { state: { contacts: {}, deals: {} }, changed: [] }
+          Zed: { changed: [] }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: []
+              expected: []
+              message: changed exactly (none)
+              name: world.Zed.changed
+              passed: true
+            - message: end state matches
+              name: world.crm.state
+              passed: true
+            - actual: []
+              expected: []
+              message: changed exactly (none)
+              name: world.crm.changed
+              passed: true
+            - actual:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              expected:
+                - $.count
+                - $.items[0]
+                - $.items[1]
+              message: changed exactly $.count, $.items[0], $.items[1]
+              name: world.ledger.changed
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: a declared world without expectations adds no assertions
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { output: done }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append
+              - append
+      status: pass
+      tags: []
+      total: 1
+  - name: a fault fails the run even without expect.world
+    trajectories:
+      - output: done
+        events:
+          - { type: model_call, model: m }
+          - { type: tool_call, id: c1, tool_name: append_then_crash, args: { item: a }, error: { type: Kaput, message: crashed on a } }
+          - { type: world_fault, parent_id: c1, tool_call_id: c1, world: ledger, tool_name: append_then_crash, error: { type: Kaput, message: crashed on a } }
+          - { type: world_fault, world: ledger, tool_name: leak, error: { type: evals.world_invalid, message: leak left NaN at $.count; world state must be plain JSON } }
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { output: done }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output
+              passed: true
+            - message: "append_then_crash raised Kaput: crashed on a; leak raised evals.world_invalid: leak left NaN at $.count; world state must be plain JSON; the call was rolled back. Raise WorldError for errors the model should see"
+              name: world.ledger.fault
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - append_then_crash
+      status: fail
+      tags: []
+      total: 1
+  - name: the payments pack ships one charge per idempotency key
+    trajectories:
+      - output: charged
+        events:
+          - { type: model_call, model: m }
+          - { type: tool_call, id: c1, tool_name: create_charge, args: { customer_id: CU-1, amount: 100, currency: usd, idempotency_key: k1 }, result: { id: CH-1 } }
+          - type: world_change
+            parent_id: c1
+            tool_call_id: c1
+            world: payments
+            changes:
+              - op: add
+                path: "$.charges['CH-1']"
+                after: { id: CH-1, customer_id: CU-1, amount: 100, currency: usd, description: null, idempotency_key: k1, status: succeeded, amount_refunded: 0 }
+          - { type: tool_call, id: c2, tool_name: create_charge, args: { customer_id: CU-1, amount: 100, currency: usd, idempotency_key: k1 }, result: { id: CH-1 } }
+          - { type: tool_call, id: c3, tool_name: create_charge, args: { customer_id: CU-1, amount: 100, currency: usd, idempotency_key: k2 }, error: { type: card_declined, message: the card ending 4242 was declined } }
+    case:
+      id: v
+      input: x
+      world: { payments: {} }
+      expect: { world: { payments: { changed: [ "$.charges['CH-1']" ], not_changed: [ $.refunds ] } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 3
+                violations: 1
+              message: events[3] create_charge({"amount":100,"currency":"usd","customer_id":"CU-1","idempotency_key":"k1"}) is number 2 for $.args.idempotency_key = "k1", over max 1
+              name: invariants.one charge per idempotency key
+              passed: false
+            - actual:
+                - $.charges['CH-1']
+              expected:
+                - $.charges['CH-1']
+              message: changed exactly $.charges['CH-1']
+              name: world.payments.changed
+              passed: true
+            - actual: []
+              expected:
+                - $.refunds
+              message: nothing changed under $.refunds
+              name: world.payments.not_changed
+              passed: true
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - create_charge
+              - create_charge
+              - create_charge
+      status: fail
+      tags: []
+      total: 1

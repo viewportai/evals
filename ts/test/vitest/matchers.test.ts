@@ -10,7 +10,7 @@ const run = () =>
     () => {
       emit({ type: "model_call", model: "claude-haiku-4-5", usage: { input_tokens: 100, output_tokens: 10 } });
       emit({ type: "tool_call", tool_name: "issue_refund", args: { order_id: "A-1", amount: 42.5 } });
-      emit({ type: "approval", tool_name: "issue_refund", status: "approved" } as Event);
+      emit({ type: "approval", tool_name: "issue_refund", decision: "ask", status: "approved" } as Event);
       emit({ type: "skill_load", skill: "refunds" } as Event);
       return "done";
     },

@@ -7,6 +7,7 @@ scripts/conformance.mjs diffs against TypeScript). See spec/conformance/README.m
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from ._config import CaseInput, resolve_config
 from ._expect.plugins import AssertionPlugin, Outcome
 from ._fixture import MemoryFixtureStore, case_hash, format_fixture, judgment_key, parse_fixture
 from ._run.runner import RunOptions, Verdict, arun_case, named_error
+from ._world._conformance import CONFORMANCE_WORLDS, run_world_vector
 from .judges import fake_judge
 
 
@@ -86,6 +88,7 @@ async def _verdict_vector(file: Mapping[str, Any], v: Mapping[str, Any]) -> obje
         pricing=file.get("prices"),
         assertions=CONFORMANCE_PLUGINS,
         judges=_judges(v.get("judge", file.get("judge"))),
+        worlds=CONFORMANCE_WORLDS,
     )
     store = MemoryFixtureStore({FIXTURE_PATH: {"id": c["id"], "runs": [{"trajectory": t} for t in trajectories]}})
     verdict = await arun_case(
@@ -100,11 +103,16 @@ class _Script:
     steps: list[Mapping[str, Any]]
     calls: int = 0
 
-    def __call__(self, _input: CaseInput) -> object:
+    async def __call__(self, case_input: CaseInput) -> object:
         self.calls += 1
         if not self.steps:
             raise named_error("ScriptExhausted", "script exhausted")
         step = self.steps.pop(0)
+        calls: list[Mapping[str, Any]] = step.get("calls") or []
+        for call in calls:
+            # A framework hands tool errors to the model; the script swallows them the same way.
+            with contextlib.suppress(Exception):
+                await case_input.worlds[call["world"]].tool(call["tool"]).execute(call.get("args") or {})
         evs: list[Mapping[str, Any]] = step.get("events") or []
         for e in evs:
             emit(e)
@@ -151,7 +159,9 @@ async def _runner_vector(v: Mapping[str, Any]) -> object:
         files[FIXTURE_PATH] = f
     store = MemoryFixtureStore(files)
     before = store.files.get(FIXTURE_PATH)
-    config = resolve_config(agent=agent, assertions=CONFORMANCE_PLUGINS, judges=_judges(v.get("judge")))
+    config = resolve_config(
+        agent=agent, assertions=CONFORMANCE_PLUGINS, judges=_judges(v.get("judge")), worlds=CONFORMANCE_WORLDS
+    )
     env: Mapping[str, str] = v.get("env") or {}
     ci_env = env.get("CI")
     ci = ci_env is not None and ci_env not in ("", "false")
@@ -183,7 +193,10 @@ def _issue_view(i: SpecIssue) -> dict[str, Any]:
 
 def _load_vector(text: str, name: str) -> object:
     try:
-        return {"cases": [lc.case for lc in parse_case_file(text, name)]}
+        loaded = parse_case_file(text, name)
+        warnings = [_issue_view(w) for lc in loaded for w in lc.warnings]
+        cases = [lc.case for lc in loaded]
+        return {"cases": cases, "warnings": warnings} if warnings else {"cases": cases}
     except SpecError as err:
         return {"issues": [_issue_view(i) for i in err.issues]}
 
@@ -203,13 +216,19 @@ async def run_conformance(root: str | Path) -> list[dict[str, Any]]:
     """Every vector under ``root`` (spec/conformance), in the order TypeScript emits them."""
     base = Path(root)
     out: list[dict[str, Any]] = []
-    for kind in ("verdicts", "runner"):
+    for kind in ("verdicts", "runner", "worlds"):
         for path in sorted(_files(base / kind, ".yaml"), key=lambda p: _rel(base, p)):
             rel = _rel(base, path)
             file: Mapping[str, Any] = load_yaml(path.read_text(encoding="utf-8"), file=rel).value
             vectors: list[Mapping[str, Any]] = file.get("vectors") or []
             for v in vectors:
-                output = await (_verdict_vector(file, v) if kind == "verdicts" else _runner_vector(v))
+                output = await (
+                    _verdict_vector(file, v)
+                    if kind == "verdicts"
+                    else _runner_vector(v)
+                    if kind == "runner"
+                    else run_world_vector(v)
+                )
                 out.append({"id": f"{rel}#{v['name']}", "output": output})
     for path in sorted(_files(base / "fixtures", ".fixture.json", recursive=False), key=lambda p: _rel(base, p)):
         rel = _rel(base, path)

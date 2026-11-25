@@ -1,0 +1,445 @@
+"""Simulated time (DESIGN 20.4, 20.10). ``simulated_clock()`` is a core ``Clock`` whose time only moves when you
+move it, or when nothing else can make progress:
+
+.. code-block:: python
+
+    clock = simulated_clock("2026-11-25T09:00:00Z")
+    reminder = asyncio.create_task(send_reminder_in(clock, days=3))
+    await clock.advance("3d")          # wakes every timer due on the way, one due time at a time
+    await clock.idle()                 # or: jump to each next timer until nothing waits on the clock
+
+Unlike core's ``FakeClock`` (which jumps straight to the target), a simulated clock wakes one due time at a time and
+lets pending tasks run between wakes, so a timer set by a woken task inside the window also fires (trio's
+``MockClock``, sinon's ``tickAsync``). Simultaneous timers wake in the order they were set.
+
+**Safe auto-advance.** Time only jumps when nothing is busy: replay and live transports, core tool calls and
+anything you wrap in ``clock.hold(awaitable)`` count as busy. ``max_simulated`` (default 30 days from the start)
+stops a runaway interval with ``evals.simulated_time_exceeded``.
+
+**Patching** (``with clock.patched(timers=...)``): the running event loop's ``loop.time()`` follows the clock when
+``timers`` is on, so ``asyncio.sleep``, ``wait_for`` and ``call_later`` run on simulated time; ``time.time`` and
+``datetime.now`` follow it through ``time-machine`` (optional extra ``viewport-evals[clock]``; process-global, so
+such scopes run serially). uvloop is not supported.
+
+**DBOS.** ``async with trace(clock=clock, patch="timers")`` runs DBOS workflows on simulated time: ``DBOS.sleep_async``
+records its wake-up time with ``time.time()`` (time-machine) and waits with ``asyncio.sleep`` (the loop's time), so a
+24-hour durable sleep takes milliseconds (tests/test_dbos.py). With ``patch="timers"``, ``time.sleep`` called from a
+worker thread also waits on the simulated clock, so the sync ``DBOS.sleep`` (and any sync code run with
+``asyncio.to_thread``) follows it too; on the event loop's own thread ``time.sleep`` stays real. Python only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import contextlib
+import heapq
+import itertools
+import math
+import threading
+import time
+from contextvars import ContextVar, Token
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
+
+from viewportai.core import iso_timestamp, parse_duration
+
+from ._errors import ViewportEvalsError
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Generator
+
+__all__ = ["DEFAULT_START", "ClockPatch", "SimulatedClock", "current_simulated_clock", "simulated_clock"]
+
+ClockPatch = Literal["wall", "timers", False]
+"""What ``trace(clock=...)`` patches: ``"wall"`` (default: time-machine wall clock reads), ``"timers"`` (also the
+event loop's time, so ``asyncio.sleep`` and friends follow), or ``False`` (nothing)."""
+
+T = TypeVar("T")
+
+_REAL_SLEEP = time.sleep
+"""``time.sleep`` before any patch: the clock's own real-time waits use it."""
+
+DEFAULT_START = 1767225600000.0
+"""2026-01-01T00:00:00.000Z, core's ``FakeClock`` epoch."""
+DEFAULT_MAX_SIMULATED = "30d"
+
+
+def _to_ms(at: float | str | datetime) -> float:
+    if isinstance(at, datetime):
+        dt = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+        return dt.timestamp() * 1000
+    if isinstance(at, str):
+        return datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() * 1000
+    return float(at)
+
+
+def _duration(by: float | str) -> float:
+    ms = parse_duration(by) if isinstance(by, str) else float(by)
+    if not ms >= 0:
+        raise ValueError(f"advance needs a non-negative duration, got {by!r}")
+    return ms
+
+
+class SimulatedClock:
+    """A core ``Clock`` on simulated time. Build with ``simulated_clock()``."""
+
+    def __init__(
+        self, start: float | str | datetime | None = None, *, max_simulated: float | str = DEFAULT_MAX_SIMULATED
+    ) -> None:
+        self._ms = _to_ms(start) if start is not None else DEFAULT_START
+        self.start = self._ms
+        self.max_simulated = _duration(max_simulated)
+        self._seq = itertools.count()
+        self._sleepers: list[tuple[float, int, asyncio.Future[None]]] = []
+        self._busy = 0
+        self._loops: list[Any] = []
+
+    # ---------------------------------------------------------------- Clock
+
+    def now(self) -> float:
+        """Epoch milliseconds of simulated time."""
+        return self._ms
+
+    def iso(self) -> str:
+        return iso_timestamp(self._ms)
+
+    async def sleep(self, ms: float) -> None:
+        """Return after ``ms`` milliseconds of simulated time. Cancel by cancelling the task."""
+        if not ms >= 0:
+            raise ValueError(f"sleep needs a non-negative number of milliseconds, got {ms!r}")
+        if ms == 0:
+            await asyncio.sleep(0)
+            return
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._sleepers, (self._ms + ms, next(self._seq), fut))
+        try:
+            await fut
+        finally:
+            if not fut.done():
+                fut.cancel()
+
+    @property
+    def pending(self) -> int:
+        """Timers waiting on this clock (cancelled ones excluded)."""
+        return sum(1 for _, _, f in self._sleepers if not f.done())
+
+    # ---------------------------------------------------------------- busy
+
+    @property
+    def busy(self) -> bool:
+        return self._busy > 0
+
+    @contextlib.contextmanager
+    def busy_scope(self) -> Generator[None]:
+        """Mark real work in progress: auto-advance waits until it ends."""
+        self._busy += 1
+        try:
+            yield
+        finally:
+            self._busy -= 1
+
+    def enter_busy(self) -> Callable[[], None]:
+        """Mark real work in progress until the returned function is called; auto-advance waits meanwhile."""
+        self._busy += 1
+        done = [False]
+
+        def release() -> None:
+            if not done[0]:
+                done[0] = True
+                self._busy -= 1
+
+        return release
+
+    async def hold(self, aw: Awaitable[T]) -> T:
+        """Await ``aw`` while holding the clock still (for work the clock cannot see, such as real I/O)."""
+        with self.busy_scope():
+            return await aw
+
+    # ---------------------------------------------------------------- moving time
+
+    def _next_due(self) -> float | None:
+        while self._sleepers and self._sleepers[0][2].done():
+            heapq.heappop(self._sleepers)
+        dues = [self._sleepers[0][0]] if self._sleepers else []
+        for loop in self._loops:
+            scheduled = [h for h in getattr(loop, "_scheduled", []) if not h.cancelled()]
+            if scheduled:
+                when = min(h.when() for h in scheduled)
+                ms = when * 1000
+                while ms / 1000 <= when:  # asyncio runs a handle only when its time is strictly below now
+                    ms = math.nextafter(ms, math.inf)
+                dues.append(ms)
+        return min(dues) if dues else None
+
+    def _wake(self, due: float) -> None:
+        """Move to ``due`` and wake every timer due at exactly that time, in the order they were set."""
+        self._move(max(self._ms, due))
+        while self._sleepers and self._sleepers[0][0] <= self._ms:
+            _, _, fut = heapq.heappop(self._sleepers)
+            if not fut.done():
+                fut.set_result(None)
+
+    async def _settle(self) -> None:
+        """Let every ready task run until the loop has nothing left to do right now."""
+        loop = asyncio.get_running_loop()
+        for _ in range(10_000):
+            await asyncio.sleep(0)
+            ready = getattr(loop, "_ready", None)
+            if ready is not None and len(ready) <= 1:
+                await asyncio.sleep(0)
+                if len(ready) == 0:
+                    return
+            elif ready is None:
+                return
+
+    def _check_budget(self, to: float) -> None:
+        if to - self.start > self.max_simulated:
+            raise ViewportEvalsError(
+                "evals.simulated_time_exceeded",
+                f"simulated time would pass max_simulated ({self.max_simulated:g} ms after "
+                f"{iso_timestamp(self.start)}); a timer keeps re-arming. Raise max_simulated or stop the interval",
+            )
+
+    async def advance(self, by: float | str) -> None:
+        """Move time forward by ``by`` (``"2d"`` or milliseconds), waking each due time in order and letting tasks
+        run between wakes. A timer set inside the window by a woken task fires too, if it is due in the window."""
+        target = self._ms + _duration(by)
+        await self._run_to(target)
+
+    async def run_until(self, at: float | str | datetime) -> None:
+        """``advance`` to an instant (ISO 8601 or epoch milliseconds). An instant in the past does nothing."""
+        target = _to_ms(at)
+        if target > self._ms:
+            await self._run_to(target)
+
+    async def _run_to(self, target: float) -> None:
+        await self._settle()
+        while True:
+            due = self._next_due()
+            if due is None or due > target:
+                break
+            self._wake(due)
+            await self._settle()
+        self._move(max(self._ms, target))
+        await self._settle()
+
+    async def idle(self) -> None:
+        """Auto-advance: whenever nothing is busy, jump to the next timer, until nothing waits on the clock.
+        Raises ``evals.simulated_time_exceeded`` past ``max_simulated``."""
+        while True:
+            await self._settle()
+            if self._busy:
+                # Real work in flight: wait on real time, off the loop's (possibly simulated) timers.
+                await asyncio.get_running_loop().run_in_executor(None, _REAL_SLEEP, 0.001)
+                continue
+            due = self._next_due()
+            if due is None:
+                return
+            self._check_budget(due)
+            self._wake(due)
+
+    def set(self, at: float | str | datetime) -> None:
+        """Jump without waking anything (setup before timers exist). Use ``advance``/``run_until`` to wake."""
+        self._move(_to_ms(at))
+
+    def _move(self, ms: float) -> None:
+        self._ms = ms
+        if self._follow is not None:
+            self._follow()
+
+    # ---------------------------------------------------------------- patching
+
+    @contextlib.contextmanager
+    def patched(self, *, timers: bool = False, wall: bool = True) -> Generator[SimulatedClock]:
+        """Make code that does not take a Clock follow simulated time inside the block.
+
+        ``wall``: ``time.time``, ``datetime.now`` and friends through ``time-machine`` when it is installed
+        (process-global). ``timers``: the running event loop's ``loop.time()``, so ``asyncio.sleep``, ``wait_for``
+        and ``call_later`` wait on simulated time."""
+        with contextlib.ExitStack() as stack:
+            if wall:
+                stack.enter_context(self._patch_wall())
+            if timers:
+                stack.enter_context(self._patch_loop())
+            yield self
+
+    @contextlib.contextmanager
+    def _patch_wall(self) -> Generator[None]:
+        try:
+            import time_machine  # type: ignore[import-not-found, unused-ignore]  # noqa: PLC0415 - optional extra
+        except ImportError:
+            yield
+            return
+        clock = self
+        traveller = time_machine.travel(iso_timestamp(self._ms), tick=False)
+        shifter = traveller.start()
+        current = [self._ms]
+
+        def follow() -> None:
+            if clock._ms != current[0]:
+                shifter.move_to(iso_timestamp(clock._ms))
+                current[0] = clock._ms
+
+        self._follow = follow
+        try:
+            yield
+        finally:
+            self._follow = None
+            traveller.stop()
+
+    _follow: Any = None
+
+    @contextlib.contextmanager
+    def _patch_loop(self) -> Generator[None]:
+        loop = asyncio.get_running_loop()
+        if type(loop).__module__.startswith("uvloop"):
+            raise ViewportEvalsError("evals.clock_unsupported", "simulated timers do not support uvloop")
+        if loop in self._loops:
+            yield
+            return
+        original = loop.time
+        loop.time = lambda: self._ms / 1000  # type: ignore[method-assign]
+        self._loops.append(loop)
+        real_sleep = _REAL_SLEEP
+        loop_thread = threading.get_ident()
+        clock = self
+
+        def simulated_sleep(seconds: float) -> None:
+            """``time.sleep`` from a worker thread waits on the simulated clock (a sync ``DBOS.sleep``, a sync
+            agent's backoff). On the event loop's own thread it stays real: blocking the loop could never wake."""
+            # Only threads started from inside the scope (asyncio.to_thread copies the context) follow the clock;
+            # threads that already existed (a framework's pollers) keep real time.
+            if threading.get_ident() == loop_thread or loop.is_closed() or _current.get() is not clock:
+                real_sleep(seconds)
+                return
+            waiting = asyncio.run_coroutine_threadsafe(clock.sleep(max(0.0, seconds) * 1000), loop)
+            pending.add(waiting)
+            try:
+                waiting.result()
+            except concurrent.futures.CancelledError:
+                return  # the scope ended while this thread slept: let it go on
+            finally:
+                pending.discard(waiting)
+
+        pending: set[concurrent.futures.Future[None]] = set()
+        time.sleep = simulated_sleep  # type: ignore[assignment]
+        try:
+            yield
+        finally:
+            time.sleep = real_sleep
+            for waiting in list(pending):
+                waiting.cancel()
+            self._loops.remove(loop)
+            loop.time = original  # type: ignore[method-assign]
+
+
+def simulated_clock(
+    start: float | str | datetime | None = None, *, max_simulated: float | str = DEFAULT_MAX_SIMULATED
+) -> SimulatedClock:
+    """A Clock on simulated time, starting at ``start`` (ISO 8601, epoch milliseconds or a datetime; default
+    2026-01-01T00:00:00Z)."""
+    return SimulatedClock(start, max_simulated=max_simulated)
+
+
+# ---------------------------------------------------------------- running code on a simulated clock
+
+_current: ContextVar[SimulatedClock | None] = ContextVar("viewportai.evals.simulated_clock", default=None)
+
+
+def current_simulated_clock() -> SimulatedClock | None:
+    """The simulated clock the current ``trace()`` runs on, if any."""
+    return _current.get()
+
+
+@contextlib.contextmanager
+def hold_if_simulated() -> Generator[None]:
+    """Hold the current simulated clock still for the block (real I/O). Nothing outside a simulated scope."""
+    clock = _current.get()
+    if clock is None:
+        yield
+        return
+    with clock.busy_scope():
+        yield
+
+
+class _ToolBusySink:
+    """A sink that holds the clock still while a core tool call runs (span start to span end)."""
+
+    def __init__(self, clock: SimulatedClock) -> None:
+        self.clock = clock
+        self.open: dict[str, Callable[[], None]] = {}
+
+    def start(self, event: Any) -> None:
+        if getattr(event, "type", None) == "tool_call" and getattr(event, "id", None):
+            self.open[event.id] = self.clock.enter_busy()
+
+    def emit(self, event: Any) -> None:
+        if getattr(event, "type", None) == "tool_call" and getattr(event, "id", None):
+            release = self.open.pop(event.id, None)
+            if release is not None:
+                release()
+
+
+class Driver:
+    """Runs a simulated clock under a block of async code: auto-advance in a background task, the clock in scope for
+    the replay transport, core tool calls holding it still, and the chosen patches. Used by ``trace(clock=...)``."""
+
+    def __init__(self, clock: SimulatedClock, patch: ClockPatch = "wall") -> None:
+        self.clock = clock
+        self.patch = patch
+        self.error: BaseException | None = None
+        self._stack = contextlib.ExitStack()
+        self._task: asyncio.Task[None] | None = None
+        self._body: asyncio.Task[Any] | None = None
+        self._token: Token[SimulatedClock | None] | None = None
+        self.sink = _ToolBusySink(clock)
+        self._closed = False
+
+    def start(self) -> None:
+        self._token = _current.set(self.clock)
+        if self.patch is not False:
+            self._stack.enter_context(self.clock.patched(timers=self.patch == "timers"))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # a sync block: no auto-advance; move time with advance()/run_until() from async code
+        self._body = asyncio.current_task()
+        self._task = asyncio.ensure_future(self._advance())
+
+    async def _advance(self) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                await self.clock.idle()
+                await loop.run_in_executor(None, _REAL_SLEEP, 0.001)  # wait on real time for whatever runs next
+        except asyncio.CancelledError:
+            raise
+        except BaseException as err:
+            self.error = err
+            if self._body is not None:
+                self._body.cancel()
+
+    def stop_sync(self) -> None:
+        """Stop auto-advance without awaiting (a sync ``with`` block)."""
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self.close()
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            if self.error is not None and self._body is not None:
+                self._body.uncancel()
+        self.close()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._stack.close()
+        if self._token is not None:
+            _current.reset(self._token)
+            self._token = None

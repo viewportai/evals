@@ -15,7 +15,7 @@ const readJson = (p: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(root, p), "utf8")) as Record<string, unknown>;
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
-for (const s of ["matcher", "range"]) ajv.addSchema(readJson(`../core/spec/schemas/${s}/v1.json`));
+for (const s of ["matcher", "range", "invariant"]) ajv.addSchema(readJson(`../core/spec/schemas/${s}/v1.json`));
 const schemaValid = ajv.compile(readJson("spec/schemas/evals/case/v1.json"));
 
 const yamlIn = (dir: string): Array<[string, unknown]> =>
@@ -35,7 +35,13 @@ valid.push(...yamlIn("spec/conformance/load/valid"));
 
 const base = { id: "v", input: "x" };
 const invalid: Array<[string, unknown]> = [
-  ...yamlIn("spec/conformance/load/invalid").filter(([f]) => !f.endsWith("suite-duplicate-id.yaml")),
+  // Duplicates and unreadable files are beyond a JSON Schema.
+  ...yamlIn("spec/conformance/load/invalid").filter(
+    ([f]) =>
+      !["suite-duplicate-id.yaml", "invariants-duplicate.yaml", "invariants-file-missing.yaml"].some((x) =>
+        f.endsWith(x),
+      ),
+  ),
   ["unknown top-level key", { ...base, expected: {} }],
   ["missing input", { id: "v" }],
   ["bad id", { ...base, id: "-x" }],
@@ -60,6 +66,51 @@ const invalid: Array<[string, unknown]> = [
   ["event without type", { ...base, expect: { events: [{ where: {} }] } }],
   ["use item with two keys", { ...base, expect: { use: [{ a: 1, b: 2 }] } }],
   ["skills tokens string", { ...base, expect: { skills: { tokens: "many" } } }],
+  ["invariant without name", { ...base, expect: { invariants: [{ never: { tool: "a" } }] } }],
+  [
+    "invariant with two operators",
+    {
+      ...base,
+      expect: { invariants: [{ name: "x", each: { tool: "a" }, after: { tool: "b" }, never: { tool: "c" } }] },
+    },
+  ],
+  ["invariant ok on approval", { ...base, expect: { invariants: [{ name: "x", never: { approval: {}, ok: true } }] } }],
+  [
+    "invariant two selector kinds",
+    { ...base, expect: { invariants: [{ name: "x", never: { tool: "a", event: "b" } }] } },
+  ],
+  [
+    "invariant bad path",
+    { ...base, expect: { invariants: [{ name: "x", each: { tool: "a" }, limit: { max: 1, by: "a" } }] } },
+  ],
+  [
+    "invariant within on after",
+    { ...base, expect: { invariants: [{ name: "x", each: { tool: "a" }, after: { tool: "b", within: "1h" } }] } },
+  ],
+  ["invariants file with extra key", { ...base, expect: { invariants: { file: "a.yaml", name: "x" } } }],
+  ["world bad name", { ...base, world: { "1x": {} } }],
+  ["world unknown key", { ...base, world: { crm: { seeds: {} } } }],
+  ["world seed not an object", { ...base, world: { crm: { seed: [] } } }],
+  ["defaults world use empty", { cases: [base], defaults: { world: { crm: { use: "" } } } }],
+  ["world path without $", { ...base, world: { crm: {} }, expect: { world: { crm: { changed: ["refunds"] } } } }],
+  ["world expect unknown key", { ...base, world: { crm: {} }, expect: { world: { crm: { changes: [] } } } }],
+  [
+    "world expect inside within",
+    { ...base, world: { crm: {} }, expect: { agents: { within: { a: { world: { crm: { changed: [] } } } } } } },
+  ],
+  [
+    "invariant never with each",
+    { ...base, expect: { invariants: [{ name: "x", each: { tool: "a" }, never: { tool: "c" } }] } },
+  ],
+  [
+    "invariant same on limit",
+    { ...base, expect: { invariants: [{ name: "x", each: { tool: "a" }, limit: { max: 1 }, same: "$.a" }] } },
+  ],
+  [
+    "invariant fractional count",
+    { ...base, expect: { invariants: [{ name: "x", each: { tool: "a" }, limit: { max: 1.5 } }] } },
+  ],
+  ["invariant after without each", { ...base, expect: { invariants: [{ name: "x", after: { tool: "b" } }] } }],
   ["empty suite", { cases: [] }],
   ["suite case without id", { cases: [{ input: "x" }] }],
   ["suite unknown key", { cases: [base], default: {} }],

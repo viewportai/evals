@@ -1,0 +1,12 @@
+# World declarations and expect.world: names, unknown keys, paths, and worlds that are not declared.
+defaults:
+  world: { crm: {} }
+  expect: { world: { inbox: { changed: [] } } }
+cases:
+  - id: a
+    input: x
+    world: { 1st: {}, inbox: { seeds: {} } }
+    expect:
+      world:
+        crm: { changes: [], changed: [ "refunds", "$.a.*" ], not_changed: [ "$.items[-1]" ] }
+        cmr: { state: {} }

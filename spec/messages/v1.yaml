@@ -12,6 +12,15 @@
 #   usd       "$" + formatNumber(floor(x * 1e6 + 0.5) / 1e6)
 #   failures  matcher failures rendered "{at}{path}: {message}" and joined by "; "
 #   error     ErrorInfo rendered "{type}: {message}"
+#   event     an event in an invariant message: "events[<index>]" (0-based), then " (turn T, step S)" with whichever
+#             of turn and step the event has, then a space and "<tool_name>(<args as value>)" for a tool_call
+#             ("<tool_name>()" without args), "approval of <tool_name>: <status>" for an approval
+#             ("approval: <status>" without tool_name), else the event type
+#   selector  the authored selector as value (followed_by without `within`)
+#   paths     invariant `same` pairs joined by ", ": "<path>", or "<guarded path> as <other path>" when they differ;
+#             in world.* messages, world paths ($.refunds['R-1001']) joined like names, as are expected, allowed
+#             and guarded
+#   faults    world faults "<tool_name> raised <error>" joined by "; "
 #
 # Changing any wording is a catalog version bump (v2), never an in-place edit.
 version: 1
@@ -22,6 +31,7 @@ nouns:                       # used as {noun} (always plural in messages)
   skills: skill loads
   handoffs: handoffs
   approvals: approvals
+  gated: gated actions
 
 messages:
   run.agent_failed: "agent failed: {error}"
@@ -83,10 +93,56 @@ messages:
   approvals.before_side_effect.pass: "every approved tool ran after its approval"
   approvals.before_side_effect.fail: "{tool} ran before its approval"
 
+  gated.none: "no gated action for {tool}"
+  gated.status.pass: "every gated action for {tool} ended {status}"
+  gated.status.fail: "expected every gated action for {tool} to end {status}; got {names}"
+  gated.decision.pass: "every policy decision for {tool} was {decision}"
+  gated.decision.fail: "expected every policy decision for {tool} to be {decision}; got {names}"
+
   agents.within.missing: "agent {agent} did not run"
 
   events.pass: "matching {type} events: {n}"
   events.fail: "expected {range} matching {type} events; got {n}"
+
+  invariants.pass: "held; guarded events checked: {n}"
+  invariants.never.pass: "no event matches {selector}"
+  invariants.after.fail: "{event} has no earlier {selector}{same}{nearest}"
+  invariants.not_after.fail: "{event} comes after {other}, which matches {selector}{same}"
+  invariants.followed_by.fail: "{event} is not followed by {selector}{same}{within}{nearest}"
+  invariants.never.fail: "{event} matches {selector}"
+  invariants.limit.count.fail: "{event} is number {total}{partition}{window}, over max {max}"
+  invariants.limit.sum.fail: "{event} brings the sum of {path} to {total}{partition}{window}, over max {max}"
+  invariants.unresolved: "{event}: {path} resolves nothing on the guarded event (fail closed)"
+  invariants.not_numeric: "{event}: {path} is {value}, not a number >= 0 (fail closed)"
+  invariants.no_time: "{event} has no started_at, which {key} needs (fail closed)"
+  invariants.summary: "{first}; {n} violations in total"
+  # Parts: rendered only inside the messages above (as the {same}, {within}, {partition}, {window}, {nearest}
+  # and {reason} slots). Conformance checks that each appears inside some rendered message.
+  invariants.part.same: " with the same {paths}"
+  invariants.part.within: " within {within}"
+  invariants.part.partition: " for {path} = {value}"
+  invariants.part.window: " in the last {per}"
+  invariants.part.nearest: "; nearest: {event} ({reason})"
+  invariants.part.reason.status: "status {status}"
+  invariants.part.reason.failed: "the call failed"
+  invariants.part.reason.succeeded: "the call succeeded"
+  invariants.part.reason.same: "{path} is {actual}, not {expected}"
+  invariants.part.reason.same_missing: "{path} resolves nothing"
+  invariants.part.reason.taken: "already covers events[{index}]"
+  invariants.part.reason.too_late: "{delay} later, past within {within}"
+  invariants.part.reason.no_time: "no started_at"
+
+  world.undeclared: "world \"{name}\" is not declared in this case; add it under world:"
+  world.fault: "{faults}; the call was rolled back. Raise WorldError for errors the model should see"
+  world.mismatch: "the recorded world_change at {path} does not apply to the declared initial state; did the seed or the world change after recording?"
+  world.state.pass: "end state matches"
+  world.state.fail: "end state: {failures}"
+  world.changed.pass: "changed exactly {paths}"
+  world.changed.fail: "changed {paths}; expected exactly {expected}"
+  world.only_changed.pass: "every change is under {paths}"
+  world.only_changed.fail: "{paths} changed outside {allowed}"
+  world.not_changed.pass: "nothing changed under {paths}"
+  world.not_changed.fail: "{paths} changed under {guarded}"
 
   use.not_found: "no assertion plugin named \"{name}\" is registered"
   use.threw: "plugin threw: {message}"

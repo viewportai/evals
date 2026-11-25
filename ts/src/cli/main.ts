@@ -9,9 +9,11 @@ import { importCommand } from "./import.js";
 import { initCommand } from "./init.js";
 import { type CliIo, defaultIo, EXIT, UsageError } from "./io.js";
 import { migrateCommand } from "./migrate.js";
+import { resultsCommand } from "./results.js";
 import { runCommand } from "./run.js";
 import { schemaCommand } from "./schema.js";
 import { showCommand } from "./show.js";
+import { uiCommand } from "./ui.js";
 import { validateCommand } from "./validate.js";
 
 export const HELP = `viewport-evals ${VERSION}: trajectory tests for AI agents
@@ -22,10 +24,12 @@ Commands:
   run [globs...]       run cases (records what is missing locally, replays everything in CI)
   validate [globs...]  check case files without running them
   show <fixture>       print a recorded run as a tree
-  schema [name]        print a JSON Schema (case, fixture, report, verdict); --project for your agents and plugins
+  schema [name]        print a JSON Schema (case, verdict, run, world, ...); --project for your agents and plugins
   init                 create a config, an example case and a CI workflow
   import <file>        turn a trajectory or OTLP JSON trace into a fixture (--case <id>)
   migrate [globs...]   upgrade pre-v1 cases and fixtures
+  ui [dir]             serve the results directory to the viewer on 127.0.0.1:7073
+  results reindex      rebuild the results directory's indexes
 
 Run \`viewport-evals <command> --help\` for options. Docs: https://docs.getviewport.com/evals
 `;
@@ -40,6 +44,8 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   init: initCommand,
   import: importCommand,
   migrate: migrateCommand,
+  ui: uiCommand,
+  results: resultsCommand,
   conformance: conformanceCommand,
 };
 

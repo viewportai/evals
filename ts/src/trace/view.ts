@@ -13,6 +13,7 @@ import {
   type ModelCallEvent,
   type SkillLoadEvent,
   SpecError,
+  type SpecIssue,
   type ToolCallEvent,
   type Trajectory,
 } from "@viewportai/core";
@@ -20,9 +21,22 @@ import type { Expect } from "../case/types.js";
 import { expectIssues } from "../case/validate.js";
 import { ViewportEvalsError } from "../errors.js";
 import { type AssertionResult, type EvalContext, evaluate } from "../expect/evaluate.js";
+import { assertInvariants, findViolations } from "../invariants/evaluate.js";
+import { invariantList, resolveExpectInvariants } from "../invariants/load.js";
+import type { Invariant, Violation } from "../invariants/types.js";
 import { msg } from "../messages.js";
 import { DEFAULT_PRICES, type PriceTable, trajectoryCost } from "../pricing.js";
-import { eventsOf, latencyMs, loadedSkills, modelCalls, tokenTotals, toolCalls, within } from "../trajectory.js";
+import {
+  approvalRequests,
+  eventsOf,
+  gatedEvents,
+  latencyMs,
+  loadedSkills,
+  modelCalls,
+  tokenTotals,
+  toolCalls,
+  within,
+} from "../trajectory.js";
 
 /** Aggregate usage. `cost_usd` throws `evals.unpriced_model` rather than return a wrong number. */
 export interface TraceUsage {
@@ -99,8 +113,13 @@ export class Trace<T = unknown> {
   get modelCalls(): ModelCallEvent[] {
     return modelCalls(this.#t);
   }
+  /** Human approvals (`decision: ask`), once per approval, each as its latest event. */
   get approvals(): ApprovalEvent[] {
-    return eventsOf(this.#t, "approval");
+    return approvalRequests(this.#t).map((r) => r.event);
+  }
+  /** Every policy outcome: each approval event (`allow`, `ask` and `deny` alike). */
+  get gated(): ApprovalEvent[] {
+    return gatedEvents(this.#t);
   }
   /** Skills that actually loaded. */
   get skills(): SkillLoadEvent[] {
@@ -151,10 +170,29 @@ export class Trace<T = unknown> {
   async meets(expect: Expect): Promise<Check> {
     const issues = expectIssues(expect);
     if (issues.length) throw new SpecError(issues, { code: "evals.case_invalid", subject: "expect" });
+    // `invariants: { file }` is relative to the working directory in code.
+    const resolved = { issues: [] as SpecIssue[], warnings: [] as SpecIssue[] };
+    const e = resolveExpectInvariants(expect as Record<string, unknown>, "expect", process.cwd(), resolved) as Expect;
+    if (resolved.issues.length) throw new SpecError(resolved.issues, { code: "evals.case_invalid", subject: "expect" });
+    expect = e;
     const ctx: EvalContext = { prices: this.#options.prices ?? DEFAULT_PRICES };
     if (this.#options.judge) ctx.judge = this.#options.judge;
     const assertions = await evaluate(expect, this.#t, ctx);
     return { passed: assertions.every((a) => a.passed), assertions, message: explain(assertions) };
+  }
+
+  /**
+   * Check invariants (one, or a list, e.g. from `loadInvariantsSync("policies/booking.yaml")`). Pure and sync: no
+   * judges. Throws `evals.invariant_invalid` for an invalid document.
+   */
+  upholds(invariants: Invariant | readonly Invariant[]): Check {
+    const assertions = assertInvariants(invariantList(invariants), this.#t);
+    return { passed: assertions.every((a) => a.passed), assertions, message: explain(assertions) };
+  }
+
+  /** Every violation of `invariants`, in invariant order then event order. Empty when all hold. */
+  violations(invariants: Invariant | readonly Invariant[]): Violation[] {
+    return findViolations(invariantList(invariants), this.#t);
   }
 
   /** The part of the trace produced under agent `name` (its descendant events, its last output and error). */

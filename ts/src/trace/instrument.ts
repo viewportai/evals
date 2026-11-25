@@ -5,6 +5,9 @@
  * silently, so installing Viewport Evals never requires any framework.
  */
 
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
 /** Slugs whose adapters install themselves when their framework is present. */
 export const AUTO_INSTRUMENT: readonly string[] = ["langgraph", "openai-agents", "ai-sdk"];
 
@@ -30,6 +33,27 @@ const registry = (): Registry => {
   return g[KEY];
 };
 
+/** The package whose presence means the user runs that framework. */
+const FRAMEWORKS: Readonly<Record<string, string>> = {
+  langgraph: "@langchain/core",
+  "openai-agents": "@openai/agents",
+  "ai-sdk": "ai",
+};
+
+function installed(pkg: string): boolean {
+  try {
+    createRequire(join(process.cwd(), "noop.js")).resolve(`${pkg}/package.json`);
+    return true;
+  } catch {
+    try {
+      createRequire(import.meta.url).resolve(`${pkg}/package.json`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 /** What to install: `"auto"` / `true` (default), `false` / `"none"`, or a list of slugs. */
 export type InstrumentOption = "auto" | "none" | boolean | readonly string[];
 
@@ -51,13 +75,20 @@ export async function instrument(
       const load = loaders[slug];
       done = (async () => {
         if (!load) return false;
+        const framework = FRAMEWORKS[slug];
+        if (framework !== undefined && !installed(framework)) return false; // nothing to capture, nothing to say
         try {
           const mod = await load();
           if (typeof mod.autoInstrument !== "function") return false;
           await mod.autoInstrument();
           return true;
-        } catch {
-          return false; // the framework is not installed, or the adapter is not built yet
+        } catch (err) {
+          // CR-EVALS-3: the framework is there but its adapter did not install, so this run would capture nothing.
+          process.emitWarning(
+            `viewport-evals: ${framework ?? slug} is installed but its capture adapter failed to install (${err instanceof Error ? err.message : String(err)}); this run will not capture ${slug} events`,
+            { code: "VIEWPORT_EVALS_INSTRUMENT" },
+          );
+          return false;
         }
       })();
       reg.set(slug, done);

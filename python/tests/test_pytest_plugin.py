@@ -79,3 +79,17 @@ def test_always_fails():
     r = run(project, "test_agent.py")
     r.assert_outcomes(passed=3, failed=1)
     r.stdout.fnmatch_lines(["*0/3 passed (need 3)*"])
+
+
+def test_clock_fixture(project: pytest.Pytester) -> None:
+    project.makepyfile(
+        test_clock_fixture="""
+from viewportai.evals import trace
+
+async def test_reminder(clock):
+    async with trace(clock=clock, fixture=False, allow_empty=True):
+        await clock.sleep(3 * 24 * 3600 * 1000)
+    assert clock.iso() == "2026-01-04T00:00:00.000Z"
+"""
+    )
+    run(project, "test_clock_fixture.py").assert_outcomes(passed=1)

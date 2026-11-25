@@ -1,0 +1,446 @@
+description: expect.invariants limit (max, by, per, sum); window boundaries are inclusive at both ends (now - per <= at <= now)
+vectors:
+  - name: limit by holds when each partition stays under max
+    expect:
+      invariants:
+        - { name: one charge per booking, each: { tool: charge_card }, limit: { max: 1, by: $.args.booking_id } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card, args: { booking_id: B1 } }
+          - { type: tool_call, tool_name: charge_card, args: { booking_id: B2 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 2"
+              name: invariants.one charge per booking
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - charge_card
+      status: pass
+      tags: []
+      total: 1
+
+  - name: limit by reports the first event past max and counts the rest
+    expect:
+      invariants:
+        - { name: one charge per booking, each: { tool: charge_card }, limit: { max: 1, by: $.args.booking_id } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge_card, args: { booking_id: B1 } }
+          - { type: tool_call, tool_name: charge_card, args: { booking_id: B2 } }
+          - { type: tool_call, tool_name: charge_card, turn: 2, args: { booking_id: B1 } }
+          - { type: tool_call, tool_name: charge_card, args: { booking_id: B1 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 3
+                violations: 2
+              message: events[3] (turn 2) charge_card({"booking_id":"B1"}) is number 2 for $.args.booking_id = "B1", over max 1; 2 violations in total
+              name: invariants.one charge per booking
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge_card
+              - charge_card
+              - charge_card
+              - charge_card
+      status: fail
+      tags: []
+      total: 1
+
+  - name: limit by on an object key compares by value
+    expect:
+      invariants:
+        - { name: one hold per seat, each: { tool: hold_seat }, limit: { max: 1, by: $.args.seat } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: hold_seat, args: { seat: { row: 3, col: A } } }
+          - { type: tool_call, tool_name: hold_seat, args: { seat: { col: A, row: 3 } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] hold_seat({"seat":{"col":"A","row":3}}) is number 2 for $.args.seat = {"col":"A","row":3}, over max 1
+              name: invariants.one hold per seat
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - hold_seat
+              - hold_seat
+      status: fail
+      tags: []
+      total: 1
+
+  - name: window start is inclusive (an event exactly per earlier counts)
+    expect:
+      invariants:
+        - { name: one send per hour, each: { tool: send }, limit: { max: 1, per: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T10:00:00.000Z" }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T11:00:00.000Z" }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] send() is number 2 in the last 1h, over max 1
+              name: invariants.one send per hour
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: fail
+      tags: []
+      total: 1
+
+  - name: one millisecond past the window does not count
+    expect:
+      invariants:
+        - { name: one send per hour, each: { tool: send }, limit: { max: 1, per: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T10:00:00.000Z" }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T11:00:00.001Z" }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 2"
+              name: invariants.one send per hour
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: pass
+      tags: []
+      total: 1
+
+  - name: window end is inclusive (same millisecond counts), offsets and fractions normalize
+    expect:
+      invariants:
+        - { name: one send per hour, each: { tool: send }, limit: { max: 1, per: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T10:00:00.0009Z" }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T05:00:00-05:00" }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] send() is number 2 in the last 1h, over max 1
+              name: invariants.one send per hour
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: fail
+      tags: []
+      total: 1
+
+  - name: per needs started_at on the guarded event; an earlier event without one counts (fail closed)
+    expect:
+      invariants:
+        - { name: one send per day, each: { tool: send }, limit: { max: 1, per: 24h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T10:00:00Z" }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 2
+              message: events[1] send() has no started_at, which limit.per needs (fail closed); 2 violations in total
+              name: invariants.one send per day
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: fail
+      tags: []
+      total: 1
+
+  - name: limit sum adds up a path per partition
+    expect:
+      invariants:
+        - { name: refund budget, each: { tool: refund }, limit: { max: 100, sum: $.args.amount, by: $.args.customer, per: 7d } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: refund, started_at: "2026-11-20T00:00:00Z", args: { customer: c1, amount: 60 } }
+          - { type: tool_call, tool_name: refund, started_at: "2026-11-21T00:00:00Z", args: { customer: c2, amount: 90 } }
+          - { type: tool_call, tool_name: refund, started_at: "2026-11-22T00:00:00Z", args: { customer: c1, amount: 40.5 } }
+          - { type: tool_call, tool_name: refund, started_at: "2026-11-28T00:00:00Z", args: { customer: c1, amount: 0.25 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 3
+                violations: 1
+              message: events[3] refund({"amount":40.5,"customer":"c1"}) brings the sum of $.args.amount to 100.5 for $.args.customer = "c1" in the last 7d, over max 100
+              name: invariants.refund budget
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - refund
+              - refund
+              - refund
+              - refund
+      status: fail
+      tags: []
+      total: 1
+
+  - name: limit sum holds at exactly max
+    expect:
+      invariants:
+        - { name: refund budget, each: { tool: refund }, limit: { max: 100.5, sum: $.args.amount } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: refund, args: { amount: 60 } }
+          - { type: tool_call, tool_name: refund, args: { amount: 40.5 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 2"
+              name: invariants.refund budget
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - refund
+              - refund
+      status: pass
+      tags: []
+      total: 1
+
+  - name: a non-numeric or missing sum and a missing by are violations (fail closed)
+    expect:
+      invariants:
+        - { name: refund budget, each: { tool: refund }, limit: { max: 100, sum: $.args.amount } }
+        - { name: one refund per customer, each: { tool: refund }, limit: { max: 1, by: $.args.customer } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: refund, args: { amount: "60", customer: c1 } }
+          - { type: tool_call, tool_name: refund, args: { amount: -1, customer: c2 } }
+          - { type: tool_call, tool_name: refund, args: {} }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 3
+              message: 'events[1] refund({"amount":"60","customer":"c1"}): $.args.amount is "60", not a number >= 0 (fail closed); 3 violations in total'
+              name: invariants.refund budget
+              passed: false
+            - actual:
+                first_violation: 3
+                violations: 1
+              message: "events[3] refund({}): $.args.customer resolves nothing on the guarded event (fail closed)"
+              name: invariants.one refund per customer
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - refund
+              - refund
+              - refund
+      status: fail
+      tags: []
+      total: 1
+
+  - name: limit max 0 forbids every guarded event; ok false counts only failures
+    expect:
+      invariants:
+        - { name: no failed payments, each: { tool: pay, ok: false }, limit: { max: 0 } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: pay }
+          - { type: tool_call, tool_name: pay, error: { type: Declined, message: card declined } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] pay() is number 1, over max 0
+              name: invariants.no failed payments
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - pay
+              - pay
+      status: fail
+      tags: []
+      total: 1
+
+  - name: a single fail-closed violation reads without a summary
+    expect:
+      invariants:
+        - { name: refund budget, each: { tool: refund }, limit: { max: 100, sum: $.args.amount } }
+        - { name: one refund per day, each: { tool: refund }, limit: { max: 1, per: 24h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: refund, args: { amount: null } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 1
+                violations: 1
+              message: 'events[1] refund({"amount":null}): $.args.amount is null, not a number >= 0 (fail closed)'
+              name: invariants.refund budget
+              passed: false
+            - actual:
+                first_violation: 1
+                violations: 1
+              message: events[1] refund({"amount":null}) has no started_at, which limit.per needs (fail closed)
+              name: invariants.one refund per day
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - refund
+      status: fail
+      tags: []
+      total: 1

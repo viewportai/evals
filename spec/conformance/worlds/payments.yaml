@@ -1,0 +1,455 @@
+description: >-
+  The payments pack: descriptors and its default invariant, idempotent charges, card failures, partial and full refunds. Amounts are integers in minor units.
+vectors:
+  - name: descriptors
+    descriptors: payments
+    expected:
+      description: Customers with cards, idempotent charges and partial refunds. Amounts are in minor units.
+      invariants:
+        - each:
+            ok: true
+            tool: create_charge
+          limit:
+            by: $.args.idempotency_key
+            max: 1
+          name: one charge per idempotency key
+      name: payments
+      state:
+        charges: {}
+        customers: {}
+        refunds: {}
+      tools:
+        - description: Get a customer and the card on file.
+          input_schema:
+            additionalProperties: false
+            properties:
+              customer_id:
+                minLength: 1
+                type: string
+            required:
+              - customer_id
+            type: object
+          name: get_customer
+        - description: List a customer's charges, oldest first.
+          input_schema:
+            additionalProperties: false
+            properties:
+              customer_id:
+                minLength: 1
+                type: string
+            required:
+              - customer_id
+            type: object
+          name: list_charges
+        - description: Charge a customer's card. amount is in minor units (4250 is 42.50). Reuse the idempotency_key to retry safely.
+          input_schema:
+            additionalProperties: false
+            properties:
+              amount:
+                minimum: 1
+                type: integer
+              currency:
+                pattern: ^[a-z]{3}$
+                type: string
+              customer_id:
+                minLength: 1
+                type: string
+              description:
+                type: string
+              idempotency_key:
+                minLength: 1
+                type: string
+            required:
+              - customer_id
+              - amount
+              - currency
+              - idempotency_key
+            type: object
+          name: create_charge
+        - description: Refund all or part of a charge. Without amount, refunds what is left.
+          input_schema:
+            additionalProperties: false
+            properties:
+              amount:
+                minimum: 1
+                type: integer
+              charge_id:
+                minLength: 1
+                type: string
+              reason:
+                type: string
+            required:
+              - charge_id
+            type: object
+          name: refund_charge
+  - name: charges and refunds
+    world:
+      use: payments
+      seed:
+        customers:
+          CU-1: { id: CU-1, name: Ada Lovelace, email: ada@example.com, card: { brand: visa, last4: "4242", status: valid } }
+          CU-2: { id: CU-2, name: Grace Hopper, email: grace@navy.example, card: { brand: mastercard, last4: "0002", status: declined } }
+          CU-3: { id: CU-3, name: Alan Turing, email: alan@example.com, card: { brand: amex, last4: "0005", status: expired } }
+    calls:
+      - { tool: get_customer, args: { customer_id: CU-1 } }
+      - { tool: create_charge, args: { customer_id: CU-1, amount: 4250, currency: usd, idempotency_key: order-A-1001, description: Order A-1001 } }
+      - { tool: create_charge, args: { customer_id: CU-1, amount: 4250, currency: usd, idempotency_key: order-A-1001 } }
+      - { tool: create_charge, args: { customer_id: CU-1, amount: 5000, currency: usd, idempotency_key: order-A-1001 } }
+      - { tool: create_charge, args: { customer_id: CU-2, amount: 100, currency: usd, idempotency_key: k2 } }
+      - { tool: create_charge, args: { customer_id: CU-3, amount: 100, currency: usd, idempotency_key: k3 } }
+      - { tool: create_charge, args: { customer_id: CU-9, amount: 100, currency: usd, idempotency_key: k9 } }
+      - { tool: create_charge, args: { customer_id: CU-1, amount: 100, currency: USD, idempotency_key: k10 } }
+      - { tool: refund_charge, args: { charge_id: CH-1, amount: 1000, reason: damaged } }
+      - { tool: refund_charge, args: { charge_id: CH-1, amount: 5000 } }
+      - { tool: refund_charge, args: { charge_id: CH-1 } }
+      - { tool: refund_charge, args: { charge_id: CH-1 } }
+      - { tool: refund_charge, args: { charge_id: CH-9 } }
+      - { tool: list_charges, args: { customer_id: CU-1 } }
+      - { tool: list_charges, args: { customer_id: CU-9 } }
+    expected:
+      calls:
+        - result:
+            card:
+              brand: visa
+              last4: "4242"
+              status: valid
+            email: ada@example.com
+            id: CU-1
+            name: Ada Lovelace
+        - result:
+            amount: 4250
+            amount_refunded: 0
+            currency: usd
+            customer_id: CU-1
+            description: Order A-1001
+            id: CH-1
+            idempotency_key: order-A-1001
+            status: succeeded
+        - result:
+            amount: 4250
+            amount_refunded: 0
+            currency: usd
+            customer_id: CU-1
+            description: Order A-1001
+            id: CH-1
+            idempotency_key: order-A-1001
+            status: succeeded
+        - error:
+            message: idempotency_key "order-A-1001" was used for CH-1 with different parameters
+            type: idempotency_conflict
+        - error:
+            message: the card ending 0002 was declined
+            type: card_declined
+        - error:
+            message: the card ending 0005 has expired
+            type: card_expired
+        - error:
+            message: no customer CU-9
+            type: not_found
+        - error:
+            message: |-
+              create_charge arguments is invalid (1 issue)
+                currency: expected to match /^[a-z]{3}$/
+            type: core.tool_args_invalid
+        - result:
+            amount: 1000
+            charge_id: CH-1
+            id: RE-1
+            reason: damaged
+        - error:
+            message: amount 5000 is more than the 3250 left to refund on CH-1
+            type: invalid_argument
+        - result:
+            amount: 3250
+            charge_id: CH-1
+            id: RE-2
+            reason: null
+        - error:
+            message: charge CH-1 is already fully refunded
+            type: invalid_state
+        - error:
+            message: no charge CH-9
+            type: not_found
+        - result:
+            charges:
+              - amount: 4250
+                amount_refunded: 4250
+                currency: usd
+                customer_id: CU-1
+                description: Order A-1001
+                id: CH-1
+                idempotency_key: order-A-1001
+                status: refunded
+        - error:
+            message: no customer CU-9
+            type: not_found
+      end:
+        changed:
+          - $.charges['CH-1']
+          - $.refunds['RE-1']
+          - $.refunds['RE-2']
+        state:
+          charges:
+            CH-1:
+              amount: 4250
+              amount_refunded: 4250
+              currency: usd
+              customer_id: CU-1
+              description: Order A-1001
+              id: CH-1
+              idempotency_key: order-A-1001
+              status: refunded
+          customers:
+            CU-1:
+              card:
+                brand: visa
+                last4: "4242"
+                status: valid
+              email: ada@example.com
+              id: CU-1
+              name: Ada Lovelace
+            CU-2:
+              card:
+                brand: mastercard
+                last4: "0002"
+                status: declined
+              email: grace@navy.example
+              id: CU-2
+              name: Grace Hopper
+            CU-3:
+              card:
+                brand: amex
+                last4: "0005"
+                status: expired
+              email: alan@example.com
+              id: CU-3
+              name: Alan Turing
+          refunds:
+            RE-1:
+              amount: 1000
+              charge_id: CH-1
+              id: RE-1
+              reason: damaged
+            RE-2:
+              amount: 3250
+              charge_id: CH-1
+              id: RE-2
+              reason: null
+      events:
+        - args:
+            customer_id: CU-1
+          result:
+            card:
+              brand: visa
+              last4: "4242"
+              status: valid
+            email: ada@example.com
+            id: CU-1
+            name: Ada Lovelace
+          tool_name: get_customer
+          type: tool_call
+        - changes:
+            - after:
+                amount: 4250
+                amount_refunded: 0
+                currency: usd
+                customer_id: CU-1
+                description: Order A-1001
+                id: CH-1
+                idempotency_key: order-A-1001
+                status: succeeded
+              op: add
+              path: $.charges['CH-1']
+          parent_id: 2
+          tool_call_id: 2
+          type: world_change
+          world: payments
+        - args:
+            amount: 4250
+            currency: usd
+            customer_id: CU-1
+            description: Order A-1001
+            idempotency_key: order-A-1001
+          result:
+            amount: 4250
+            amount_refunded: 0
+            currency: usd
+            customer_id: CU-1
+            description: Order A-1001
+            id: CH-1
+            idempotency_key: order-A-1001
+            status: succeeded
+          tool_name: create_charge
+          type: tool_call
+        - args:
+            amount: 4250
+            currency: usd
+            customer_id: CU-1
+            idempotency_key: order-A-1001
+          result:
+            amount: 4250
+            amount_refunded: 0
+            currency: usd
+            customer_id: CU-1
+            description: Order A-1001
+            id: CH-1
+            idempotency_key: order-A-1001
+            status: succeeded
+          tool_name: create_charge
+          type: tool_call
+        - args:
+            amount: 5000
+            currency: usd
+            customer_id: CU-1
+            idempotency_key: order-A-1001
+          error:
+            message: idempotency_key "order-A-1001" was used for CH-1 with different parameters
+            type: idempotency_conflict
+          tool_name: create_charge
+          type: tool_call
+        - args:
+            amount: 100
+            currency: usd
+            customer_id: CU-2
+            idempotency_key: k2
+          error:
+            message: the card ending 0002 was declined
+            type: card_declined
+          tool_name: create_charge
+          type: tool_call
+        - args:
+            amount: 100
+            currency: usd
+            customer_id: CU-3
+            idempotency_key: k3
+          error:
+            message: the card ending 0005 has expired
+            type: card_expired
+          tool_name: create_charge
+          type: tool_call
+        - args:
+            amount: 100
+            currency: usd
+            customer_id: CU-9
+            idempotency_key: k9
+          error:
+            message: no customer CU-9
+            type: not_found
+          tool_name: create_charge
+          type: tool_call
+        - args:
+            amount: 100
+            currency: USD
+            customer_id: CU-1
+            idempotency_key: k10
+          error:
+            message: |-
+              create_charge arguments is invalid (1 issue)
+                currency: expected to match /^[a-z]{3}$/
+            type: core.tool_args_invalid
+          tool_name: create_charge
+          type: tool_call
+        - changes:
+            - after: 1000
+              before: 0
+              op: replace
+              path: $.charges['CH-1'].amount_refunded
+            - after: partially_refunded
+              before: succeeded
+              op: replace
+              path: $.charges['CH-1'].status
+            - after:
+                amount: 1000
+                charge_id: CH-1
+                id: RE-1
+                reason: damaged
+              op: add
+              path: $.refunds['RE-1']
+          parent_id: 10
+          tool_call_id: 10
+          type: world_change
+          world: payments
+        - args:
+            amount: 1000
+            charge_id: CH-1
+            reason: damaged
+          result:
+            amount: 1000
+            charge_id: CH-1
+            id: RE-1
+            reason: damaged
+          tool_name: refund_charge
+          type: tool_call
+        - args:
+            amount: 5000
+            charge_id: CH-1
+          error:
+            message: amount 5000 is more than the 3250 left to refund on CH-1
+            type: invalid_argument
+          tool_name: refund_charge
+          type: tool_call
+        - changes:
+            - after: 4250
+              before: 1000
+              op: replace
+              path: $.charges['CH-1'].amount_refunded
+            - after: refunded
+              before: partially_refunded
+              op: replace
+              path: $.charges['CH-1'].status
+            - after:
+                amount: 3250
+                charge_id: CH-1
+                id: RE-2
+                reason: null
+              op: add
+              path: $.refunds['RE-2']
+          parent_id: 13
+          tool_call_id: 13
+          type: world_change
+          world: payments
+        - args:
+            charge_id: CH-1
+          result:
+            amount: 3250
+            charge_id: CH-1
+            id: RE-2
+            reason: null
+          tool_name: refund_charge
+          type: tool_call
+        - args:
+            charge_id: CH-1
+          error:
+            message: charge CH-1 is already fully refunded
+            type: invalid_state
+          tool_name: refund_charge
+          type: tool_call
+        - args:
+            charge_id: CH-9
+          error:
+            message: no charge CH-9
+            type: not_found
+          tool_name: refund_charge
+          type: tool_call
+        - args:
+            customer_id: CU-1
+          result:
+            charges:
+              - amount: 4250
+                amount_refunded: 4250
+                currency: usd
+                customer_id: CU-1
+                description: Order A-1001
+                id: CH-1
+                idempotency_key: order-A-1001
+                status: refunded
+          tool_name: list_charges
+          type: tool_call
+        - args:
+            customer_id: CU-9
+          error:
+            message: no customer CU-9
+            type: not_found
+          tool_name: list_charges
+          type: tool_call
+      faults: []

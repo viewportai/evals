@@ -1,0 +1,25 @@
+input: x
+expect:
+  invariants:
+    - name: two operators
+      each: { tool: a }
+      after: { tool: b }
+      never: { tool: c }
+    - each: { tool: a }
+      limit: { max: 1 }
+      same: $.call_id
+    - name: never with each
+      each: { tool: a }
+      never: { tool: b }
+    - name: after without each
+      after: { tool: b }
+    - name: ok on an approval
+      each: { tool: a }
+      after: { approval: { status: approved }, ok: true }
+    - name: no selector kind
+      each: { args: { to: x } }
+      after: { tool: b, event: c }
+    - name: no judges in invariants
+      never: { tool: a, args: { body: { judge: { rubric: polite } } } }
+    - name: not an object
+      never: send

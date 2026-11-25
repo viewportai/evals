@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import inspect
 import math
 import os
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict, TypeVar, cast
 
 from viewportai.core import (
     SYSTEM_CLOCK,
@@ -42,7 +43,7 @@ from viewportai.core import (
 )
 from viewportai.core._sink import coerce_event  # pyright: ignore[reportPrivateUsage]
 
-from .._config import MODES, CaseInput, EvalsConfig, Mode, resolve_agent, wants_prompt
+from .._config import MODES, CaseInput, EvalsConfig, Mode, resolve_agent, resolve_world, wants_prompt
 from .._dedupe import dedupe_events
 from .._errors import ViewportEvalsError
 from .._expect.evaluate import EvalContext, aevaluate, reads_trajectory
@@ -56,13 +57,17 @@ from .._fixture import (
     staleness,
 )
 from .._generated import VERSION
+from .._invariants.load import union_invariants
 from .._messages import msg
 from .._pricing import trajectory_cost
 from .._replay import ReplaySession, replay_scope
 from .._trajectory import latency_ms, model_calls, token_totals, tool_names
+from .._world import rebuild_state
+from ..clock import SimulatedClock
 
 if TYPE_CHECKING:
     from .._case.load import LoadedCase
+    from .._world import World, WorldInstance
 
 Status = Literal["pass", "fail", "error", "skip", "xfail", "xpass"]
 STATUSES: tuple[Status, ...] = ("pass", "fail", "error", "skip", "xfail", "xpass")
@@ -151,6 +156,36 @@ async def _call(agent: Callable[..., Any], arg: object, *, threaded: bool) -> An
     return await r if inspect.isawaitable(r) else r
 
 
+@dataclass(frozen=True, slots=True)
+class DeclaredWorld:
+    """A world a case declares: the registered world and the seed for its instances."""
+
+    world: World
+    seed: Mapping[str, Any] | None
+
+    def initial(self) -> dict[str, Any]:
+        return self.world.initial_state(self.seed)
+
+
+def declared_worlds(c: Mapping[str, Any], config: EvalsConfig) -> dict[str, DeclaredWorld]:
+    """``world:`` of a case, resolved against the config and the packs. Raises ``evals.world_not_found``."""
+    out: dict[str, DeclaredWorld] = {}
+    decls: Mapping[str, Mapping[str, Any]] = c.get("world") or {}
+    for name, d in sorted(decls.items()):
+        out[name] = DeclaredWorld(resolve_world(d.get("use", name), config), d.get("seed"))
+    return out
+
+
+def with_world_invariants(expect: Mapping[str, Any] | None, worlds: Mapping[str, DeclaredWorld]) -> Any:
+    """The case's expectations plus the invariants its worlds ship (unioned, like suite invariants)."""
+    shipped = [dict(i) for d in worlds.values() for i in d.world.invariants]
+    if not shipped:
+        return expect
+    own: object = (expect or {}).get("invariants")
+    mine = cast("list[dict[str, Any]]", own) if isinstance(own, list) else []
+    return {**(expect or {}), "invariants": union_invariants(shipped, mine)}
+
+
 async def run_agent_once(
     c: Mapping[str, Any],
     agent: Callable[..., Any],
@@ -158,14 +193,27 @@ async def run_agent_once(
     timeout_ms: int | None = None,
     clock: Clock | None = None,
     ids: IdGenerator | None = None,
+    worlds: Mapping[str, DeclaredWorld] | None = None,
+    on_start: Callable[[TrajectoryHeader], None] | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Run the agent once across every turn of the case, capturing events. Never raises for agent errors."""
+    """Run the agent once across every turn of the case, capturing events. Never raises for agent errors. Every
+    call gets fresh instances of ``worlds``, shared by the turns of this run. ``on_start`` gets the trajectory header
+    before the agent runs; ``on_event`` gets every event as the recorder keeps it (with its id), as JSON data."""
     history, turns, context = _turns_of(c)
+    instances: dict[str, WorldInstance] = {
+        name: d.world.create(d.seed, name=name) for name, d in (worlds or {}).items()
+    }
     recorder = TrajectoryRecorder(input=c["input"], clock=clock, ids=ids)
+    if on_start is not None:
+        head = cast("dict[str, Any]", to_json_value(recorder.finish()))
+        on_start({k: head[k] for k in ("$schema", "id", "started_at", "input") if k in head})
     turn = 0
 
     def sink(e: Event) -> None:
         recorder.emit(e if "turn" in e.model_fields_set else e.model_copy(update={"turn": turn}))
+        if on_event is not None:
+            on_event(cast("dict[str, Any]", to_json_value(recorder.events[-1])))
 
     messages = list(history)
     session: dict[str, Any] = {}
@@ -183,7 +231,9 @@ async def run_agent_once(
             last_user = next((m for m in reversed(messages) if m["role"] == "user"), None)
             prompt = last_user["content"] if last_user else ""
             arg: object = (
-                prompt if prompt_only else CaseInput(prompt, list(messages), context, session, case_id=c["id"], turn=i)
+                prompt
+                if prompt_only
+                else CaseInput(prompt, list(messages), context, session, case_id=c["id"], turn=i, worlds=instances)
             )
             with with_sink(sink):
                 r = await _call(agent, arg, threaded=timeout_ms is not None)
@@ -202,7 +252,9 @@ async def run_agent_once(
         if timeout_ms is None:
             await work()
         else:
-            await _with_deadline(work(), timeout_ms, clock)
+            # In simulated runs the clock jumps; timeout_ms is a real-time safety net, so it stays on wall time.
+            wall = SYSTEM_CLOCK if isinstance(clock, SimulatedClock) else clock
+            await _with_deadline(work(), timeout_ms, wall)
     except Exception as err:
         error = err
     t = recorder.finish(output=output, error=error) if error is not None else recorder.finish(output=output)
@@ -261,6 +313,28 @@ def _cached_judge(
 # ---------------------------------------------------------------- one case
 
 
+TrajectoryHeader = dict[str, Any]
+"""What is known about a trajectory before its first event (``$schema``, ``id``, ``started_at``, ``input``): the first
+line of a ``*.trajectory.jsonl``."""
+
+
+class WorldStates(TypedDict):
+    """A declared world's state before and after one run."""
+
+    initial: Any
+    final: Any
+
+
+class RunObserver(Protocol):
+    """Live hooks for writers that stream a run as it happens (the results directory). Called synchronously and in
+    order, possibly from a worker thread (agents with ``timeout_ms`` run in one): ``attempt_start`` when an attempt
+    (1-based, the verdict's ``runs[attempt - 1]``) begins, again with the same number when a retry replaces it, then
+    ``event`` for every captured event of that attempt. Observers must not raise."""
+
+    def attempt_start(self, c: LoadedCase, attempt: int, header: TrajectoryHeader) -> None: ...
+    def event(self, c: LoadedCase, attempt: int, event: dict[str, Any]) -> None: ...
+
+
 @dataclass(slots=True)
 class RunOptions:
     config: EvalsConfig
@@ -273,6 +347,8 @@ class RunOptions:
     ids: IdGenerator | None = None
     on_case_start: Callable[[LoadedCase], None] | None = None
     on_case_done: Callable[[Verdict], None] | None = None
+    observer: RunObserver | None = None
+    """Streams attempts and events while cases run."""
     extra: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
@@ -331,11 +407,14 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
 
         judgments: dict[str, Any] = dict((fixture or {}).get("judgments") or {})
         may_judge = not ci and mode != "replay"
+        worlds = declared_worlds(c, config)
+        expect = with_world_invariants(c.get("expect"), worlds)
         ctx = EvalContext(
             prices=config.prices,
             judge=_cached_judge(config, judgments, may_judge),
             plugins=config.assertions,
             case=c,
+            worlds={name: d.initial() for name, d in worlds.items()} if worlds else None,
         )
         runs: list[dict[str, Any]] = []
         recorded_runs: list[dict[str, Any]] = []
@@ -350,7 +429,14 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             ):
                 return {"error": _err("evals.nothing_captured", msg("verdict.nothing_captured", {"hint": ""}))}
             t = {**t, "events": dedupe_events(t.get("events") or [])}  # stored fixtures may hold several layers
-            assertions = await aevaluate(c.get("expect"), t, ctx)
+            assertions = await aevaluate(expect, t, ctx)
+            on_worlds = getattr(opts.observer, "worlds", None) if worlds and ctx.worlds is not None else None
+            if on_worlds is not None and ctx.worlds is not None:
+                states: dict[str, WorldStates] = {}
+                for name, initial in ctx.worlds.items():
+                    ok, end = rebuild_state(initial, name, t)
+                    states[name] = {"initial": initial, "final": end if ok else None}
+                on_worlds(lc, len(runs) + 1, states)
             return {
                 "passed": all(a["passed"] for a in assertions),
                 "retries": retries,
@@ -382,6 +468,12 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                     passes += 1 if res["passed"] else 0
                     continue
                 retries = 0
+                attempt = len(runs) + 1
+                on_start: Callable[[TrajectoryHeader], None] | None = None
+                on_event: Callable[[dict[str, Any]], None] | None = None
+                if opts.observer is not None:
+                    on_start = functools.partial(opts.observer.attempt_start, lc, attempt)
+                    on_event = functools.partial(opts.observer.event, lc, attempt)
                 while True:
                     session = ReplaySession(
                         mode="replay"
@@ -396,7 +488,14 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                     )
                     async with replay_scope(session):
                         t = await run_agent_once(
-                            c, agent, timeout_ms=c.get("timeout_ms"), clock=opts.clock, ids=opts.ids
+                            c,
+                            agent,
+                            timeout_ms=c.get("timeout_ms"),
+                            clock=opts.clock,
+                            ids=opts.ids,
+                            worlds=worlds,
+                            on_start=on_start,
+                            on_event=on_event,
                         )
                     if session.misses:
                         return done(

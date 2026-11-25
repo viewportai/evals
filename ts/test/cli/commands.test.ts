@@ -88,6 +88,22 @@ describe("validate", () => {
     expect(b.out).toMatch(/x\.yaml:2:1 expectt: .*Did you mean "expect"\?\n1 issue\n$/);
     expect((await cli(["validate", "-h"], bad)).out).toMatch(/^Usage/);
   });
+
+  it("prints invariant warnings once without failing", async () => {
+    const dir = project({
+      "evals/policy.yaml": "rules: {}\ninvariants:\n  - { name: grant first, each: { tool: a }, after: { tool: b } }\n",
+      "evals/cases.yaml":
+        "cases:\n  - { id: c1, input: x, expect: { invariants: { file: policy.yaml } } }\n" +
+        "  - { id: c2, input: y, expect: { invariants: { file: policy.yaml } } }\n",
+    });
+    const r = await cli(["validate", "evals/cases.yaml"], dir);
+    expect(r.code).toBe(0);
+    const warnings = r.out.split("\n").filter((l) => l.startsWith("warning: "));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(
+      /policy\.yaml:3:5 invariants\[0\]: after has no same: one earlier event covers every later guarded event \(invariant\.uncorrelated\)$/,
+    );
+  });
 });
 
 describe("show", () => {

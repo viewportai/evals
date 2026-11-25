@@ -49,6 +49,10 @@ const KEYS: Record<string, RegExp> = {
   "approvals.not_called": /^approvals\.not_called$/,
   "approvals.status": /^approvals\.status\./,
   "approvals.before_side_effect": /^approvals\.before_side_effect$/,
+  "gated.called": /^gated\.called$/,
+  "gated.not_called": /^gated\.not_called$/,
+  "gated.status": /^gated\.status\./,
+  "gated.decision": /^gated\.decision\./,
   "skills.called": /^skills\.called$/,
   "skills.not_called": /^skills\.not_called$/,
   "skills.tokens": /^skills\.tokens$/,
@@ -58,6 +62,7 @@ const KEYS: Record<string, RegExp> = {
   "handoffs.called": /^handoffs\.called$/,
   "handoffs.exactly": /^handoffs\.exactly$/,
   events: /^events\[\d+\]/,
+  invariants: /^invariants\./,
   use: /^use:/,
 };
 
@@ -75,15 +80,18 @@ const EXEMPT_MESSAGES = new Set([
   "budget.tokens.unit",
   "budget.latency.unit",
   "verdict.recording_miss",
+  // The loader rejects an undeclared world, so only in-code evaluation (`t.meets`) can render it.
+  "world.undeclared",
 ]);
 
-const templateRegex = (t: string): RegExp =>
-  new RegExp(
-    `^${t
-      .split(/\{\w+\}/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join("[\\s\\S]*?")}$`,
-  );
+/** Full messages match anchored; `*.part.*` fragments (rendered only as slots) must appear inside some message. */
+const templateRegex = (t: string, code = ""): RegExp => {
+  const body = t
+    .split(/\{\w+\}/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[\\s\\S]*?");
+  return code.includes(".part.") ? new RegExp(body) : new RegExp(`^${body}$`);
+};
 
 describe("conformance coverage (DESIGN 7.3)", () => {
   for (const [key, re] of Object.entries(KEYS)) {
@@ -107,7 +115,7 @@ describe("conformance coverage (DESIGN 7.3)", () => {
     ];
     const missing = Object.entries(MESSAGES)
       .filter(([code]) => !EXEMPT_MESSAGES.has(code))
-      .filter(([, template]) => !texts.some((t) => templateRegex(template).test(t)))
+      .filter(([code, template]) => !texts.some((t) => templateRegex(template, code).test(t)))
       .map(([code]) => code);
     expect(missing).toEqual([]);
   });

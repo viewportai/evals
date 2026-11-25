@@ -1,0 +1,82 @@
+description: wake order, simultaneous timers, intermediate timers and window boundaries
+vectors:
+  - name: timers wake in due order
+    steps:
+      - sleep: { id: late, ms: 300 }
+      - sleep: { id: early, ms: 100 }
+      - sleep: { id: middle, ms: 200 }
+      - advance: 1s
+    expected: { wakes: [[early, '2026-01-01T00:00:00.100Z'], [middle, '2026-01-01T00:00:00.200Z'], [late, '2026-01-01T00:00:00.300Z']], now: '2026-01-01T00:00:01.000Z' }
+
+  - name: simultaneous timers wake in the order they were set
+    steps:
+      - sleep: { id: a, ms: 100 }
+      - sleep: { id: b, ms: 100 }
+      - sleep: { id: c, ms: 50 }
+      - sleep: { id: d, ms: 100 }
+      - advance: 100
+    expected: { wakes: [[c, '2026-01-01T00:00:00.050Z'], [a, '2026-01-01T00:00:00.100Z'], [b, '2026-01-01T00:00:00.100Z'], [d, '2026-01-01T00:00:00.100Z']], now: '2026-01-01T00:00:00.100Z' }
+
+  - name: a timer set by a woken task inside the window also fires (no jumping past intermediate timers)
+    steps:
+      - sleep: { id: first, ms: 100, then: { id: second, ms: 100, then: { id: third, ms: 100 } } }
+      - advance: 250
+      - mark: after-250
+    expected: { wakes: [[first, '2026-01-01T00:00:00.100Z'], [second, '2026-01-01T00:00:00.200Z'], [after-250, '2026-01-01T00:00:00.250Z']], now: '2026-01-01T00:00:00.250Z' }
+
+  - name: the window end is inclusive
+    steps:
+      - sleep: { id: due, ms: 1000 }
+      - advance: 1000
+    expected: { wakes: [[due, '2026-01-01T00:00:01.000Z']], now: '2026-01-01T00:00:01.000Z' }
+
+  - name: one millisecond short of due does not wake
+    steps:
+      - sleep: { id: due, ms: 1000 }
+      - advance: 999
+      - mark: still-waiting
+      - advance: 1
+    expected: { wakes: [[still-waiting, '2026-01-01T00:00:00.999Z'], [due, '2026-01-01T00:00:01.000Z']], now: '2026-01-01T00:00:01.000Z' }
+
+  - name: run_until an instant, then advance by a duration
+    start: 2026-11-25T09:00:00.000Z
+    steps:
+      - sleep: { id: reminder, ms: 259200000 }
+      - run_until: 2026-11-27T09:00:00.000Z
+      - mark: two-days
+      - advance: 1d
+    expected: { wakes: [[two-days, '2026-11-27T09:00:00.000Z'], [reminder, '2026-11-28T09:00:00.000Z']], now: '2026-11-28T09:00:00.000Z' }
+
+  - name: run_until the past does nothing
+    steps:
+      - advance: 1h
+      - run_until: 2026-01-01T00:00:00.000Z
+      - mark: unchanged
+    expected: { wakes: [[unchanged, '2026-01-01T01:00:00.000Z']], now: '2026-01-01T01:00:00.000Z' }
+
+  - name: a cancelled timer never wakes and does not move time when idle
+    steps:
+      - sleep: { id: kept, ms: 100 }
+      - sleep: { id: gone, ms: 50 }
+      - cancel: gone
+      - idle: true
+    expected: { wakes: [[kept, '2026-01-01T00:00:00.100Z']], now: '2026-01-01T00:00:00.100Z' }
+
+  - name: idle jumps from timer to timer until nothing waits
+    steps:
+      - sleep: { id: a, ms: 3d }
+      - sleep: { id: b, ms: 1h, then: { id: c, ms: 2h } }
+      - idle: true
+    expected: { wakes: [[b, '2026-01-01T01:00:00.000Z'], [c, '2026-01-01T03:00:00.000Z'], [a, '2026-01-04T00:00:00.000Z']], now: '2026-01-04T00:00:00.000Z' }
+
+  - name: idle stops a runaway interval at max_simulated
+    max_simulated: 1d
+    steps:
+      - sleep: { id: tick, ms: 12h, then: { id: tock, ms: 12h, then: { id: tick2, ms: 12h } } }
+      - idle: true
+    expected: { wakes: [[tick, '2026-01-01T12:00:00.000Z'], [tock, '2026-01-02T00:00:00.000Z']], error: evals.simulated_time_exceeded }
+
+  - name: advance with nothing waiting just moves time
+    steps:
+      - advance: 2d
+    expected: { wakes: [], now: '2026-01-03T00:00:00.000Z' }

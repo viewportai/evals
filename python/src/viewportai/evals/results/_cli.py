@@ -1,0 +1,137 @@
+"""``viewport-evals results reindex [dir]`` and ``viewport-evals ui [dir]``: same flags, output and exit codes as the
+TypeScript CLI."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import threading
+import webbrowser
+from typing import TYPE_CHECKING, NoReturn
+
+from ._indexes import reindex
+from ._server import DEFAULT_UI_PORT, ResultsServer
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ..cli import CliIo
+
+RESULTS_HELP = """Usage: viewport-evals results reindex [dir] [--config <path>]
+
+Rebuild the run, case and attempt indexes of a results directory from its run dirs (default: the config's
+results_dir, .viewport/evals/runs). Safe while other runs write: the runs index is rewritten under its lock.
+"""
+
+UI_HELP = f"""Usage: viewport-evals ui [dir] [options]
+
+Serve a results directory (default: the config's results_dir, .viewport/evals/runs) to the viewer at
+http://127.0.0.1:{DEFAULT_UI_PORT}/. Read-only and reachable from this machine only. Runs until ctrl+c.
+
+Options:
+  --port <n>        port (default {DEFAULT_UI_PORT}; 0 picks a free one)
+  --open            open the viewer in the browser
+  --bundle <dir>    serve this viewer build (a directory with index.html)
+  --config <path>   pyproject.toml with [tool.viewport.evals]
+"""
+
+
+class UsageError(Exception):
+    """Raised as the CLI's own UsageError by ``cli.py`` (kept local to avoid an import cycle)."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise UsageError(message)
+
+
+def results_dir_of(directory: str | None, config: str | None, io: CliIo) -> str:
+    """The results directory a command works on: the positional, else the config's."""
+    if directory is not None:
+        return os.path.abspath(os.path.join(io.cwd, directory))
+    from .._config import load_config  # noqa: PLC0415 - config (and the agents it imports) only when needed
+
+    cwd = os.path.dirname(os.path.join(io.cwd, config)) if config else io.cwd
+    return load_config(cwd=cwd, env=io.env).results_dir
+
+
+def _shown(path: str, cwd: str) -> str:
+    rel = os.path.relpath(path, cwd)
+    return "." if rel == "." else rel.replace(os.sep, "/")
+
+
+def results_command(args: Sequence[str], io: CliIo) -> int:
+    p = _Parser(prog="viewport-evals results", usage=RESULTS_HELP, add_help=False)
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("--config")
+    p.add_argument("positionals", nargs="*")
+    ns = p.parse_args(list(args))
+    if ns.help:
+        io.stdout.write(RESULTS_HELP)
+        return 0
+    action, *rest = ns.positionals or [None]
+    if action != "reindex":
+        raise UsageError(
+            "missing action; try: results reindex"
+            if action is None
+            else f'unknown action "{action}"; try: results reindex'
+        )
+    if len(rest) > 1:
+        raise UsageError(f'unexpected argument "{rest[1]}"')
+    target = results_dir_of(rest[0] if rest else None, ns.config, io)
+    r = reindex(target)
+    io.stdout.write(
+        f"reindexed {_shown(target, io.cwd)}: {r.runs} run{'' if r.runs == 1 else 's'}, "
+        f"{r.cases} case{'' if r.cases == 1 else 's'}\n"
+    )
+    return 0
+
+
+def ui_command(args: Sequence[str], io: CliIo, *, stop: threading.Event | None = None) -> int:
+    """Serve until ctrl+c, or until ``stop`` is set (tests and embedding hosts)."""
+    p = _Parser(prog="viewport-evals ui", usage=UI_HELP, add_help=False)
+    p.add_argument("-h", "--help", action="store_true")
+    p.add_argument("--port")
+    p.add_argument("--open", action="store_true")
+    p.add_argument("--bundle")
+    p.add_argument("--config")
+    p.add_argument("positionals", nargs="*")
+    ns = p.parse_args(list(args))
+    if ns.help:
+        io.stdout.write(UI_HELP)
+        return 0
+    if len(ns.positionals) > 1:
+        raise UsageError(f'unexpected argument "{ns.positionals[1]}"')
+    port = DEFAULT_UI_PORT
+    if ns.port is not None:
+        if not ns.port.isdigit() or int(ns.port) > 65535:
+            raise UsageError(f'--port must be 0 to 65535, got "{ns.port}"')
+        port = int(ns.port)
+    bundle: str | None = None
+    if ns.bundle is not None:
+        bundle = os.path.abspath(os.path.join(io.cwd, ns.bundle))
+        if not os.path.isfile(os.path.join(bundle, "index.html")):
+            raise UsageError(f"--bundle: no index.html in {bundle}")
+    directory = results_dir_of(ns.positionals[0] if ns.positionals else None, ns.config, io)
+    try:
+        server = ResultsServer(directory, port=port, bundle=bundle)
+    except OSError as err:
+        if err.errno in (48, 98, 10048):  # EADDRINUSE on macOS, Linux, Windows
+            raise UsageError(f"port {port} is in use; pass --port <n> (0 picks a free one)") from err
+        raise
+    io.stdout.write(
+        f"Viewport Evals results: {server.url}\nserving {_shown(directory, io.cwd)} (read-only, ctrl+c to stop)\n"
+    )
+    io.stdout.flush()
+    if ns.open:
+        webbrowser.open(server.url)
+    server.serve_in_thread()
+    stop = stop or threading.Event()
+    try:
+        while not stop.wait(0.2):
+            pass
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()
+    return 0

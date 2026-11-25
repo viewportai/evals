@@ -4,6 +4,7 @@
  */
 import {
   type AgentEvent,
+  type ApprovalEvent,
   eventsOf,
   modelCalls,
   type SkillLoadEvent,
@@ -90,3 +91,52 @@ export function tokenTotals(t: Trajectory): TokenTotals {
 
 /** Wall clock when recorded, else the sum of top-level event latencies (core's rule), else 0. */
 export const latencyMs = (t: Trajectory): number => summarize(t).latency_ms ?? 0;
+
+// ---------------------------------------------------------------- approvals and gated actions
+
+/** An approval event's status; a policy-only event carries just a decision (`allow` is `allowed`). */
+export function approvalStatus(a: { status?: string; decision?: string }): string {
+  if (typeof a.status === "string") return a.status;
+  return (
+    ({ allow: "allowed", deny: "denied", ask: "pending" } as Record<string, string>)[a.decision ?? ""] ?? "pending"
+  );
+}
+
+/** One human approval: its tool, its latest status and the event that carries it. */
+export interface ApprovalRequest {
+  tool_name: string;
+  /** The latest event's status (`pending` then `approved` reads `approved`). */
+  status: string;
+  /** Index of its first event in `trajectory.events`. */
+  index: number;
+  /** Its latest event. */
+  event: ApprovalEvent;
+}
+
+/**
+ * Human approvals: `decision: ask` events with a tool name, once per `approval_id` (an event without one counts on
+ * its own). HITL may emit `pending` at suspension and the terminal event later, both with the same `approval_id`.
+ */
+export function approvalRequests(t: Pick<Trajectory, "events">): ApprovalRequest[] {
+  const out: ApprovalRequest[] = [];
+  const byId = new Map<string, ApprovalRequest>();
+  t.events.forEach((e, index) => {
+    if (e.type !== "approval") return;
+    const a = e as ApprovalEvent;
+    if (a.decision !== "ask" || typeof a.tool_name !== "string") return;
+    const prev = typeof a.approval_id === "string" ? byId.get(a.approval_id) : undefined;
+    if (prev) {
+      prev.status = approvalStatus(a);
+      prev.event = a;
+      return;
+    }
+    const r: ApprovalRequest = { tool_name: a.tool_name, status: approvalStatus(a), index, event: a };
+    out.push(r);
+    if (typeof a.approval_id === "string") byId.set(a.approval_id, r);
+  });
+  return out;
+}
+
+/** Every policy outcome: each approval event with a tool name (`allow`, `ask` and `deny` alike). */
+export const gatedEvents = (t: Pick<Trajectory, "events">): ApprovalEvent[] =>
+  eventsOf(t, "approval").filter((a) => typeof a.tool_name === "string");

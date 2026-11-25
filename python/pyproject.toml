@@ -25,6 +25,7 @@ pydantic-ai = ["pydantic-ai-slim>=2.74"]
 anthropic = ["anthropic>=2.14"]
 openai = ["openai>=3.59"]
 otel = ["opentelemetry-api>=1.45", "opentelemetry-sdk>=1.45"]
+clock = ["time-machine>=2.16"]
 
 [project.scripts]
 viewport-evals = "viewportai.evals.cli:entrypoint"
@@ -56,6 +57,7 @@ dev = [
   "ruff>=0.8",
   "pyright>=1.1.390",
   "mypy>=1.13",
+  "dbos>=3.7",
 ]
 
 [tool.pytest.ini_options]

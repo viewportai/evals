@@ -1,0 +1,64 @@
+{
+  "issues": [
+    {
+      "code": "world_undeclared",
+      "column": 29,
+      "line": 4,
+      "message": "world \"inbox\" is not declared; add it under world:",
+      "path": "defaults.expect.world.inbox"
+    },
+    {
+      "code": "pattern",
+      "column": 19,
+      "line": 8,
+      "message": "use letters, digits, \"_\" and \"-\", starting with a letter",
+      "path": "cases[0].world[\"1st\"]"
+    },
+    {
+      "code": "unknown_key",
+      "column": 32,
+      "line": 8,
+      "message": "unknown key",
+      "path": "cases[0].world.inbox.seeds",
+      "suggestion": "seed"
+    },
+    {
+      "code": "unknown_key",
+      "column": 16,
+      "line": 11,
+      "message": "unknown key",
+      "path": "cases[0].expect.world.crm.changes",
+      "suggestion": "changed"
+    },
+    {
+      "code": "path_invalid",
+      "column": 40,
+      "line": 11,
+      "message": "invalid JSONPath \"refunds\" at position 0: must start with \"$\"",
+      "path": "cases[0].expect.world.crm.changed[0]",
+      "suggestion": "$.refunds"
+    },
+    {
+      "code": "path_invalid",
+      "column": 51,
+      "line": 11,
+      "message": "wildcards are not allowed here; list concrete paths",
+      "path": "cases[0].expect.world.crm.changed[1]"
+    },
+    {
+      "code": "path_invalid",
+      "column": 77,
+      "line": 11,
+      "message": "negative indexes are not allowed here",
+      "path": "cases[0].expect.world.crm.not_changed[0]"
+    },
+    {
+      "code": "world_undeclared",
+      "column": 14,
+      "line": 12,
+      "message": "world \"cmr\" is not declared; add it under world:",
+      "path": "cases[0].expect.world.cmr",
+      "suggestion": "crm"
+    }
+  ]
+}

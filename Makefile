@@ -37,6 +37,7 @@ test-py:
 
 conformance:
 	node scripts/conformance.mjs
+	node scripts/results-parity.mjs
 
 build: build-ts build-py pack-check wheel-check
 wheel-check:

@@ -1,0 +1,364 @@
+description: >-
+  Worlds in the runner: every run (and every retry) gets fresh instances, the turns of one run share them, agents reach them as input.worlds, a fault fails the run, an unknown world is an error, a pack's invariants apply, and world events are recorded. A step's `calls` run world tools through input.worlds (errors are swallowed, as a framework would hand them to the model) before its events and output.
+vectors:
+  - name: agents get the declared worlds and expect.world reads what they did
+    mode: live
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger, seed: { owner: ada } } }
+      expect:
+        output: done
+        world: { ledger: { state: { owner: ada, items: [ a, b ] }, changed: [ $.count, "$.items[0]", "$.items[1]" ] } }
+    agent:
+      - calls:
+          - { world: ledger, tool: append, args: { item: a } }
+          - { world: ledger, tool: append_then_fail, args: { item: z, code: refused } }
+          - { world: ledger, tool: append, args: { item: b } }
+        output: done
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+              - message: end state matches
+                name: world.ledger.state
+                passed: true
+              - actual:
+                  - $.count
+                  - $.items[0]
+                  - $.items[1]
+                expected:
+                  - $.count
+                  - $.items[0]
+                  - $.items[1]
+                message: changed exactly $.count, $.items[0], $.items[1]
+                name: world.ledger.changed
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append
+                - append_then_fail
+                - append
+        status: pass
+        tags: []
+        total: 1
+  - name: every run starts from a fresh instance
+    mode: live
+    case:
+      id: v
+      input: x
+      runs: 2
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { changed: [ $.count, "$.items[0]" ] } } }
+    agent:
+      - { calls: [ { world: ledger, tool: append, args: { item: a } } ], output: one }
+      - { calls: [ { world: ledger, tool: append, args: { item: b } } ], output: two }
+    expected:
+      calls: 2
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 2
+        required: 2
+        runs:
+          - assertions:
+              - actual:
+                  - $.count
+                  - $.items[0]
+                expected:
+                  - $.count
+                  - $.items[0]
+                message: changed exactly $.count, $.items[0]
+                name: world.ledger.changed
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append
+          - assertions:
+              - actual:
+                  - $.count
+                  - $.items[0]
+                expected:
+                  - $.count
+                  - $.items[0]
+                message: changed exactly $.count, $.items[0]
+                name: world.ledger.changed
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append
+        status: pass
+        tags: []
+        total: 2
+  - name: a retry starts from a fresh instance
+    mode: live
+    case:
+      id: v
+      input: x
+      retries: 1
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { state: { items: [ second ] } } } }
+    agent:
+      - { calls: [ { world: ledger, tool: append, args: { item: first } } ], crash: { type: RateLimitError, message: "429" } }
+      - { calls: [ { world: ledger, tool: append, args: { item: second } } ], output: ok }
+    expected:
+      calls: 2
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: end state matches
+                name: world.ledger.state
+                passed: true
+            passed: true
+            recorded: false
+            retries: 1
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append
+        status: pass
+        tags: []
+        total: 1
+  - name: the turns of one run share the instances
+    mode: live
+    case:
+      id: v
+      input: { turns: [ one, two ] }
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { state: { items: [ a, b ], count: 2 } } } }
+    agent:
+      - { calls: [ { world: ledger, tool: append, args: { item: a } } ], output: first }
+      - { calls: [ { world: ledger, tool: append, args: { item: b } } ], output: second }
+    expected:
+      calls: 2
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: end state matches
+                name: world.ledger.state
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append
+                - append
+        status: pass
+        tags: []
+        total: 1
+  - name: a fault fails the run even when the agent carries on
+    mode: live
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { output: fine, world: { ledger: { changed: [] } } }
+    agent:
+      - { calls: [ { world: ledger, tool: append_then_crash, args: { item: a } } ], output: fine }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+              - message: "append_then_crash raised Kaput: crashed on a; the call was rolled back. Raise WorldError for errors the model should see"
+                name: world.ledger.fault
+                passed: false
+              - actual: []
+                expected: []
+                message: changed exactly (none)
+                name: world.ledger.changed
+                passed: true
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append_then_crash
+        status: fail
+        tags: []
+        total: 1
+  - name: an unknown world is an error naming the registered ones
+    mode: live
+    case:
+      id: v
+      input: x
+      world: { shop: { use: payment } }
+      expect: { output: x }
+    agent: []
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.world_not_found
+          message: 'unknown world "payment"; registered: calendar, conformance/ledger, crm, inbox, payments. Did you mean "payments"?'
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: a pack's invariants apply to every case that declares it
+    mode: live
+    case:
+      id: v
+      input: x
+      world:
+        pay:
+          use: payments
+          seed: { customers: { CU-1: { id: CU-1, name: Ada, email: ada@example.com, card: { brand: visa, last4: "4242", status: valid } } } }
+      expect: { world: { pay: { changed: [ "$.charges['CH-1']" ] } } }
+    agent:
+      - calls:
+          - { world: pay, tool: create_charge, args: { customer_id: CU-1, amount: 4250, currency: usd, idempotency_key: order-1 } }
+          - { world: pay, tool: create_charge, args: { customer_id: CU-1, amount: 4250, currency: usd, idempotency_key: order-1 } }
+        output: charged twice
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  first_violation: 2
+                  violations: 1
+                message: events[2] (turn 0) create_charge({"amount":4250,"currency":"usd","customer_id":"CU-1","idempotency_key":"order...) is number 2 for $.args.idempotency_key = "order-1", over max 1
+                name: invariants.one charge per idempotency key
+                passed: false
+              - actual:
+                  - $.charges['CH-1']
+                expected:
+                  - $.charges['CH-1']
+                message: changed exactly $.charges['CH-1']
+                name: world.pay.changed
+                passed: true
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - create_charge
+                - create_charge
+        status: fail
+        tags: []
+        total: 1
+  - name: world events are recorded in the fixture
+    mode: record
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      expect: { world: { ledger: { changed: [ $.count, "$.items[0]" ] } } }
+    agent:
+      - { calls: [ { world: ledger, tool: append, args: { item: a } }, { world: ledger, tool: append_then_crash, args: { item: b } } ], events: [ { type: model_call, model: m } ], output: ok }
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - error: null
+            events:
+              - world_change
+              - tool_call
+              - world_fault
+              - tool_call
+              - model_call
+            output: ok
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - message: "append_then_crash raised Kaput: crashed on b; the call was rolled back. Raise WorldError for errors the model should see"
+                name: world.ledger.fault
+                passed: false
+              - actual:
+                  - $.count
+                  - $.items[0]
+                expected:
+                  - $.count
+                  - $.items[0]
+                message: changed exactly $.count, $.items[0]
+                name: world.ledger.changed
+                passed: true
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - append
+                - append_then_crash
+        status: fail
+        tags: []
+        total: 1

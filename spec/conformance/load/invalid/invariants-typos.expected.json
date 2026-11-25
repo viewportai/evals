@@ -1,0 +1,58 @@
+{
+  "issues": [
+    {
+      "code": "unknown_key",
+      "column": 3,
+      "line": 3,
+      "message": "unknown key",
+      "path": "expect.invariant",
+      "suggestion": "invariants"
+    },
+    {
+      "code": "operator_missing",
+      "column": 7,
+      "line": 7,
+      "message": "an invariant has exactly one of after, not_after, followed_by, limit, never",
+      "path": "expect.invariants[0]"
+    },
+    {
+      "code": "unknown_key",
+      "column": 7,
+      "line": 9,
+      "message": "unknown key; expected one of name, each, after, not_after, followed_by, limit, never, same, scope, effect",
+      "path": "expect.invariants[0].before"
+    },
+    {
+      "code": "unknown_key",
+      "column": 28,
+      "line": 11,
+      "message": "a tool selector has tool, args and ok",
+      "path": "expect.invariants[1].never.arg",
+      "suggestion": "args"
+    },
+    {
+      "code": "enum",
+      "column": 36,
+      "line": 14,
+      "message": "unknown status \"aproved\"; expected allowed, approved, denied, expired, cancelled",
+      "path": "expect.invariants[2].after.approval.status",
+      "suggestion": "approved"
+    },
+    {
+      "code": "unknown_key",
+      "column": 45,
+      "line": 14,
+      "message": "expected tool or status",
+      "path": "expect.invariants[2].after.approval.tol",
+      "suggestion": "tool"
+    },
+    {
+      "code": "unknown_key",
+      "column": 24,
+      "line": 18,
+      "message": "expected max, by, per or sum",
+      "path": "expect.invariants[3].limit.perr",
+      "suggestion": "per"
+    }
+  ]
+}
