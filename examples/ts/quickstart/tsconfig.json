@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "target": "ES2023", "module": "NodeNext", "strict": true, "noEmit": true, "skipLibCheck": true },
+  "include": ["src", "test", "viewport.config.ts", "vitest.config.ts"]
+}

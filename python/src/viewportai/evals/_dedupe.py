@@ -94,3 +94,33 @@ def dedupe_model_calls(events: Sequence[Ev]) -> list[Ev]:
         replace[twin] = _fill_usage(current(twin), e)
         drop.add(i)
     return [replace.get(i, e) for i, e in enumerate(events) if i not in drop]
+
+
+def dedupe_tool_calls(events: Sequence[Ev]) -> list[Ev]:
+    """Tool calls sharing a provider ``call_id`` from different sources: the higher-level event is kept and takes
+    any field it lacks from the other."""
+    by_id: dict[str, list[int]] = {}
+    for i, e in enumerate(events):
+        cid = e.get("call_id") if e.get("type") == "tool_call" else None
+        if isinstance(cid, str):
+            by_id.setdefault(cid, []).append(i)
+    drop: set[int] = set()
+    replace: dict[int, Ev] = {}
+    for group in by_id.values():
+        if len(group) < 2 or len({source_of(events[i]) for i in group}) < 2:
+            continue
+        winner = group[0]
+        for i in group[1:]:
+            if _rank(events[i]) > _rank(events[winner]):
+                winner = i
+        for i in group:
+            if i == winner or source_of(events[i]) == source_of(events[winner]):
+                continue
+            replace[winner] = {**events[i], **replace.get(winner, events[winner])}
+            drop.add(i)
+    return [replace.get(i, e) for i, e in enumerate(events) if i not in drop]
+
+
+def dedupe_events(events: Sequence[Ev]) -> list[Ev]:
+    """Tool calls deduped by ``call_id``, then model calls by ``response_id`` or counts. What ``trace()`` applies."""
+    return dedupe_model_calls(dedupe_tool_calls(events))

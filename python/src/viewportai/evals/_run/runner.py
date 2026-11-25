@@ -388,9 +388,10 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                         retries += 1
                         continue
                     break
-                recorded = effective == "record"
-                if recorded:
+                if effective == "record":
                     recorded_runs.append({"exchanges": list(session.exchanges), "trajectory": t})
+                # `recorded` means real model traffic was captured (and billed), not merely that a fixture was written.
+                recorded = effective == "record" and len(session.exchanges) > 0
                 res = await evaluate_run(t, retries, recorded)
                 if "error" in res:
                     return done(status="error", error=res["error"], runs=runs)
@@ -423,13 +424,36 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
 # ---------------------------------------------------------------- many cases
 
 
-async def arun_cases(cases: Sequence[LoadedCase], opts: RunOptions) -> Report:
-    """Run cases with bounded concurrency and return the report. Verdicts keep load order."""
+def _options(opts: RunOptions | None, kwargs: dict[str, Any]) -> RunOptions:
+    if opts is not None:
+        return dataclasses.replace(opts, **kwargs) if kwargs else opts
+    if "config" not in kwargs or kwargs["config"] is None:
+        from .._config import load_config  # noqa: PLC0415 - reading pyproject only when no config is given
+
+        kwargs["config"] = load_config()
+    return RunOptions(**kwargs)
+
+
+async def arun_cases(
+    cases: Sequence[LoadedCase],
+    opts: RunOptions | None = None,
+    /,
+    *,
+    config: EvalsConfig | None = None,
+    mode: Mode | None = None,
+    ci: bool | None = None,
+    concurrency: int | None = None,
+    store: FixtureStore | None = None,
+) -> Report:
+    """Run cases with bounded concurrency and return the report. Verdicts keep load order. Without ``config``, the
+    nearest pyproject's ``[tool.viewport.evals]`` is read."""
+    given = {"config": config, "mode": mode, "ci": ci, "concurrency": concurrency, "store": store}
+    opts = _options(opts, {k: v for k, v in given.items() if v is not None})
     started = time.perf_counter()
-    mode: Mode = opts.mode or opts.config.mode or default_mode()
+    run_mode: Mode = opts.mode or opts.config.mode or default_mode()
     limit = max(1, opts.concurrency or opts.config.concurrency)
     sem = asyncio.Semaphore(limit)
-    case_opts = dataclasses.replace(opts, mode=mode)
+    case_opts = dataclasses.replace(opts, mode=run_mode)
 
     async def one(lc: LoadedCase) -> Verdict:
         async with sem:
@@ -449,7 +473,7 @@ async def arun_cases(cases: Sequence[LoadedCase], opts: RunOptions) -> Report:
     return {
         "$schema": REPORT_SCHEMA_URL,
         "tool": {"package": "viewport-evals", "version": VERSION, "language": "python"},
-        "mode": mode,
+        "mode": run_mode,
         "counts": counts,
         "ok": counts["fail"] == 0 and counts["error"] == 0 and counts["xpass"] == 0,
         "recorded": recorded,
@@ -472,6 +496,16 @@ def run_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
     return _run(arun_case(lc, opts))
 
 
-def run_cases(cases: Sequence[LoadedCase], opts: RunOptions) -> Report:
-    """Synchronous ``arun_cases``."""
-    return _run(arun_cases(cases, opts))
+def run_cases(
+    cases: Sequence[LoadedCase],
+    opts: RunOptions | None = None,
+    /,
+    *,
+    config: EvalsConfig | None = None,
+    mode: Mode | None = None,
+    ci: bool | None = None,
+    concurrency: int | None = None,
+    store: FixtureStore | None = None,
+) -> Report:
+    """Synchronous ``arun_cases``: ``run_cases(load_cases(), mode="replay")``."""
+    return _run(arun_cases(cases, opts, config=config, mode=mode, ci=ci, concurrency=concurrency, store=store))

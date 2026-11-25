@@ -21,11 +21,69 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
-  examples/ts/toy-agent:
+  examples/ts/ai-sdk:
     dependencies:
       '@viewportai/evals':
         specifier: workspace:*
         version: link:../../../ts
+      ai:
+        specifier: 7.0.181
+        version: 7.0.181(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@7.3.8(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+
+  examples/ts/langgraph:
+    dependencies:
+      '@langchain/core':
+        specifier: 1.5.1
+        version: 1.5.1(@opentelemetry/api@1.10.0)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.10.0))(openai@7.64.0(undici@7.30.2)(ws@8.23.0)(zod@4.6.7))(ws@8.23.0)
+      '@langchain/langgraph':
+        specifier: 1.7.5
+        version: 1.7.5(@langchain/core@1.5.1(@opentelemetry/api@1.10.0)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.10.0))(openai@7.64.0(undici@7.30.2)(ws@8.23.0)(zod@4.6.7))(ws@8.23.0))(zod@4.6.7)
+      '@viewportai/evals':
+        specifier: workspace:*
+        version: link:../../../ts
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@7.3.8(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+
+  examples/ts/openai-agents:
+    dependencies:
+      '@openai/agents':
+        specifier: 0.22.0
+        version: 0.22.0(undici@7.30.2)(ws@8.23.0)(zod@4.6.7)
+      '@viewportai/evals':
+        specifier: workspace:*
+        version: link:../../../ts
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@7.3.8(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+
+  examples/ts/quickstart:
+    dependencies:
+      '@anthropic-ai/sdk':
+        specifier: 1.14.0
+        version: 1.14.0(zod@4.6.7)
+      '@viewportai/evals':
+        specifier: workspace:*
+        version: link:../../../ts
+    devDependencies:
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@7.3.8(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
 
   ts:
     dependencies:

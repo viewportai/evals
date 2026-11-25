@@ -57,6 +57,11 @@ export class Trace<T = unknown> {
   readonly #options: TraceViewOptions;
   readonly #result: T | undefined;
 
+  /** The price table cost assertions use: the bundled table merged with `trace({ pricing })`. */
+  get prices(): PriceTable {
+    return this.#options.prices ?? DEFAULT_PRICES;
+  }
+
   constructor(trajectory: Trajectory, options: TraceViewOptions = {}, result?: T) {
     this.#t = trajectory;
     this.#options = options;

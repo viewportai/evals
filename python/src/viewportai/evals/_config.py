@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import os
+import sys
 import tomllib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -239,6 +240,8 @@ def load_config(*, cwd: str | None = None, env: Mapping[str, str] | None = None,
         data = tomllib.loads(path.read_text(encoding="utf-8"))
         table = dict(data.get("tool", {}).get("viewport", {}).get("evals", {}))
         root = str(path.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)  # so "module:attr" agents import from the project, like pytest's rootdir
         unknown = [k for k in table if k not in _FILE_KEYS]
         if unknown:
             k = unknown[0]

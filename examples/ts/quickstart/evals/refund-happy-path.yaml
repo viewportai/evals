@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+description: A damaged order gets looked up and refunded, within budget.
+input: "My order A-1001 arrived damaged. I want a refund."
+expect:
+  tools:
+    exactly: [lookup_order, issue_refund]
+    calls: [{ tool_name: issue_refund, args: { order_id: A-1001, amount: { lte: 100 } } }]
+    not_called: [delete_account]
+  budget: { tokens: 2000, cost_usd: 0.01 }
+  output: { contains: "R-1001" }

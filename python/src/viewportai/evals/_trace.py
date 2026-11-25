@@ -44,7 +44,7 @@ from viewportai.core import (
 )
 
 from ._case.validate import expect_issues
-from ._dedupe import dedupe_model_calls
+from ._dedupe import dedupe_events
 from ._errors import FixtureError, ViewportEvalsError
 from ._expect.evaluate import EvalContext, aevaluate, run_sync
 from ._fixture import FIXTURE_SCHEMA_URL, Fixture, FixtureStore, file_fixture_store
@@ -202,6 +202,7 @@ class Trace:
         self._target: TraceFixtureTarget | None = None
         self._index = 0
         self._fixture: Fixture | None = None
+        self._missing_fixture = False
         self.output: Any = None
         """The agent's answer: set it inside the block, or a framework adapter reports it."""
 
@@ -229,8 +230,8 @@ class Trace:
                 self._fixture = self._store.read(self._target.path)
             runs: list[Mapping[str, Any]] = (self._fixture or {}).get("runs") or []
             run = runs[self._index] if self._index < len(runs) else None
-            if session_mode == "replay" and (run is None or "exchanges" not in run):
-                raise FixtureError("evals.fixture_missing", msg("verdict.fixture_missing", {"path": self._target.path}))
+            # A missing fixture only matters if the scope calls a model: scripted or fake models need none.
+            self._missing_fixture = session_mode == "replay" and (run is None or "exchanges" not in run)
             self._session = ReplaySession(mode=session_mode, exchanges=(run or {}).get("exchanges") or [])
         self._recorder = (
             TrajectoryRecorder(clock=self._clock, ids=self._ids)
@@ -260,9 +261,11 @@ class Trace:
             else (self._recorder.finish(output=output) if output is not _MISSING else self._recorder.finish())
         )
         data = cast("dict[str, Any]", to_json_value(t))
-        data["events"] = dedupe_model_calls(data["events"])
+        data["events"] = dedupe_events(data["events"])
         self._final = data
         if self._session is not None and self._session.misses:
+            if self._missing_fixture and self._target is not None:
+                raise FixtureError("evals.fixture_missing", msg("verdict.fixture_missing", {"path": self._target.path}))
             if exc is None:
                 raise ViewportEvalsError(
                     "evals.recording_miss", msg("verdict.recording_miss", {"diff": self._session.misses[0].message})
@@ -363,6 +366,11 @@ class Trace:
     @property
     def agents(self) -> list[AgentEvent]:
         return self.to_trajectory().events_of("agent")
+
+    @property
+    def prices(self) -> PriceTable:
+        """The bundled price table merged with ``trace(pricing=...)``: what budget checks and ``usage`` use."""
+        return self._prices
 
     @property
     def usage(self) -> TraceUsage:

@@ -92,13 +92,13 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
   let fixture: Fixture | undefined;
   let index = 0;
   let session: ReplaySession | undefined;
+  let missingFixture = false;
   if (target && sessionMode) {
     index = nextRunIndex(target.path);
     if (sessionMode !== "record") fixture = await store.read(target.path);
     const run = fixture?.runs[index];
-    if (sessionMode === "replay" && run?.exchanges === undefined) {
-      throw new FixtureError("evals.fixture_missing", msg("verdict.fixture_missing", { path: target.path }));
-    }
+    // A missing fixture only matters if the scope actually calls a model: code with scripted or fake models needs none.
+    missingFixture = sessionMode === "replay" && run?.exchanges === undefined;
     session = new ReplaySession({ mode: sessionMode, exchanges: run?.exchanges ?? [], ...(options.replay ?? {}) });
   }
 
@@ -121,6 +121,9 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
     trajectory.error = toErrorInfo(thrown.error);
   }
 
+  if (missingFixture && session?.misses.length) {
+    throw new FixtureError("evals.fixture_missing", msg("verdict.fixture_missing", { path: target?.path ?? "" }));
+  }
   if (session?.misses.length) {
     throw new ViewportEvalsError(
       "evals.recording_miss",

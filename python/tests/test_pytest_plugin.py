@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest_plugins = ["pytester"]
+
+AGENT = """
+from viewportai.core import emit
+
+def run(prompt: str) -> str:
+    emit({"type": "model_call", "model": "m", "usage": {"input_tokens": 1, "output_tokens": 1}})
+    emit({"type": "tool_call", "tool_name": "lookup_order", "args": {"order_id": "A-1001"}})
+    return f"echo {prompt}"
+"""
+
+
+@pytest.fixture
+def project(pytester: pytest.Pytester) -> pytest.Pytester:
+    pytester.makepyprojecttoml('[tool.viewport.evals]\nagent = "plugin_agent:run"\n')
+    pytester.makepyfile(plugin_agent=AGENT)
+    (pytester.path / "evals").mkdir()
+    (pytester.path / "evals" / "cases.yaml").write_text(
+        "cases:\n"
+        "  - { id: good, input: hi, tags: [golden], expect: { tools: [lookup_order], output: { contains: hi } } }\n"
+        "  - { id: bad, input: hi, expect: { output: nope } }\n"
+        "  - { id: later, input: hi, skip: outage }\n"
+        "  - { id: known, input: hi, xfail: '#1', expect: { output: nope } }\n"
+        "  - { id: acc, input: hi, expect: { model_calls: ~ } }\n"
+    )
+    pytester.syspathinsert()
+    return pytester
+
+
+def run(p: pytest.Pytester, *args: str) -> pytest.RunResult:
+    return p.runpytest_inprocess("-p", "no:asyncio", "--viewport-mode", "live", *args)
+
+
+def test_yaml_cases_are_tests(project: pytest.Pytester) -> None:
+    r = run(project, "evals", "--viewport-report", f"json={project.path}/r.json", "--viewport-accept")
+    r.assert_outcomes(passed=1, failed=2, skipped=1, xfailed=1)  # acc fails until its placeholder is accepted
+    r.stdout.fnmatch_lines(['*x output: output: expected "nope"*', "*FAILED evals/cases.yaml::bad*"])
+    report = json.loads((project.path / "r.json").read_text())
+    assert report["counts"]["pass"] == 1
+    assert "model_calls: 1" in (project.path / "evals" / "cases.yaml").read_text()
+    run(project, "evals", "-k", "acc").assert_outcomes(passed=1)
+    run(project, "evals", "-m", "golden").assert_outcomes(passed=1)
+
+
+def test_trace_in_code_async_and_repeat(project: pytest.Pytester) -> None:
+    project.makepyfile(
+        test_agent="""
+import itertools
+import pytest
+from viewportai.evals import trace, lte
+from plugin_agent import run
+
+async def test_async_without_a_plugin():
+    with trace() as t:
+        t.output = run("A")
+    assert t.called("lookup_order", order_id="A-1001")
+
+def test_fixture(trajectory):
+    run("B")
+    assert trajectory.tool_names == ["lookup_order"]
+
+counter = itertools.count()
+
+@pytest.mark.viewport(runs=5, pass_threshold=0.6)
+def test_flaky():
+    assert next(counter) % 2 == 0
+
+@pytest.mark.viewport(runs=3, min_passes=3)
+def test_always_fails():
+    assert False, "nope"
+"""
+    )
+    r = run(project, "test_agent.py")
+    r.assert_outcomes(passed=3, failed=1)
+    r.stdout.fnmatch_lines(["*0/3 passed (need 3)*"])

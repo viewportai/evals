@@ -964,15 +964,15 @@ TypeScript (`ts/`)
 
 Python (`python/`)
 - [x] Models, case loader, expectations, pricing, messages, fixtures
-- [~] Runner (`run_cases` / `arun_cases`), replay transport tests
-- [ ] `trace()` + Trace view, testing fakes, judges
-- [ ] Reporters, CLI, pytest plugin
-- [ ] Adapters: anthropic, openai, otel, langgraph, claude_agent_sdk, openai_agents, pydantic_ai
+- [x] Runner (`run_cases` / `arun_cases`), replay transport tests
+- [x] `trace()` + Trace view, testing fakes, judges
+- [x] Reporters, CLI, pytest plugin (`migrate` is TS-only)
+- [~] Adapters: anthropic, openai, otel, langgraph, claude_agent_sdk, openai_agents, pydantic_ai
 - [x] Conformance green (121 vectors identical TS + Python)
 
 Shared
-- [ ] Examples (TS + Python) with no keys, `make examples`
-- [ ] docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
+- [~] Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
+- [~] docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
 - [ ] README quickstarts match the shipped API
 - [ ] Adversarial review clean
 - [ ] `make check` green, merged to main locally

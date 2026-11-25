@@ -1,0 +1,16 @@
+{
+  "name": "@viewportai/evals-example-openai-agents",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@openai/agents": "0.22.0",
+    "@viewportai/evals": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

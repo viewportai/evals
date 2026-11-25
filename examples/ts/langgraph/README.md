@@ -1,29 +1,16 @@
-# LangGraph example adapter
+# LangGraph
 
-Viewport Evals does not depend on LangGraph. This folder shows how to adapt a LangGraph.js
-graph into the normalized trajectory the core evaluates.
+A LangGraph.js ReAct agent (`createReactAgent`) with two tools, tested with no API keys. `script(...).langgraph()` is
+a LangChain chat model that plays back a fixed conversation, tool calls included, so the real graph runs end to end.
 
-`langgraph-adapter.mjs` consumes `graph.streamEvents(input, { version: "v2" })` and records:
+`trace()` hooks LangChain's callback system automatically: model calls, tool calls with arguments and results, and
+the agent node all land in the trace, so you assert on trajectory (`t.toolNames`, `toHaveCalledTool`,
+`toBeWithinBudget`) instead of only the final message.
 
-| LangGraph event                 | Trajectory event                                             |
-| ------------------------------- | ------------------------------------------------------------ |
-| `on_chat_model_end`             | `model_call` with `usage_metadata` tokens and the model name |
-| `on_tool_start` / `on_tool_end` | `tool_call` with args, result and latency                    |
-| `on_tool_error`                 | `tool_call` with `error`                                     |
-| outermost `on_chain_end`        | final state, mapped to `output`                              |
-
-Use it in your config:
-
-```js
-import { defineConfig } from "@viewportai/evals";
-import { langgraphAgent } from "./langgraph-adapter.mjs";
-import { graph } from "./src/graph.js";
-
-export default defineConfig({
-  agents: { planner: langgraphAgent(graph) },
-});
+```bash
+pnpm install
+pnpm test
 ```
 
-For a Python LangGraph service, the simplest path is tracing: export OpenTelemetry spans with
-GenAI semantic conventions, then turn a trace into a fixture with
-`viewport-evals import trace.json --case <id> --out cases/__fixtures__/<id>.json`.
+Swap `model.langgraph()` for `new ChatAnthropic(...)` to record a real run once and
+replay it in CI.

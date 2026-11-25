@@ -63,7 +63,7 @@ vectors:
                 name: output
                 passed: true
             passed: true
-            recorded: true
+            recorded: false
             retries: 0
             stats:
               cost_usd: null

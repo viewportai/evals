@@ -419,8 +419,9 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
           }
           break;
         }
-        const recorded = effective === "record";
-        if (recorded) recordedRuns.push({ exchanges: [...session.exchanges], trajectory: t });
+        if (effective === "record") recordedRuns.push({ exchanges: [...session.exchanges], trajectory: t });
+        // `recorded` means real model traffic was captured (and billed), not merely that a fixture was written.
+        const recorded = effective === "record" && session.exchanges.length > 0;
         const res = await evaluateRun(t, retries, recorded);
         if ("error" in res) return done({ status: "error", error: res.error, runs });
         runs.push(res);

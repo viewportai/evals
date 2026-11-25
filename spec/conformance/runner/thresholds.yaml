@@ -110,7 +110,7 @@ vectors:
                 name: output
                 passed: true
             passed: true
-            recorded: true
+            recorded: false
             retries: 0
             stats:
               cost_usd: null
@@ -123,7 +123,7 @@ vectors:
                 name: output
                 passed: false
             passed: false
-            recorded: true
+            recorded: false
             retries: 0
             stats:
               cost_usd: null
@@ -136,7 +136,7 @@ vectors:
                 name: output
                 passed: true
             passed: true
-            recorded: true
+            recorded: false
             retries: 0
             stats:
               cost_usd: null

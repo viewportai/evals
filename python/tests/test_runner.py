@@ -212,3 +212,15 @@ def test_memory_store_judgments_written() -> None:
     assert v["status"] == "pass"
     assert v["runs"][0]["assertions"][0]["score"] == 0.9
     assert store.files["evals/__fixtures__/c.fixture.json"]["judgments"]
+
+
+def test_run_cases_keyword_form(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def agent(prompt: str) -> str:
+        return prompt
+
+    lc = LoadedCase({"id": "k", "input": "hi", "expect": {"output": "hi"}}, str(tmp_path / "k.yaml"), 0)
+    assert run_cases([lc], config=resolve_config(agent=agent), mode="live")["ok"]
+    (tmp_path / "pyproject.toml").write_text("[tool.viewport.evals]\n")
+    monkeypatch.chdir(tmp_path)
+    report = run_cases([lc], mode="live")
+    assert report["verdicts"][0]["error"]["code"] == "evals.agent_not_found"

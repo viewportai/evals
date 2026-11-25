@@ -27,7 +27,7 @@ openai = ["openai>=3.59"]
 otel = ["opentelemetry-api>=1.45", "opentelemetry-sdk>=1.45"]
 
 [project.scripts]
-viewport-evals = "viewportai.evals.cli:main"
+viewport-evals = "viewportai.evals.cli:entrypoint"
 
 [project.entry-points.pytest11]
 viewport_evals = "viewportai.evals.pytest_plugin"
@@ -80,7 +80,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["ANN", "PLR", "S", "PT018", "PLC0415", "TC", "SLF001"]
+"tests/**" = ["ANN", "PLR", "S", "PT018", "PLC0415", "TC", "SLF001", "E501"]  # golden strings and table-like fixtures
 # Faithful ports of the TypeScript engine: one flat function per group keeps the two implementations diffable.
 "src/viewportai/evals/_expect/*.py" = ["PLR0911", "PLR0912", "PLR0915"]
 "src/viewportai/evals/_run/runner.py" = ["PLR0911", "PLR0912", "PLR0915"]

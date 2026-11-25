@@ -72,7 +72,7 @@ export const viewportMatchers = {
 
   toBeWithinBudget(received: unknown, budget: BudgetExpect): MatcherResult {
     const t = asTrace(received, "toBeWithinBudget");
-    const results = assertBudget(budget, t.toTrajectory(), { prices: DEFAULT_PRICES });
+    const results = assertBudget(budget, t.toTrajectory(), { prices: t.prices });
     const pass = results.every((r) => r.passed);
     return {
       pass,

@@ -30,7 +30,8 @@ describe("run", () => {
       "  x tools.exactly: expected exactly lookup_order > issue_refund; got issue_refund > lookup_order",
     );
     expect(first.out).toContain("tools: issue_refund > lookup_order | 1 model call | 120 tokens | $0.00123");
-    expect(first.out).toContain("recorded 2 runs: this called real models and spent tokens");
+    // The scripted agent makes no HTTP calls, so nothing was billed: no "recorded" notice, but fixtures are written.
+    expect(first.out).not.toContain("called real models");
     expect(first.out).toMatch(/1 passed, 1 failed \(auto\) in \d+\.\d\ds/);
     expect(existsSync(join(dir, "evals/__fixtures__/refund.fixture.json"))).toBe(true);
 

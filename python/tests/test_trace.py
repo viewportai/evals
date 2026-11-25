@@ -52,6 +52,7 @@ def test_trace_queries_and_checks() -> None:
     assert not t.called("delete_account")
     assert t.usage.tokens == 900 and t.usage.input_tokens == 800
     assert t.usage.cost_usd > 0
+    assert "claude-opus-5-5" in t.prices
     assert len(t.calls("issue_refund")) == 1
     assert [a.tool_name for a in t.approvals] == ["issue_refund"]
     assert [s.skill for s in t.skills] == ["refunds"]
@@ -156,8 +157,11 @@ def test_trace_fixture_records_and_replays(
         t3.output = call()
     assert len(upstream.requests) == 2
     assert t3.to_json()["output"] == t1.to_json()["output"]
-    with trace_fixture(str(tmp_path / "missing.json"), "m"), pytest.raises(ViewportEvalsError) as err:
-        trace(mode="replay", store=store).__enter__()
+    with trace_fixture(str(tmp_path / "missing.json"), "m"):
+        with trace(mode="replay", store=store) as quiet:  # no provider request: a fixture is not needed
+            quiet.output = "scripted"
+        with pytest.raises(ViewportEvalsError) as err, trace(mode="replay", store=store):
+            call()
     assert err.value.code == "evals.fixture_missing"
     transport.uninstall()
 
