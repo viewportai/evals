@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+# A suite file: shared defaults, then cases. Negative lists such as not_called union with each case's own.
+defaults:
+  tags: [refunds]
+  expect:
+    tools: { not_called: [delete_account] }
+    budget: { tokens: 4000, cost_usd: 0.02 }
+
+cases:
+  - id: damaged-order
+    description: A damaged order is looked up and refunded in one pass.
+    tags: [golden]
+    input: "My order A-1001 arrived damaged."
+    expect:
+      tools:
+        exactly: [lookup_order, issue_refund]
+        calls: [{ tool_name: issue_refund, args: { order_id: A-1001, amount: { lte: 100 } } }]
+      model_calls: 3
+      output: { contains: R-1001 }
+
+  - id: asks-for-the-order
+    description: Without an order id the agent asks for one before touching any tool.
+    input:
+      turns: ["Hi, I have a problem with an order.", "It's A-1001, it arrived damaged."]
+    expect:
+      tools: { in_order: [lookup_order, issue_refund], first: lookup_order }
+      model_calls: { max: 5 }
+      output: { contains: R-1001 }

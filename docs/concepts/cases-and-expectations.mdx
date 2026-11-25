@@ -1,0 +1,128 @@
+---
+title: Cases and expectations
+description: The YAML case format, suite files and defaults, how inputs reach your agent, and every expectation group.
+---
+
+A **case** is an input plus an `expect:` block. The same `expect:` shape works inline in code (`t.meets({...})`,
+`toMeet({...})`), so anything below can be asserted either way. Case files are strict: an unknown key is an error
+with file, line, column and a did-you-mean, so a typo like `not_caled` fails loudly instead of passing silently.
+Every key is listed in the [case schema reference](../reference/case-schema).
+
+## A suite file
+
+One file can hold one case or a suite. A suite has `defaults` and `cases`:
+
+<include lang="yaml" meta='title="evals/refunds.yaml"'>../../examples/ts/yaml-cases/evals/refunds.yaml</include>
+
+Merge rules for `defaults`: `tags` union; scalars such as `runs` or `agent` are taken from the case when it sets
+them; `expect` merges one level deep per group with the case winning per key, except the negative lists
+`not_called` and `approvals.not_called`, which union, so a suite-level guard can never be dropped by a case; `use`
+concatenates.
+
+## Inputs and the agent
+
+`input` is a prompt string, or an object with either `prompt` or `turns` (scripted user turns; the agent runs once
+per turn), plus optional `messages` (prior history) and `context` (free-form data passed through untouched).
+
+The registered agent receives a `CaseInput` for each turn: `prompt`, `history` (every message so far, including the
+agent's previous answers), `context`, `session` (a dict that persists across the turns of one run), `case_id` /
+`caseId` and `turn`. TypeScript adds `signal`, aborted on `timeout_ms`. In Python, an agent whose first parameter is
+annotated `str` receives just the prompt.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/yaml-cases/main.py#case-input</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/yaml-cases/main.ts#case-input</include>
+
+Register agents in config: `agent` for the default, `agents` for named ones that a case selects with `agent:`.
+Python also offers `@agent` and `@agent("name")` decorators.
+
+Running a suite from code is what the CLI, the pytest plugin and `describeCases` do for you:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/yaml-cases/main.py#run</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/yaml-cases/main.ts#run</include>
+
+## Expectation groups
+
+Every key produces named assertion results such as `tools.exactly`, `budget.cost_usd` or
+`approvals.status.issue_refund`. The names are stable API: reporters, CI annotations and the conformance suite use
+them.
+
+| Group | Asserts |
+|---|---|
+| `tools` | tool calls by `tool_name`: sequences (below), `no_errors`, and `calls` with matchers on `args`, `result` and `error` |
+| `model_calls` | the number of model round trips, as a Range |
+| `budget` | `tokens`, `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`; each number means at most |
+| `output` | a matcher, or a list of matchers that must all pass |
+| `error` | `false` (default: must not fail), `true` (must fail), or `{ type, message }` with a matcher on each |
+| `approvals` | approvals by tool name, plus `status: { tool: approved }` and `before_side_effect: true` |
+| `skills` | skill loads by name, plus `tokens`, a budget on total skill tokens |
+| `agents` | agent runs by name, plus `within: { name: { ...expect } }` for one agent's sub-trajectory |
+| `handoffs` | handoffs by target agent |
+| `events` | any event type: `{ type, where, count }` with a matcher in `where` |
+| `use` | [assertion plugins](judges-and-plugins), by name or `{ name: options }` |
+
+### Sequences
+
+`tools`, `agents`, `skills`, `handoffs` and `approvals` share one vocabulary. A bare list is shorthand for `called`.
+
+| Key | Passes when |
+|---|---|
+| `called: [a, b]` | each name appears at least once |
+| `not_called: [c]` | none appears |
+| `in_order: [a, b]` | they appear as a subsequence; others may be interleaved |
+| `exactly: [a, b]` | the full sequence equals this list |
+| `unordered: [a, b, b]` | the full sequence is this multiset, in any order |
+| `only: [a, b]` | nothing outside this allow-list appears |
+| `first: a`, `last: b` | the first or last entry |
+| `count: Range` | total number of entries |
+| `counts: { a: Range }` | per-name counts |
+
+### Tool calls
+
+Each entry in `tools.calls` matches calls to one tool. `which` picks the calls that are checked (`any`, the default;
+`all`; `first`; `last`; or a 1-based index), and `count` (a Range) says how many of them must match, so `count: 0`
+means none may. `agent` limits the entry to calls made under one agent. `args` and `result` are
+[matchers](matchers); plain objects match partially.
+
+### Ranges and budgets
+
+Two count types, never confused. A **Range** is a count: a number means exactly that number, `{ min, max }` gives
+inclusive bounds (`model_calls`, `count`, `counts`). A **Budget** is a resource limit: a number means at most
+(`budget.*`, `skills.tokens`). `viewport-evals validate` prints a hint for `model_calls: 4`, which means exactly 4, because
+`{ max: 4 }` is the common intent.
+
+Cost uses each model call's reported `usage.cost_usd` when present, else a bundled, dated price table (overridable
+with `pricing` in config). A model that cannot be priced fails `budget.cost_usd` and names the model; it never
+counts as zero. `input_tokens` includes cache reads and writes.
+
+## Counting rules
+
+- A tool call counts once, whether it succeeded or failed. `no_errors` and `calls[].error` look at failures.
+- A call refused before it ran (a HITL deny, a permission callback) is an `approval` event, not a `tool_call`.
+- A call the framework rejected (unknown tool, invalid arguments) is a `tool_call` with error type
+  `invalid_tool_call`: the model did try.
+- Provider retries that never returned are not model calls.
+- Calls made by subagents count in the parent; scope with `within` or `calls[].agent`.
+- Multi-turn cases count across all turns.
+
+## Repeated runs and thresholds
+
+`runs: 5` repeats a case in `live` and `record` modes. `pass_threshold: 0.8` (a fraction) or `min_passes: 4` (a
+count) sets how many must pass. In `live` mode, sequential runs stop as soon as the outcome is decided. `retries` re-runs a run that
+crashed, never one that failed an assertion. In code, the same semantics come from
+`@pytest.mark.viewport(runs=5, pass_threshold=0.8)` and vitest's `repeat({ runs: 5, passThreshold: 0.8 }, fn)`:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/pytest-marker/main.py#repeat</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/vitest-repeat/main.ts#repeat</include>
+
+## Skip, xfail and placeholders
+
+`skip: "reason"` skips a case. `xfail: "reason"` expects it to fail; an unexpected pass is reported as `xpass` and
+fails the run. A `~` placeholder (`tools: { exactly: ~ }`, `model_calls: ~`, `budget: { tokens: ~ }`) is filled from
+the recording by `viewport-evals run --accept` or `pytest --viewport-accept`, with budgets rounded up by
+`accept_headroom` (default 20%). Written values are never touched, so authoring a trajectory test becomes "run
+once, review the diff".
+
+Next: [modes and fixtures](modes-and-fixtures).

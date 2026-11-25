@@ -47,6 +47,7 @@ import {
 import { msg } from "../messages.js";
 import { trajectoryCost } from "../pricing.js";
 import { ReplaySession, withReplay } from "../replay/index.js";
+import { dedupeEvents } from "../trace/dedupe.js";
 import { latencyMs, modelCalls, tokenTotals, toolNames } from "../trajectory.js";
 import { isPlainObject } from "../util.js";
 
@@ -189,7 +190,7 @@ export async function runAgentOnce(
   const ac = new AbortController();
   const onAbort = () => ac.abort(opts.signal?.reason);
   opts.signal?.addEventListener("abort", onAbort, { once: true });
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timerStop = new AbortController();
   let output: unknown;
   let error: ErrorInfo | undefined;
   try {
@@ -223,20 +224,22 @@ export async function runAgentOnce(
       ? work
       : Promise.race([
           work,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
+          (opts.clock ?? systemClock).sleep(ms, timerStop.signal).then(
+            () => {
               ac.abort(new Timeout(ms));
-              reject(new Timeout(ms));
-            }, ms);
-          }),
+              throw new Timeout(ms);
+            },
+            () => new Promise<never>(() => {}), // stopped because the work finished first
+          ),
         ]));
   } catch (err) {
     error = toErrorInfo(err);
   } finally {
-    if (timer) clearTimeout(timer);
+    timerStop.abort();
     opts.signal?.removeEventListener("abort", onAbort);
   }
-  return recorder.finish(error ? { output, error } : { output });
+  const t = recorder.finish(error ? { output, error } : { output });
+  return { ...t, events: dedupeEvents(t.events) };
 }
 
 // ---------------------------------------------------------------- judges with the fixture's judgment cache
@@ -350,10 +353,12 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
     let passes = 0;
 
     const evaluateRun = async (
-      t: Trajectory,
+      raw: Trajectory,
       retries: number,
       recorded: boolean,
     ): Promise<RunResult | { error: { code: string; message: string } }> => {
+      // Stored trajectories (older fixtures, imports) may hold the same call from two capture layers.
+      const t: Trajectory = { ...raw, events: dedupeEvents(raw.events) };
       if (!t.error && !c.allow_empty && readsTrajectory(c.expect) && modelCalls(t).length === 0) {
         return { error: errorVerdict("evals.nothing_captured", msg("verdict.nothing_captured", { hint: "" })) };
       }

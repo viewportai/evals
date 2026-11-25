@@ -1,0 +1,128 @@
+---
+title: Modes and fixtures
+description: How Viewport Evals records model traffic at the HTTP boundary and replays it, the five modes, CI strictness, staleness and redaction.
+---
+
+## Five modes
+
+| Mode | Agent code | Model responses | Use it for |
+|---|---|---|---|
+| `auto` | runs | replayed when recorded, recorded when missing | local default |
+| `replay` | runs | only from the fixture; a missing fixture or an unmatched request is an error | CI (the default when `CI` is set) |
+| `record` | runs | real calls; the fixture is rewritten | after an intentional behavior change |
+| `rescore` | does not run | none: stored trajectories are evaluated again | new expectations on old runs, imported traces |
+| `live` | runs | real calls; nothing is written | nightly or pre-deploy gates with `runs` and thresholds |
+
+The mode comes from, highest first: `--mode` (CLI) or `--viewport-mode` / `--rerecord` (pytest), the
+`VIEWPORT_EVALS_MODE` environment variable, `mode` in config, then the default: `replay` when `CI` is set (and not
+`false`), otherwise `auto`. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope.
+
+`auto` only spends money on a test or case that has no recording yet, which is exactly when you expect it to. Runs
+that called a real model are reported as recorded, so you always know.
+
+## Replay at the HTTP boundary
+
+Replay intercepts HTTP requests to model providers, not a framework API, so one mechanism covers every stack that
+calls a provider in-process: the provider SDKs, LangGraph, the OpenAI Agents SDK, the AI SDK and your own loops.
+
+- **Python** wraps the default `httpx` (and `httpx2`) transports for the duration of a `trace()` scope. Clients that
+  bring their own transport, `requests` and `aiohttp` are not intercepted in 0.1. The scope follows `await` and
+  tasks, but not threads you start yourself; run those with `contextvars.copy_context().run`.
+- **Node** intercepts `fetch` and undici for the scope, using AsyncLocalStorage, so concurrent tests replay
+  independently.
+- **Subprocess stacks** (the Claude Agent SDK runs Claude Code as a child process) are pointed at a local replay
+  proxy on 127.0.0.1 through `ANTHROPIC_BASE_URL`. The adapter wires this.
+
+Intercepted hosts are the providers (`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`,
+Azure OpenAI, Bedrock and Vertex AI) plus any you add with `replay.hosts`. Traffic to your own services is left
+alone unless you add its host.
+
+A request is matched by method, host, path and its canonical body, minus volatile fields (`user`,
+`stream_options`, `metadata.user_id`, and any you add with `replay.ignore`). Tool definitions and messages are part
+of the key, so a prompt change is a miss, not a silent stale answer. Identical requests replay in recorded order.
+Streaming responses are stored as event lists and replayed chunk by chunk, so streaming code paths run too.
+
+A miss in `replay` fails the test with `evals.recording_miss` and a diff against the closest recorded request, for
+example `messages[3].content changed`.
+
+Tools run for real during replay. Pure tools need nothing; fake the ones with side effects in tests (`fake_tool` /
+`fakeTool` from the testing helpers record their calls and land in the trajectory).
+
+## Record, replay and rescore, end to end
+
+This example records a YAML case against a model server, stops the server, replays the case offline, then rescores
+the stored trajectory with a stricter expectation. The "provider" is a scripted model served on 127.0.0.1 so the
+example needs no keys; with a real provider nothing changes except that no extra host is needed.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/record-replay/main.py#setup</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/record-replay/main.ts#setup</include>
+
+Record: three model round trips become three stored HTTP exchanges.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/record-replay/main.py#record</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/record-replay/main.ts#record</include>
+
+Replay with nothing listening: the agent code runs, the responses come from the fixture.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/record-replay/main.py#replay</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/record-replay/main.ts#replay</include>
+
+Rescore: new expectations against the stored trajectory, without running anything.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/record-replay/main.py#rescore</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/record-replay/main.ts#rescore</include>
+
+Scripted fakes from `script(...)` answer in process and are never recorded: recordings hold real traffic only.
+
+## Fixtures
+
+One fixture per YAML case, at `<case dir>/__fixtures__/<id>.fixture.json` (or under `fixtures_dir` / `fixturesDir`
+from config, or the case's own `fixture:` path), and one per test function, at
+`<test dir>/__fixtures__/<test file stem>/<test name>.fixture.json`. Several `trace()` scopes in one test are runs 0,
+1, 2 of the same fixture. Commit them.
+
+A fixture (`evals/fixture/v1`) holds, per run, the recorded `exchanges` (for replay) and the `trajectory` (for
+rescore), plus `judgments`, the cached [judge](judges-and-plugins) verdicts, and `case_hash`. It is written as
+canonical JSON (sorted keys, two-space indent) and atomically, so diffs are small and parallel workers never
+corrupt a file. `viewport-evals show <fixture>` prints a recorded run as a tree of agents, model calls, tools and
+cost.
+
+`FixtureStore` (`read`, `write`) is pluggable; files are the default and an in-memory store ships for tests.
+
+## Staleness
+
+`case_hash` covers the case's `input`, `agent` and `runs`. When it no longer matches, or the fixture has fewer runs
+than the case asks for, the fixture is stale: `evals.fixture_stale` is an error in CI, `auto` re-records, and a
+local `replay` proceeds. Changing only `expect` never invalidates a recording; that is what `rescore` is for.
+
+## CI strictness
+
+Under `CI`, nothing calls a model or pays for one:
+
+- A missing fixture is `evals.fixture_missing`, a stale one `evals.fixture_stale`, an unmatched request
+  `evals.recording_miss`. Each fails the case as an error, not a pass or a fail.
+- A judge verdict missing from the cache is `evals.judgment_missing`; judges are never called in CI.
+- A run that asserts on the trajectory but captured no model call is `evals.nothing_captured`, with a diagnosis,
+  unless the case sets `allow_empty: true`.
+
+Statuses are `pass`, `fail`, `error`, `skip`, `xfail` and `xpass`. Exit code 0 means everything passed, skipped or
+xfailed; 1 means a fail, error or xpass; 2 means a usage or spec error.
+
+## Redaction
+
+Request headers are not stored, so `Authorization`, `x-api-key` and friends never reach a fixture. Credential
+shapes (`sk-...` keys, `Bearer` tokens, Google `AIza...` and AWS `AKIA...` keys) are masked wherever they appear in
+stored bodies, and secret query parameters (`key`, `api_key`, `access_token`, `token`) are masked in URLs. For
+anything else, `replay.redact` runs on every exchange before it is written.
+
+## Rescore and imported traces
+
+`rescore` evaluates `runs[].trajectory` only, so it also works for runs that replay cannot reach and for traces from
+production. `viewport-evals import <file> --case <id>` writes a trajectory (JSON or JSONL) or OTLP JSON GenAI spans
+into a case's fixture; then `viewport-evals run --mode rescore` asserts on it.
+
+Next: [matchers](matchers).

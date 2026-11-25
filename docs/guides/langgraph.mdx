@@ -1,0 +1,44 @@
+---
+title: LangGraph
+description: Test LangGraph agents in Python and TypeScript. Capture is automatic; a scripted chat model runs the real graph with no keys.
+---
+
+**Adapter status:** built and tested in TypeScript (`@langchain/langgraph` 1.7, `@langchain/core` 1.5) and Python
+(`langgraph` 1.2, `langchain-core` 1.8). Install the Python extra with `viewport-evals[langgraph]`.
+
+## What is captured
+
+The first `trace()` registers a LangChain callback handler through LangChain's configure hook, so every graph run
+inside the scope is captured with no code change:
+
+| LangChain callback | Event |
+|---|---|
+| graph and subgraph runs | `agent`, named after the graph, parent of what ran inside it |
+| chat model start and end | `model_call` with usage, including cache reads and writes |
+| tool start, end and error | `tool_call` with args and result; a `ToolMessage` with `status="error"` is a failed call |
+| `invalid_tool_calls` on a model answer | `tool_call` with error type `invalid_tool_call` |
+
+To capture without the global hook, pass the handler yourself: `ViewportCallbackHandler()` in `config["callbacks"]`
+(Python) or `viewportCallbacks()` (TypeScript). Set `VIEWPORT_EVALS_LANGCHAIN=false` to opt out of the hook.
+
+## Test a graph
+
+`script(...).langgraph()` is a LangChain chat model (with `bind_tools`) that plays a fixed conversation, so the real
+graph, tool nodes included, runs end to end.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph/main.py#graph</include>
+
+<include lang="ts" meta='tab="TypeScript" title="src/agent.ts"'>../../examples/ts/langgraph/src/agent.ts</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="test/support.test.ts"'>../../examples/ts/langgraph/test/support.test.ts</include>
+
+The compiled graph's `name` becomes the `agent` event, so `t.within("support")` and `agents.within` scope
+assertions to it.
+
+## With a real model
+
+Replace the scripted model with your provider's chat model (`ChatAnthropic`, `ChatOpenAI`). Replay works at the
+HTTP boundary, so the first local run records the provider traffic and every run after, including CI, replays it.
+See [modes and fixtures](../concepts/modes-and-fixtures).

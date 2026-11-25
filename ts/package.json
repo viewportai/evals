@@ -16,7 +16,10 @@
     "url": "git+https://github.com/viewportai/evals.git",
     "directory": "ts"
   },
-  "bugs": "https://github.com/viewportai/evals/issues",
+  "bugs": {
+    "url": "https://github.com/viewportai/evals/issues",
+    "email": "hello@getviewport.com"
+  },
   "keywords": [
     "ai",
     "agents",
@@ -151,5 +154,6 @@
     "vitest": {
       "optional": true
     }
-  }
+  },
+  "author": "Viewport <hello@getviewport.com>"
 }

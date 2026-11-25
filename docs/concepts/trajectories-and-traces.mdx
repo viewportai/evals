@@ -1,0 +1,90 @@
+---
+title: Trajectories and traces
+description: What Viewport Evals records about a run, how capture works, and the Trace helpers you assert with.
+---
+
+A **trajectory** is the typed record of one agent run: its input, output or error, wall-clock latency, and an
+ordered list of events. It is the only thing assertions read. The schema (`trajectory/v1`) comes from Viewport Core,
+so HITL, Context and your own code all emit the same events.
+
+| Event | What it records | Read by |
+|---|---|---|
+| `model_call` | model, provider, `usage` (input, output, cache read and write tokens), `response_id`, finish reason | `model_calls`, `budget` |
+| `tool_call` | `tool_name`, `args`, `result` or `error`, `call_id`, latency | `tools` |
+| `agent` | an agent or graph node run, parent of what ran inside it | `agents`, `within` |
+| `handoff` | `from_agent`, `to_agent` | `handoffs` |
+| `approval` | `tool_name`, decision and status | `approvals` |
+| `skill_load` | `skill`, `tokens`, status | `skills` |
+| anything else | any event type, including your own | `events` |
+
+Events nest through `parent_id`, and each carries `turn`, the conversation turn it happened in.
+
+## Capture is ambient
+
+`trace()` opens a scope. Inside it, adapters emit events into Viewport Core's ambient sink and the scope collects
+them; outside a scope, emitting costs one context lookup and records nothing. Your agent never receives a recorder.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/matchers/main.py#trace</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/matchers/main.ts#trace</include>
+
+Where events come from, in order of preference:
+
+1. **Framework adapters** (LangGraph, OpenAI Agents SDK, AI SDK v7) install themselves on the first `trace()` and
+   see agents, handoffs and tool calls as the framework reports them.
+2. **Client wrappers** (`wrap(client)` for the Anthropic and OpenAI SDKs) see every model round trip and pair tool
+   calls with the `tool_result` that comes back.
+3. **Spans**: an OpenTelemetry span processor, or `viewport-evals import` for OTLP JSON files.
+
+When two sources see the same model call, the trace keeps one event (matched by `response_id`) from the
+higher-level source and fills missing usage fields from the other, so counts are never doubled. Scripted fakes emit
+their own `model_call` events with synthetic response ids, so they dedupe the same way.
+
+Pick adapters with `instrument` in config (`true`, `false` or a list of slugs) or `trace(instrument=...)`.
+
+## The Trace
+
+`trace()` gives you a `Trace`: every trajectory field plus query helpers that run through the same engine as YAML
+cases, so an in-code assertion and a YAML expectation cannot disagree.
+
+| Python | TypeScript | Returns |
+|---|---|---|
+| `t.tool_names` | `t.toolNames` | tool names in completion order |
+| `t.tool_calls`, `t.calls("x")` | `t.toolCalls`, `t.calls("x")` | `tool_call` events, all or for one tool |
+| `t.model_calls` | `t.modelCalls` | `model_call` events |
+| `t.agents`, `t.approvals`, `t.skills` | same | those events (`skills`: loaded ones only) |
+| `t.usage.tokens`, `.input_tokens`, `.output_tokens`, `.cost_usd` | same | totals; `cost_usd` raises `evals.unpriced_model` rather than guess |
+| `t.called("x", order_id="A-1")` | `t.called("x", { order_id: "A-1" })` | a truthy `Check` (Python) or a boolean (TS) |
+| `t.meets({...})`, `await t.ameets({...})` | `await t.meets({...})` | a `Check` for a full `expect:` block |
+| `t.within("support")` | `t.within("support")` | a Trace of what ran under that agent |
+| `t.output`, `t.error`, `t.latency_ms` | same | run result fields |
+| `t.to_trajectory()`, `t.to_json()` | `t.toTrajectory()` | the plain trajectory |
+
+Two differences follow from each language's idiom:
+
+- **Output.** In TypeScript `t.output` is the traced function's return value. In Python the scope is a `with`
+  block, so `t.output` is what a framework adapter reported, or what you assign inside the block
+  (`t.output = agent.run(...)`). Assign it when a YAML-style `output` expectation should see it.
+- **Called.** Python's `t.called` returns a `Check` whose `repr` explains a miss, so a bare `assert` prints why.
+  TypeScript returns a boolean; use the vitest matcher `toHaveCalledTool` for a message.
+
+`t.called` and the matchers that use it raise `evals.nothing_captured` when the trace holds no model or tool call,
+so a negative assertion can never pass because capture was not set up. Pass `allow_empty=True` / `allowEmpty: true`
+for code that legitimately calls nothing.
+
+## Agents and sub-trajectories
+
+Framework adapters record agents and handoffs. `t.within(name)` scopes every helper to one agent, and the YAML form
+is `agents.within`. From the OpenAI Agents SDK example, where a triage agent hands off to support:
+
+<include lang="ts" meta='title="test/support.test.ts"'>../../examples/ts/openai-agents/test/support.test.ts</include>
+
+## In pytest and vitest
+
+In pytest, every test gets its own fixture file, and the `trajectory` fixture is a Trace around the whole test:
+
+<include lang="python" meta='title="main.py"'>../../examples/python/pytest-marker/main.py#trajectory-fixture</include>
+
+In vitest, call `trace()` inside the test; the setup file gives each test its own fixture file in the same layout.
+
+Next: [cases and expectations](cases-and-expectations).

@@ -1,0 +1,17 @@
+{
+  "name": "@viewportai/evals-example-plugins",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc -p . && node --experimental-strip-types --no-warnings main.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@viewportai/evals": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9.3"
+  }
+}

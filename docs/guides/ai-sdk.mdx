@@ -1,0 +1,44 @@
+---
+title: Vercel AI SDK
+description: Test AI SDK agents (generateText and streamText with tools) in TypeScript, with automatic capture on AI SDK 7 and a scripted language model.
+---
+
+**Adapter status:** built and tested in TypeScript against `ai` 7.0. AI SDK 6 works through a middleware. The AI
+SDK is TypeScript only, so there is no Python counterpart.
+
+## What is captured
+
+On AI SDK 7 the first `trace()` registers a telemetry integration with `registerTelemetry`. It is global and
+additive, and it works across duplicate copies of `ai` in one install.
+
+| AI SDK hook | Event |
+|---|---|
+| `onLanguageModelCallEnd` | `model_call` with usage (cache reads and writes), model and response id |
+| `onToolExecutionStart` / `onToolExecutionEnd` | `tool_call` with input and output; a `tool-error` output is a failed call |
+| `onStepEnd`, for calls the SDK rejected before running (unknown tool, invalid input) | `tool_call` with error type `invalid_tool_call` |
+
+Two cases need one line:
+
+- A call that passes its own `telemetry: { integrations: [...] }` replaces the global integrations for that call.
+  Add `viewportTelemetry()` from `@viewportai/evals/ai-sdk` to the list.
+- AI SDK 6 has no telemetry registry. Wrap the model:
+  `wrapLanguageModel({ model, middleware: captureMiddleware() })`. The middleware records model calls; tool calls
+  come from your tools' own capture.
+
+## Test an agent
+
+`script(...).aiSdk()` is a language model that plays the script (it implements the model interface directly), so
+`generateText` runs its real tool loop.
+
+<include lang="ts" meta='title="src/agent.ts"'>../../examples/ts/ai-sdk/src/agent.ts</include>
+
+<include lang="ts" meta='title="test/support.test.ts"'>../../examples/ts/ai-sdk/test/support.test.ts</include>
+
+`t.calls("lookup_order")[0].result` is the tool's return value, so you can assert on what the agent saw as well as
+what it asked for.
+
+## With a real model
+
+Pass your provider model (`anthropic("claude-sonnet-4-6")`, `openai("gpt-5")`). Provider packages call the API with
+`fetch`, which replay intercepts, so the first local run records and CI replays. See
+[modes and fixtures](../concepts/modes-and-fixtures).

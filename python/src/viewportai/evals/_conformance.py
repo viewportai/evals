@@ -49,6 +49,10 @@ class _Frozen:
     def now(self) -> float:
         return 1767225600000.0
 
+    async def sleep(self, ms: float) -> None:
+        """Never resolves: a frozen clock never reaches a deadline."""
+        await asyncio.Event().wait()
+
 
 FROZEN = _Frozen()
 FIXTURE_PATH = "conformance/__fixtures__/v.fixture.json"

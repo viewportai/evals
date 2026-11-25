@@ -10,17 +10,21 @@ Normative semantics for ``script`` live in spec/testing/usage.md and are identic
 from __future__ import annotations
 
 import copy
+import importlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from viewportai.core import emit, stable_json
+import httpx
+from viewportai.core import emit, stable_json, to_json_value
 from viewportai.core.testing import FakeClock, FakeTool, SequentialIds, collect, normalize, trajectory
 from viewportai.core.testing import fake_tool as _core_fake_tool
 
+from ._capture import sdk_http_module
 from ._dedupe import SOURCE_ATTRIBUTE
 from ._errors import ViewportEvalsError
+from ._fake_http import ScriptServer, script_handler
 from ._fixture import MemoryFixtureStore, memory_fixture_store
 from .judges import FakeJudge, fake_judge
 
@@ -197,8 +201,59 @@ class Script:
         raise ViewportEvalsError(
             "evals.script_exhausted",
             f"script exhausted: request #{len(self.requests)} has no scripted turn ({len(self._steps)} scripted). "
-            f"Last message: {stable_json(last)[:200]}",
+            f"Last message: {_preview(last)}",
         )
+
+    # ---------------------------------------------------------------- targets (one per stack, by slug)
+
+    def transport(self, flavor: Any = httpx) -> Any:
+        """A mock transport (of the ``httpx`` or ``httpx2`` module given) serving this script as the Anthropic and
+        OpenAI HTTP APIs, sync and async."""
+        return flavor.MockTransport(script_handler(self, flavor))
+
+    def _client(self, sdk: str, cls: str, *, is_async: bool) -> Any:
+        module = importlib.import_module(sdk)
+        flavor = sdk_http_module(sdk)
+        http = (flavor.AsyncClient if is_async else flavor.Client)(transport=self.transport(flavor))
+        return getattr(module, cls)(api_key="fake", http_client=http, max_retries=0)
+
+    def anthropic(self) -> Any:
+        """A real ``anthropic.Anthropic`` client whose model is this script."""
+        return self._client("anthropic", "Anthropic", is_async=False)
+
+    def async_anthropic(self) -> Any:
+        """A real ``anthropic.AsyncAnthropic`` client whose model is this script."""
+        return self._client("anthropic", "AsyncAnthropic", is_async=True)
+
+    def openai(self) -> Any:
+        """A real ``openai.OpenAI`` client (Chat Completions and Responses) whose model is this script."""
+        return self._client("openai", "OpenAI", is_async=False)
+
+    def async_openai(self) -> Any:
+        """A real ``openai.AsyncOpenAI`` client whose model is this script."""
+        return self._client("openai", "AsyncOpenAI", is_async=True)
+
+    def langgraph(self) -> Any:
+        """A LangChain chat model (``bind_tools`` supported) that plays this script, for LangGraph agents."""
+        from .langgraph import ScriptedChatModel  # noqa: PLC0415 - optional dependency
+
+        return ScriptedChatModel(script=self, model_name=self.model)
+
+    def openai_agents(self) -> Any:
+        """An OpenAI Agents SDK ``Model`` that plays this script: ``Agent(model=script(...).openai_agents())``."""
+        from .openai_agents import ScriptedAgentsModel  # noqa: PLC0415 - optional dependency
+
+        return ScriptedAgentsModel(self)
+
+    def serve(self) -> ScriptServer:
+        """Serve this script over real HTTP on 127.0.0.1 (Anthropic and OpenAI APIs). Close it when done."""
+        return ScriptServer(self)
+
+    def claude_agent_sdk(self) -> ScriptServer:
+        """Serve this script to the Claude Agent SDK's Claude Code child process: pass ``server.env`` in
+        ``ClaudeAgentOptions(env=...)`` and close the server when done
+        (``with script(...).claude_agent_sdk() as server:``)."""
+        return ScriptServer(self, {"ANTHROPIC_API_KEY": "fake", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
 
     def assert_consumed(self) -> None:
         """Raise ``evals.script_exhausted`` when steps are left unconsumed."""
@@ -225,6 +280,13 @@ class Script:
             usage=usage,
             finish_reason="tool_calls" if t.calls else "stop",
         )
+
+
+def _preview(value: object) -> str:
+    try:
+        return stable_json(to_json_value(value))[:200]
+    except Exception:
+        return repr(value)[:200]
 
 
 def script(*steps: ModelTurn | WhenStep, model: str = "fake-model") -> Script:

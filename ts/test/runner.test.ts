@@ -79,6 +79,22 @@ describe("runner", () => {
     expect(aborted).toBe(true);
   });
 
+  it("fires timeout_ms on the injected clock without real waiting", async () => {
+    const clock = new FakeClock(0);
+    const started = performance.now();
+    const t = await runAgentOnce(
+      { id: "v", input: "x" },
+      async ({ signal }) => {
+        await new Promise((r) => setImmediate(r)); // let the runner arm its timeout on the clock
+        clock.advance(60_000); // a minute of workflow time "elapses" instantly
+        await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      },
+      { timeoutMs: 60_000, clock },
+    );
+    expect(t.error).toEqual({ type: "TimeoutError", message: "timed out after 60000ms" });
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("passes history, context, session and turn to the agent", async () => {
     const seen: unknown[] = [];
     const t = await runAgentOnce(

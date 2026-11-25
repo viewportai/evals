@@ -49,6 +49,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { python-version: "${{ matrix.python }}" }
       - run: cd evals && make setup-py lint-py types-py test-py build-py
+      - run: cd evals && make wheel-check   # CR-EVALS-1: the installed wheel's pytest plugin loads and collects a YAML case
   conformance:
     needs: [ts, python]
     runs-on: ubuntu-latest

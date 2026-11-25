@@ -1,0 +1,143 @@
+---
+title: Case schema
+description: Every key of evals/case/v1, the YAML case format, with its type and meaning.
+---
+
+Schema id: `https://getviewport.com/schemas/evals/case/v1.json` (file `spec/schemas/evals/case/v1.json`, printed by
+`viewport-evals schema case`). Unknown keys are errors everywhere. **Range** means a count: a number is exact,
+`{ min, max }` is inclusive. **Matcher** is the [matcher](../concepts/matchers) language. `~` (null) marks a
+placeholder that `--accept` fills.
+
+## File
+
+A file is a single case (an object with `input`) or a suite (an object with `cases`).
+
+| Key | Type | Meaning |
+|---|---|---|
+| `$schema` | string | optional schema URL, for editors |
+| `defaults` | object (suite only) | applied to every case: `tags`, `agent`, `skip`, `xfail`, `runs`, `pass_threshold`, `min_passes`, `parallel_runs`, `retries`, `timeout_ms`, `allow_empty`, `expect` |
+| `cases` | array of cases, at least one (suite only) | each case must have an `id` |
+
+## Case
+
+| Key | Type | Meaning |
+|---|---|---|
+| `id` | string, `[A-Za-z0-9][A-Za-z0-9._-]*` | unique id; names the fixture. Defaults to the file stem in a single-case file |
+| `description` | string | shown in reports |
+| `tags` | array of strings | select with `--tag`; pytest markers |
+| `agent` | string | registered agent name; optional when one agent is registered |
+| `skip` | boolean or string | skip the case; a string is the reason |
+| `xfail` | boolean or string | expected to fail; an unexpected pass is `xpass` |
+| `input` | string or object | required. A prompt, or an Input object (below) |
+| `runs` | integer >= 1 | repetitions in `live` and `record` modes. Default 1 |
+| `pass_threshold` | number in (0, 1] | fraction of runs that must pass. Default 1 |
+| `min_passes` | integer >= 1 | absolute number of runs that must pass; exclusive with `pass_threshold` |
+| `parallel_runs` | boolean | run repetitions concurrently. Default false |
+| `retries` | integer >= 0 | re-run a crashed run, never a failed assertion |
+| `timeout_ms` | integer >= 1 | abort a run after this long; the run records a `TimeoutError` |
+| `allow_empty` | boolean | allow runs that capture no model call |
+| `fixture` | string | fixture path, relative to this file |
+| `expect` | Expect | the expectations (below) |
+
+## Input
+
+| Key | Type | Meaning |
+|---|---|---|
+| `prompt` | string | one user prompt; exclusive with `turns` |
+| `turns` | array of strings, at least one | scripted user turns; the agent runs once per turn |
+| `messages` | array of `{ role: system \| user \| assistant, content: string }` | prior conversation history |
+| `context` | object | free-form data passed to the agent untouched |
+
+## Expect
+
+| Key | Type | Meaning |
+|---|---|---|
+| `tools` | array of names, or Tools object | tool calls by `tool_name`; a list is shorthand for `called` |
+| `model_calls` | Range or `~` | number of model round trips |
+| `budget` | object | resource limits; each number means at most N |
+| `output` | Matcher, or array of Matchers | the final output; every matcher in a list must pass |
+| `error` | ErrorExpect | whether and how the run fails. Default `false` |
+| `approvals` | array of tool names, or Approvals object | approval requests by `tool_name` |
+| `skills` | array of names, or Skills object | skill loads by skill name |
+| `agents` | array of names, or Agents object | agent runs by name |
+| `handoffs` | array of names, or Sequence object | handoffs by target agent |
+| `events` | array of Event expectations | any event type |
+| `use` | array of `name` or `{ name: options }` | [assertion plugins](../concepts/judges-and-plugins) |
+
+### Sequence keys
+
+Shared by `tools`, `approvals`, `skills`, `agents` and `handoffs`.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `called` | array of names | each appears at least once, in any order |
+| `not_called` | array of names | none appears. Unions across suite defaults |
+| `in_order` | array of names | these appear as a subsequence; others may be interleaved |
+| `exactly` | array of names, or `~` | the full sequence equals this list |
+| `unordered` | array of names | the full sequence is this multiset, in any order |
+| `only` | array of names | nothing outside this allow-list appears |
+| `first` | name | the first entry |
+| `last` | name | the last entry |
+| `count` | Range | total number of entries |
+| `counts` | object of name to Range | per-name counts |
+
+### Tools object extras
+
+| Key | Type | Meaning |
+|---|---|---|
+| `no_errors` | boolean | no tool call failed |
+| `calls` | array of ToolCallExpect | per-call expectations |
+
+ToolCallExpect:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `tool_name` | string | required. The tool |
+| `args` | Matcher | the arguments; plain objects match partially |
+| `result` | Matcher | the result |
+| `error` | ErrorExpect | whether and how the call failed |
+| `which` | `any`, `all`, `first`, `last`, or a 1-based integer | which calls are checked. Default `any` |
+| `count` | Range | how many of the checked calls must match; `0` means none may |
+| `agent` | string | only calls made under this agent |
+
+### Budget
+
+| Key | Type | Meaning |
+|---|---|---|
+| `tokens` | number >= 0 or `~` | input plus output tokens, at most |
+| `input_tokens` | number >= 0 or `~` | input tokens (cache reads and writes included), at most |
+| `output_tokens` | number >= 0 or `~` | output tokens, at most |
+| `cost_usd` | number >= 0 or `~` | cost in USD, at most; unpriceable models fail the check |
+| `latency_ms` | number >= 0 or `~` | recorded wall-clock time, at most |
+
+### ErrorExpect
+
+`false`: the run (or call) must not fail. `true`: it must fail. `{ type, message }`: it must fail this way; each key
+is a Matcher on the error's `type` and `message`, at least one key required.
+
+### Approvals object extras
+
+| Key | Type | Meaning |
+|---|---|---|
+| `status` | object of tool name to `pending`, `approved`, `denied`, `expired` or `cancelled` | every approval for that tool ended with this status |
+| `before_side_effect` | boolean | each approved tool's first call comes after its approval |
+
+### Skills object extras
+
+| Key | Type | Meaning |
+|---|---|---|
+| `tokens` | number >= 0 | budget on total `skill_load` tokens |
+
+### Agents object extras
+
+| Key | Type | Meaning |
+|---|---|---|
+| `within` | object of agent name to Expect | expectations on the sub-trajectory under each named agent |
+
+### Event expectation
+
+| Key | Type | Meaning |
+|---|---|---|
+| `type` | string | required. The event type, including types Evals does not know |
+| `where` | Matcher | over the whole event |
+| `count` | Range | how many matching events. Default `{ min: 1 }` |

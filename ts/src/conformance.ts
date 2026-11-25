@@ -12,6 +12,7 @@ import {
   type Judge,
   type SpecIssue,
   stableJson,
+  systemClock,
   type Trajectory,
 } from "@viewportai/core";
 import { loadYaml } from "@viewportai/core/yaml";
@@ -43,8 +44,8 @@ export const CONFORMANCE_PLUGINS: Readonly<Record<string, AssertionPlugin>> = {
   },
 };
 
-/** A frozen clock: every timestamp is 2026-01-01T00:00:00.000Z and every wall-clock latency is 0. */
-const FROZEN: Clock = { now: () => Date.UTC(2026, 0, 1) };
+/** A frozen clock: every timestamp is 2026-01-01T00:00:00.000Z and every wall-clock latency is 0. Waits are real. */
+const FROZEN: Clock = { now: () => Date.UTC(2026, 0, 1), sleep: (ms, signal) => systemClock.sleep(ms, signal) };
 const FIXTURE_PATH = "conformance/__fixtures__/v.fixture.json";
 
 /** The verdict without timing, file, mode and trajectories. */

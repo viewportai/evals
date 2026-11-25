@@ -5,7 +5,7 @@ description = "Viewport Evals: declarative trajectory tests for AI agents. Recor
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-authors = [{ name = "Viewport" }]
+authors = [{ name = "Viewport", email = "hello@getviewport.com" }]
 keywords = ["ai", "agents", "evals", "testing", "trajectory", "llm", "pytest"]
 classifiers = [
   "Development Status :: 3 - Alpha",

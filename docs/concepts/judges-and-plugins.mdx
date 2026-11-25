@@ -1,0 +1,69 @@
+---
+title: Judges and plugins
+description: Grade output with an LLM judge whose verdicts are cached in the fixture, and add your own assertions as plugins.
+---
+
+## Judges
+
+Some output can only be graded by a model: tone, faithfulness, whether an answer addresses the question. The `judge`
+matcher hands the value and a rubric to a **judge**, a function you provide:
+`(request) -> { passed, score?, reason? }`. Evals never calls a model on its own and ships no provider dependency
+for judging.
+
+`llm_judge(complete=...)` / `llmJudge({ complete })` builds a judge from any completion function. It sends a
+grading prompt with the rubric and the value, and expects JSON back:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/judges/main.py#llm-judge</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/judges/main.ts#llm-judge</include>
+
+Use it in code by passing it to `trace()`:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/judges/main.py#in-code</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/judges/main.ts#in-code</include>
+
+The matcher takes `rubric`, an optional `threshold` (0 to 1; when both a threshold and a score exist, the score
+decides), an optional `judge` name (default `default`) and free-form `options` passed to the judge. Register named
+judges with `judges` in config. A judge that does not answer with the expected JSON fails with
+`evals.judge_invalid`.
+
+### Cached verdicts
+
+For YAML cases the runner caches every verdict in the fixture's `judgments`, keyed by judge, rubric, threshold and
+value. A cache hit is used in every mode. A miss calls the judge in `auto`, `record` and `live`, and is
+`evals.judgment_missing` in CI and in strict `replay`. Judging costs money once, locally, and never in CI:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/judges/main.py#cached</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/judges/main.ts#cached</include>
+
+`fake_judge` / `fakeJudge` from the testing helpers returns scripted verdicts and records every request, for tests
+of your own judge wiring.
+
+## Assertion plugins
+
+A plugin is a named check over the whole trajectory, used from YAML under `use:`, by name or with options. Options
+are validated when the case runs: a pydantic model in Python, any Standard Schema (zod, valibot, arktype) in
+TypeScript. A plugin returns a boolean or an outcome with a message, sync or async.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/plugins/main.py#define</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/plugins/main.ts#define</include>
+
+Register them: in Python the decorator registers on import, so put plugins in `conftest.py` or a module your agent
+imports; in TypeScript list them under `assertions` in `viewport.config.ts`.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/plugins/main.py#use</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/plugins/main.ts#use</include>
+
+Each plugin produces an assertion named `use:<name>`. A plugin that throws is a failed assertion with the exception
+message, never a crashed run. Invalid options fail with `evals.plugin_options_invalid`. A name that is not
+registered in the running language fails the `use:<name>` assertion with "no assertion plugin named ... is
+registered", so a case that uses a plugin needs it registered in every language that runs the case.
+
+Plugins run where cases run: the CLI, the pytest plugin, `describeCases` and `run_cases` / `runCases`. `t.meets` in
+code does not see registered plugins in 0.1; call your function directly in a code test.
+
+Next: [conformance](conformance).

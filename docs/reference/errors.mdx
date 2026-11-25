@@ -1,0 +1,50 @@
+---
+title: Errors
+description: Every evals.* error code, when it is raised, and what to do about it.
+---
+
+Every error Viewport Evals raises extends Viewport Core's `ViewportError`, carries a stable `code`, and has the same
+code and message in both languages. Classes: `ViewportEvalsError` for most codes, `FixtureError` for fixture
+problems, `ConfigError` for config and agent lookup, `CaseLoadError` (a core `SpecError`) for invalid case files.
+TypeScript also has `ReplayMissError` for a request the recording cannot answer.
+
+A code can reach you two ways. **Thrown**: from `trace()`, `t.called`, `t.meets` or a config load, as an exception.
+**In a verdict**: when the runner cannot evaluate a case, its status is `error` and `verdict.error` holds
+`{ code, message }`. Either way the CLI exits 1 for a case error and 2 for a usage or config error.
+
+| Code | When | What to do |
+|---|---|---|
+| `evals.case_invalid` | a case file or an inline `expect` block fails validation: unknown key, wrong type, bad matcher. Issues carry file, line, column and a did-you-mean | fix the key; `viewport-evals validate` lists every issue |
+| `evals.config_invalid` | an unknown or ill-typed config key, a bad `VIEWPORT_EVALS_*` value, an unknown reporter, or a `Trace` entered twice | the message names the key or variable |
+| `evals.agent_not_found` | a case names an unregistered agent, no agent is registered, or several are and the case names none | register the agent, or add `agent:` to the case |
+| `evals.fixture_missing` | `replay` or `rescore` with no fixture, or a replaying `trace()` that calls a model with no recording | record locally (`auto`, or `--mode record`) and commit the fixture |
+| `evals.fixture_stale` | in CI, the fixture's `case_hash` no longer matches the case's `input`, `agent` or `runs`, or it has fewer runs than the case asks for | re-record with `--rerecord` |
+| `evals.fixture_invalid` | a fixture file is not valid JSON or not `evals/fixture/v1` | re-record it; do not hand-edit exchanges |
+| `evals.recording_miss` | in replay, a model request matches no recorded exchange. The message shows a diff against the closest one | re-record after an intended change; otherwise the diff shows what drifted (prompt, tools, parameters) |
+| `evals.nothing_captured` | a trajectory assertion or `t.called` ran on a trace with no model or tool call, so a negative check could pass by accident. The message suggests the likely cause | wrap the client or install the adapter for your stack; set `allow_empty` for code that calls nothing |
+| `evals.judgment_missing` | a `judge` matcher needs a verdict that is not cached in the fixture, in CI or strict `replay`, where judges are never called | run locally in `auto` to cache it, commit the fixture |
+| `evals.judge_invalid` | an `llm_judge` / `llmJudge` completion did not answer with `{"passed", "score", "reason"}` JSON | fix the judge prompt or model |
+| `evals.judge_needs_async` | Python only: `t.meets` (sync) needed a judge that awaits IO | use `await t.ameets(...)` |
+| `evals.unpriced_model` | `t.usage.cost_usd` was read for a model the price table does not know. In a case, `budget.cost_usd` fails with the same message instead | add the model under `pricing` in config, or report `usage.cost_usd` |
+| `evals.plugin_options_invalid` | an assertion plugin's options failed its schema | fix the options in the case's `use:` entry |
+| `evals.script_exhausted` | a scripted model or fake judge was asked for more than it was given, or `assert_consumed` / `assertConsumed` found turns left over. The message shows the unexpected request | add the missing turn, or remove the extra one |
+| `evals.run_failed` | the runner hit an unexpected error outside your agent while running a case | report it; the message has the cause |
+
+## Codes that are reserved, not raised
+
+These appear in TypeScript's `EvalsErrorCode` type but are not raised as errors in 0.1:
+
+- `evals.plugin_not_found`: an unregistered plugin fails the `use:<name>` assertion with the message "no assertion
+  plugin named ... is registered" instead.
+- `evals.invalid_tool_call`: a tool call the framework rejected is recorded as a `tool_call` event whose
+  `error.type` is `invalid_tool_call`, and is asserted like any other tool error.
+- `evals.timeout`: a run that exceeds `timeout_ms` is aborted and recorded with error type `TimeoutError`, which
+  fails the run like any other agent error.
+
+## Errors from your agent
+
+An exception in your agent is not an Evals error. It becomes the trajectory's `error` (`type` and `message`). By
+default `error: false` applies, so the run fails with a single `error` assertion, `agent failed: <type>: <message>`,
+and the other assertions are skipped, so a crash is never buried under secondary failures. Assert on expected
+failures with `error: true` or `error: { type: ..., message: ... }`. `retries` re-runs a crashed run when the case
+does not expect an error.

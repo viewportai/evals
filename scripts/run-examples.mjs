@@ -1,7 +1,9 @@
 // Runs every example with no API keys and CI=true (strict replay), the way a new user's CI would.
 //
 //   examples/ts/<name>/      needs package.json with a "test" script; run with `corepack pnpm run test`
-//   examples/python/<name>/  needs pyproject.toml; run with `uv run --project <dir> pytest`
+//   examples/python/<name>/  with pyproject.toml: `uv run --project <dir> pytest`. With only main.py: it runs on the
+//                            package's own environment (`uv run --project python`), under pytest when it defines
+//                            `test_` functions, else as a script
 //
 // Usage: node scripts/run-examples.mjs [--allow-missing] [name...]
 //   --allow-missing  skip a language whose toolchain (pnpm via corepack, uv) is not installed, instead of failing
@@ -50,10 +52,19 @@ const languages = [
   {
     name: "python",
     toolchain: () => has("uv", ["--version"]),
-    command: (dir) =>
-      existsSync(join(dir, "pyproject.toml"))
-        ? { cmd: "uv", args: ["run", "--project", dir, "pytest", "-q"] }
-        : { error: "no pyproject.toml" },
+    command: (dir) => {
+      if (existsSync(join(dir, "pyproject.toml")))
+        return { cmd: "uv", args: ["run", "--project", dir, "pytest", "-q"] };
+      const main = join(dir, "main.py");
+      if (!existsSync(main)) return { error: "no pyproject.toml or main.py" };
+      const project = join(root, "python");
+      return /^(async )?def test_/m.test(readFileSync(main, "utf8"))
+        ? {
+            cmd: "uv",
+            args: ["run", "--project", project, "pytest", "-q", "-p", "viewport_evals", "-o", "addopts=", "main.py"],
+          }
+        : { cmd: "uv", args: ["run", "--project", project, "python", "main.py"] };
+    },
   },
 ];
 

@@ -1,0 +1,102 @@
+---
+title: CLI
+description: viewport-evals commands and flags. The Python and TypeScript CLIs share commands, flags, output, reports and exit codes.
+---
+
+Both packages ship a `viewport-evals` command on their own native runner, so a Python project needs no Node and a
+TypeScript project needs no Python. In a repository with both, `uv run viewport-evals` and
+`pnpm exec viewport-evals` agree on every case.
+
+```sh
+uv add --dev viewport-evals && uv run viewport-evals run
+pnpm add -D @viewportai/evals && pnpm exec viewport-evals run
+npx @viewportai/evals run          # one-off, without installing
+```
+
+`viewport-evals --version` prints the version; `viewport-evals <command> --help` prints a command's options.
+
+## run
+
+`viewport-evals run [globs...] [options]` runs YAML cases: the globs given, else the config's `cases`, else
+`evals/**/*.yaml`. `__fixtures__` directories are never read as cases.
+
+| Flag | Does |
+|---|---|
+| `--mode <mode>` | `auto`, `replay`, `record`, `rescore` or `live`. Default: `replay` under `CI`, else `auto` |
+| `--rerecord` | same as `--mode record` |
+| `--tag <tag>` | only cases with this tag; repeatable |
+| `--exclude-tag <tag>` | skip cases with this tag; repeatable |
+| `--grep <pattern>` | only cases whose id or description matches the regular expression |
+| `--reporter <name[=path]>` | `pretty`, `json`, `junit`, `markdown`, `github`; repeatable. See [reporters](reporters) |
+| `--concurrency <n>` | cases in parallel; default 4 |
+| `--accept` | fill `~` placeholders in `expect` from this run's recordings |
+| `--watch` | re-run when cases, fixtures or code change |
+| `--bail` | stop starting cases after the first failure |
+| `--config <path>` | the config file: `viewport.config.{ts,mts,js,mjs}` or a `pyproject.toml` |
+
+Output, the same in both languages (here, two cases rescored against the quickstart example's fixture):
+
+```
+PASS refund-happy-path  3ms
+FAIL wrong-first-tool  4ms
+  x tools.first: expected first issue_refund; got lookup_order
+    tools: lookup_order > issue_refund | 3 model calls | 423 tokens | $0.002025
+
+1 passed, 1 failed (rescore) in 0.00s
+```
+
+## validate
+
+`viewport-evals validate [globs...] [--config <path>]` loads and validates case files without running them. Every
+issue prints as `file:line:column path: message`, with a did-you-mean where one applies, and hints such as
+`expect.model_calls: 4 means exactly 4 model calls; did you mean { max: 4 }?`. Exits 2 on any issue.
+
+## show
+
+`viewport-evals show <fixture.json> [--run <n>] [--config <path>]` prints a recorded run as a tree: agents, model
+calls with tokens and cost, tool calls with arguments, approvals and skill loads.
+
+## schema
+
+`viewport-evals schema [case|fixture|report|verdict]` prints a JSON Schema. `--project` writes
+`.viewport/case.schema.json`: the case schema with your registered agent names and assertion plugin options, for
+editor autocomplete. Point case files at a schema with a modeline:
+`# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json`.
+
+## init
+
+`viewport-evals init [--no-ci]` creates an example case, a config (TypeScript: `viewport.config.ts`; Python:
+`evals/agent.py`, and it prints the `pyproject.toml` section to add) and `.github/workflows/evals.yml`. Existing files
+are left alone.
+
+## import
+
+`viewport-evals import <file> --case <id> [--append] [--out <fixture.json>] [--config <path>]` writes a trajectory
+(JSON or JSONL) or OTLP JSON GenAI spans into a case's fixture, for `--mode rescore`. `--append` adds runs instead
+of replacing them.
+
+## migrate
+
+`viewport-evals migrate [globs...] [--check]` upgrades case files and fixtures written for the pre-1.0
+`@viewportai/evals` format in place (for example `calls[].name` to `tool_name`, `pass_threshold: 4` to
+`min_passes: 4`). TypeScript CLI only; the Python CLI points you to it.
+
+## Environment
+
+| Variable | Sets |
+|---|---|
+| `VIEWPORT_EVALS_MODE` | the mode |
+| `VIEWPORT_EVALS_CONCURRENCY` | the case pool size |
+| `VIEWPORT_EVALS_CASES` | case globs, comma-separated |
+| `VIEWPORT_EVALS_FIXTURES_DIR` | one directory for all case fixtures |
+| `VIEWPORT_EVALS_INSTRUMENT` | `true`, `false`, or adapter slugs, comma-separated |
+| `CI` | when set (and not `false`), the default mode is `replay` and missing fixtures fail |
+| `GITHUB_ACTIONS` | when `true`, the `github` reporter is added |
+| `NO_COLOR` | plain output |
+
+Precedence, highest first: flags, environment, config file, defaults.
+
+## Exit codes
+
+`0` everything passed, was skipped or xfailed. `1` a case failed, errored or xpassed. `2` a usage, config or spec
+error.

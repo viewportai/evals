@@ -1,0 +1,103 @@
+---
+title: Quickstart
+description: Install Viewport Evals, write a trajectory test in code and as a YAML case, record once, replay in CI. Python and TypeScript side by side.
+---
+
+## Install
+
+```sh
+uv add --dev viewport-evals            # Python: import viewportai.evals; pytest plugin included
+pnpm add -D @viewportai/evals vitest   # TypeScript: library, vitest matchers, viewport-evals CLI
+```
+
+Adapters for your stack are optional extras or peer dependencies, for example `viewport-evals[langgraph]` or the
+`ai` package you already have.
+
+## Write a test in code
+
+Wrap the agent call in `trace()` and assert on what it did. The model here is a `script(...)` from the testing
+helpers, so the test runs with no keys; in your project you pass your real client.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="test_support.py"'>../examples/python/quickstart/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="test/support.test.ts"'>../examples/ts/quickstart/test/support.test.ts</include>
+
+The agent under test is a plain tool-use loop. `wrap(client)` from the Anthropic adapter is the one line that makes
+its model calls and tool calls visible; framework adapters such as LangGraph's need no line at all.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../examples/python/quickstart/main.py#agent</include>
+
+<include lang="ts" meta='tab="TypeScript" title="src/agent.ts"'>../examples/ts/quickstart/src/agent.ts</include>
+
+In TypeScript, register the matchers once in `vitest.config.ts`. In Python the pytest plugin loads on install, and
+`async def` tests run without pytest-asyncio.
+
+<include lang="ts" meta='title="vitest.config.ts"'>../examples/ts/quickstart/vitest.config.ts</include>
+
+`t.called(...)` raises `evals.nothing_captured` when the trace captured no model or tool call, so
+`assert not t.called("delete_account")` cannot pass just because capture was not set up.
+
+## Write the same test as a YAML case
+
+Register the agent once. In Python, add it to `pyproject.toml`:
+
+```toml
+[tool.viewport.evals]
+agent = "app.agents:support_agent"   # a str -> str callable gets the prompt; otherwise it gets a CaseInput
+```
+
+In TypeScript, use `viewport.config.ts` at the project root:
+
+<include lang="ts" meta='title="viewport.config.ts"'>../examples/ts/quickstart/viewport.config.ts</include>
+
+Then write cases in `evals/`. A single-case file's id defaults to its file name:
+
+<include lang="yaml" meta='title="evals/refund-happy-path.yaml"'>../examples/ts/quickstart/evals/refund-happy-path.yaml</include>
+
+The Python example runs the same case from a test with `run_cases`, which is what the CLI and the pytest plugin do:
+
+<include lang="python" meta='title="main.py"'>../examples/python/quickstart/main.py#yaml</include>
+
+Run them:
+
+```sh
+uv run viewport-evals run          # or: pytest (YAML cases are collected as tests, tags become markers)
+pnpm exec viewport-evals run       # or: describeCases("evals/**/*.yaml") in a vitest file
+```
+
+```
+PASS refund-happy-path  3ms
+
+1 passed (replay) in 0.04s
+```
+
+## Record once, replay forever
+
+You do not choose a mode for everyday work. Locally the default is `auto`: a test or case with a recording replays
+it, one without calls the model and records. Under `CI=true` the default is `replay`, which never calls a model and
+fails on a missing fixture.
+
+```sh
+pytest                                   # first local run records __fixtures__/<test file>/<test>.fixture.json
+pytest                                   # every run after replays: your code runs, the model does not
+pytest --rerecord                        # after an intentional behavior change
+pnpm exec viewport-evals run --rerecord  # same for YAML cases from the CLI
+```
+
+Commit the fixtures. A fixture holds the recorded HTTP exchanges (auth headers are never stored) and the trajectory
+of each run. See [modes and fixtures](concepts/modes-and-fixtures) for the details and a runnable record, replay and
+rescore example.
+
+## Gate CI
+
+Run the suite in your pull request workflow with no secrets. `CI=true` selects `replay`, so a pull request can never
+spend money or flake on a model, and the exit code fails the check:
+
+```sh
+uv run viewport-evals run --reporter junit=reports/evals.xml
+pnpm exec viewport-evals run --reporter github --reporter markdown=reports/evals.md
+```
+
+The [CI guide](guides/ci) has a complete workflow, including a nightly live run with pass thresholds.
+
+Next: [trajectories and traces](concepts/trajectories-and-traces).

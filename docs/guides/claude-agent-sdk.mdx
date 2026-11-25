@@ -1,0 +1,41 @@
+---
+title: Claude Agent SDK
+description: Test Claude Agent SDK agents end to end, the real Claude Code child process included, with a scripted model behind a local server.
+---
+
+**Adapter status:** built and tested in TypeScript (`@anthropic-ai/claude-agent-sdk` 0.3) and Python
+(`claude-agent-sdk` 0.2). Install the Python extra with `viewport-evals[claude-agent-sdk]`.
+
+## What is captured
+
+The SDK runs Claude Code as a child process, so capture has two halves. Use `query` from the adapter in place of the
+SDK's own; it has the same signature.
+
+- **Tool calls** come from hooks merged into your options; your own hooks still run. `PreToolUse` starts a call,
+  `PostToolUse` ends it with the result, `PostToolUseFailure` with the error. `SubagentStart` and `SubagentStop`
+  become `agent` events, and calls made inside a subagent are parented to it.
+- **Model calls** come from the message stream: one `model_call` per assistant message id (a message streamed in
+  several parts counts once), with input and cache tokens.
+- **The result message** gives `output`, and its `total_cost_usd` is spread over the model calls by output share,
+  so `budget.cost_usd` uses the cost Claude Code reported.
+
+`capture(options)` merges only the hooks, for code that cannot swap `query`; it records tool calls but not model
+calls.
+
+**Record and replay.** The model traffic leaves from the child process, where in-process interception cannot reach.
+Inside a recording or replaying `trace()`, the adapter points the child at a local replay proxy through
+`ANTHROPIC_BASE_URL` for the life of the query. Nothing to configure.
+
+## Test an agent
+
+`script(...).claudeAgentSdk()` / `.claude_agent_sdk()` serves the script over HTTP on 127.0.0.1; spread its `env`
+into the query's options and close it when done. The real Claude Code binary runs, tool calls included.
+
+<include lang="ts" meta='title="main.ts"'>../../examples/ts/claude-agent-sdk/main.ts#agent</include>
+
+<include lang="ts" meta='title="main.ts"'>../../examples/ts/claude-agent-sdk/main.ts#test</include>
+
+The Python adapter has the same shape: `from viewportai.evals.claude_agent_sdk import query`, then
+`async for message in query(prompt=..., options=options)`. A runnable Python example is not in the repository yet.
+
+The Claude Code binary is an optional platform dependency of the SDK. Without it, the example says so and exits.

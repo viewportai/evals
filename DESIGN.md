@@ -8,6 +8,33 @@ section 17 lists what Evals needs from it and the FOUNDATIONS changes this desig
 
 ---
 
+## 0. Positioning (owner decision, 2026-11-25)
+
+**Viewport Evals is a complete agent eval framework**: trajectory assertions (tools, args, order, round trips),
+output checks including LLM judges, token/cost/latency budgets, record/replay at the HTTP boundary, pass-rate
+thresholds, CI gates, framework adapters, score export, and an open, self-hostable results viewer, with identical
+semantics in Python and TypeScript proven by conformance vectors.
+
+Tagline: **tests for agents that act.** Record the model calls, fake the world, fast-forward the clock, and assert
+what the agent did to it, offline, in pytest and vitest, in front of every PR merge. It sits alongside observability
+platforms (Langfuse, Braintrust, LangSmith, Phoenix): traces come in, scores go out.
+
+What makes it stand out is that it tests **agents that take real actions** (section 20; build order 20.0):
+
+1. **Simulated worlds**: stateful fakes (customers, calendar, payments, inbox) whose tools act on state, with
+   end-state assertions on what changed. Reusable fake packs.
+2. **Invariants: rules over time** (`expect.invariants`): "approval before any send", "at most one charge per booking", "never
+   message without a grant", checked over the whole run, with failures that point at the offending step. The same
+   rule language as HITL policies, so a rule is enforced at runtime (HITL) and asserted in tests (Evals).
+3. **Production replay**: import traces from Langfuse, LangSmith or OTel, stub every tool with what actually
+   happened, re-run a new agent version, and diff the behavior.
+4. **Simulated time**: fast-forward reminders, waits, scheduled jobs and approval timeouts in long-horizon and
+   durable (DBOS-style, LangGraph-style) runs.
+5. **Simulated users**: a turn-producer hook for multi-turn conversations, with bridges to existing simulators
+   (Scenario, openevals, ADK) rather than our own engine.
+
+---
+
 ## 1. What it is
 
 Viewport Evals checks what an agent **did**, not only what it said: which tools it called, in what order, with which
@@ -909,6 +936,15 @@ Bounded concurrency everywhere, with `--concurrency` and `parallel_runs`.
 - No async operator registry: core's judge hook is enough. Core provides `stableJson(value, { indent })`, used for
   fixtures. `invalid_tool_call` is an Evals error code. The `trajectory` fixture yielding a `Trace` is confirmed.
 
+## 18a. v1 interface decision: every wait goes through the Clock (2026-11-25, packages lead)
+
+Core's `Clock` gains one required member before v0.1 ships, because adding it later would break user-written clocks:
+TS `sleep(ms, signal?): Promise<void>` (rejects with `signal.reason` on abort), Python `async def sleep(ms)`
+(cancelled with its task). Evals routes `timeout_ms` and every other wait through `clock.sleep`, so a fake clock fires
+timeouts without real waiting (long-horizon and durable workflows). Until core ships it, Evals falls back to a real
+timer for clocks without `sleep` (`ts/src/util.ts` `sleepOn`). Requested in `_work/core-requests.md`. Nothing else
+from the simulated-world direction is in v0.1.
+
 ## 19. API review log
 
 Reviewed by an api-designer subagent on 2026-11-25. Accepted and applied:
@@ -942,7 +978,266 @@ Not taken:
 - `snapshot()` inline values in Python: `--accept` with YAML placeholders covers authoring; inline-snapshot
   integration can come later without API changes.
 
+## 20. v1 standout capabilities (design, pending api-designer review)
+
+All five are first-class in both languages, YAML and code, with conformance vectors per feature. They compose:
+a production trace can be replayed into a world, under simulated time, with a simulated user, checked by
+invariants. New wire shapes are additive to `trajectory/v1` and `evals/case/v1` (new event types, new optional keys).
+
+### 20.0 Build order and scope (packages lead, after `_work/evals-competitive.md`)
+
+Before v0.1, in order: (1) `expect.invariants`, (2) `world:` fakes with end-state assertions, (3) simulated clock plus
+bridges to Temporal's time-skipping test environment and DBOS (time-boxed feasibility check), (4) one command that
+turns a Langfuse, LangSmith or Braintrust trace into a regression test with model and tool responses pinned,
+(5) exporters to Langfuse, Braintrust, LangSmith and Phoenix. Then the viewer (20.7) and the bridges in 20.8.
+Deferred past v0.1: a judge library, red teaming, hosted dashboards, Mastra and Pydantic AI adapters, `skills`
+assertions (already built; kept, not headlined). Our own replay layer stays (it is the moat), and so does the
+identical-verdicts guarantee.
+
+### 20.1 Simulated worlds
+
+A **World** is plain JSON state plus tools that act on it. Tools are core `Tool`s, so every adapter, HITL gate and
+Context binding works on them unchanged, and core records each call as a `tool_call`.
+
+```python
+from viewportai.evals import world, WorldError
+
+shop = world("shop", state={"orders": {"A-1001": {"status": "delivered", "total": 42.5}}, "refunds": {}})
+
+@shop.tool
+def issue_refund(state, order_id: str, amount: float) -> dict:
+    """Refund an order."""
+    order = state["orders"].get(order_id) or WorldError.raise_("not_found", f"no order {order_id}")
+    state["refunds"][f"R-{order_id[2:]}"] = {"order_id": order_id, "amount": amount}
+    return {"refund_id": f"R-{order_id[2:]}"}
+
+def test_refund(shop_world):            # pytest fixture per declared world: a fresh copy per test
+    with trace() as t:
+        run_agent(tools=shop_world.tools)
+    assert shop_world.changed == ["refunds['R-1001']"]
+```
+
+```ts
+import { defineWorld } from "@viewportai/evals";
+const shop = defineWorld({ name: "shop", state: { orders: { "A-1001": { status: "delivered", total: 42.5 } }, refunds: {} } })
+  .tool("issue_refund", { description: "Refund an order.", input_schema: {...} }, (state, { order_id, amount }) => { ... });
+const w = shop.create({ seed: { orders: { ... } } });   // fresh instance; seed deep-merges over the default state
+await trace(() => runAgent({ tools: w.tools }));
+expect(w.changed).toEqual(["refunds['R-1001']"]);
+```
+
+- **Instances** are isolated deep copies; `create({ seed })` deep-merges a seed. State must be JSON (checked).
+- **Change tracking** is by snapshot diff around each tool call (no proxies, identical in both languages): after a
+  call, the world emits one `world_change` event `{ world, tool_call_id, changes: [{ op: add|remove|replace, path,
+  before?, after? }] }` with `parent_id` = the tool call. Paths use core's JSONPath subset. Diff order is
+  deterministic (code point key order, array index order). A tool that throws rolls its state back (atomic calls).
+- **YAML**: `world: { shop: { use: shop, seed: {...} } }` at case or suite level; `expect.world.<name>`:
+  `state` (Matcher over the end state), `changed` (exact list of changed paths), `only_changed` (allow-list of path
+  prefixes), `unchanged` (path prefixes that must not change), `changes` (Matcher over the change list).
+- **Fake packs**: `@viewportai/evals/worlds` and `viewportai.evals.worlds`: `crm`, `calendar`, `payments`,
+  `inbox`, each a world with realistic tools, documented state shape and seed helpers. Same state shape and tool
+  semantics in both languages, pinned by vectors.
+
+### 20.2 Invariants: rules over time (`expect.invariants`)
+
+Rules over the whole run's events, evaluated after the run, vocabulary aligned with HITL (Action, Approval,
+Grant, Limit). A **selector** picks events: `{ tool: send_email, args: <Matcher> }` (a `tool_call`),
+`{ approval: { tool: send_email, status: [approved, allowed] } }` (an `approval` event; the HITL statuses), or
+`{ event: <type>, where: <Matcher> }` for anything else.
+
+```yaml
+expect:
+  invariants:
+  - name: approval before any send
+    each: { tool: send_email }
+    after: { approval: { tool: send_email, status: [approved, allowed] } }
+    same: $.call_id               # correlate: the approval's call_id equals the send's call_id
+  - name: one charge per booking
+    each: { tool: charge_card }
+    limit: { max: 1, by: $.args.booking_id }      # HITL Limit vocabulary: max, by (key), per (window, e.g. 24h)
+  - name: no message without a grant
+    each: { tool: send_sms }
+    after: { tool: record_grant, args: { customer_id: { same: $.args.customer_id } } }
+  - name: every charge gets a receipt
+    each: { tool: charge_card }
+    followed_by: { tool: send_receipt }
+  - name: never delete
+    never: { tool: delete_account }
+```
+
+Operators: `after` (each matching event is preceded by one matching the condition), `followed_by` (eventually
+followed), `limit` (`max`, partitioned `by` a key path, optionally `per` a time window, exactly HITL's Limit), `never`. `same: <path>` and the `{ same: <path> }` matcher correlate
+values between the two events. Approval correlation: the approval's `call_id` equals the gated tool_call's
+`call_id`; without one, fall back to `tool_call_id` (the tool_call event id), then event order. The document is shared with HITL: core owns the `invariant/v1` schema and selector semantics (via
+`_work/core-requests.md`, shared vectors in core `spec/conformance/invariants`); HITL enforces it before each action
+(policy `invariants:`, with optional `scope` and `effect` that Evals ignores; `followed_by` is Evals-only) and Evals
+asserts it over a finished trajectory. Failure messages name the offending event by position, turn and step:
+`invariant "approval before any send": step 7 (turn 1) send_email(to="a@b.co") has no approved approval before it`.
+Invariants in suite defaults and packs union (never silently dropped), and are also usable in code:
+`t.satisfies(after({tool: "send_email"}, {approval: ...}))` and `expect(t).toSatisfy(...)`. Worlds can ship
+default invariants (the payments pack ships "one charge per idempotency key").
+
+### 20.3 Production replay
+
+- **Importers** (CLI and library): `viewport-evals import langfuse|langsmith|otel <export file | --trace id>` maps
+  a production trace into a trajectory v1 with every tool call's real args and result, and writes a case plus a
+  fixture whose run has `source: imported`. Online fetch uses the platform's API with keys from env; file exports
+  work offline.
+- **Tool stubs**: `replay: { tools: recorded }` on a case serves every tool call from the imported trajectory
+  (matched by tool name plus canonical args, in order; a call the trace never made is `evals.replay_tool_miss`
+  unless `on_miss: live`). Works for any tool that runs through core's tool recording (`defineTool`, `wrapTool`,
+  world tools, adapters that wrap framework tools).
+- **Behavior diff**: `viewport-evals diff <baseline> <candidate>` (fixtures, reports, or `--against imported`)
+  prints and returns a `TrajectoryDiff`: tool sequence edits (LCS), argument diffs per aligned call, output diff,
+  model calls / tokens / cost / latency deltas, new invariant violations. `expect.baseline` asserts on it in a
+  case (`baseline: { tools: same, output: { judge: ... }, cost_usd: { max_increase: 0.2 } }`).
+
+### 20.4 Simulated time
+
+Built on core's `Clock.sleep` (18a). `simulatedClock({ start })` is a FakeClock with **auto-advance**: when every
+pending task is waiting on the clock, time jumps to the next due sleeper, so a 3-day reminder takes milliseconds.
+- `trace(fn, { clock })`, case `clock: { start: 2026-11-25T09:00:00Z }`, pytest fixture `clock`.
+- **Patching for code that does not take a Clock**: inside the scope, `Date.now`, `setTimeout`/`setInterval`
+  (TS) and `time.time`, `time.monotonic`, `datetime.now`, `asyncio.sleep`, `loop.time` (Python) follow the clock.
+  Opt out per scope.
+- **Bridges**: Temporal's time-skipping test environment (`WorkflowEnvironment` time skipping) and DBOS,
+  after a time-boxed feasibility check; infeasible bridges are reported, not faked.
+- **Durable runs**: `clock.advance("2d")` between `run` and `resume` for LangGraph interrupts and DBOS workflows
+  (`DBOS.sleep`, `recv` timeouts); recipes and tests for both. HITL approval expiry follows the same clock.
+- Trajectory timestamps are simulated time; `latency_ms` budgets read simulated durations.
+
+### 20.5 Simulated users
+
+A **turn producer** replaces the fixed `input.turns`: `(conversation) -> next user message | None` (stop), given the
+history, the agent's last reply and the world. Scripted producers (`user: { script: [...] }` with `when` branches)
+ship in the box; LLM personas come from existing simulators through thin bridges (Scenario, openevals, ADK), not
+our own engine. Simulated user turns are `message` events with `attributes.simulated: true`; their model traffic is
+recorded and replayed like the agent's.
+
+### 20.6 Score export
+
+Reporters `langfuse`, `langsmith`, `braintrust`, `phoenix` (plus an OTel span per case, `viewport.evals.*`): each verdict and assertion score is posted to the platform's
+scores/feedback API (keys from env, batched, retried, never fatal to the run unless `--strict-export`). Same
+reporter interface; same payloads in both languages, pinned by golden tests.
+
+### 20.7 Results viewer (agreed with the Console lead, mirrored in console/DESIGN.md section 7)
+
+One viewer, two hosts: `viewport-evals ui [dir] [--port 7073] [--open]` (both CLIs; 127.0.0.1 only, read-only,
+Host-header check) and embedded in Console at `/evals`.
+- **Results directory** (evals owns the schemas): default `.viewport/evals/runs/` (`results_dir`,
+  `VIEWPORT_EVALS_RESULTS_DIR`); on by default locally, off under `CI=true` unless `--results`. Per invocation
+  `<run_id>/run.json` (`evals/run/v1`: `evr_<ulid>`, started/ended, mode, git, language, config digest, counts,
+  status), `report.json` (`evals/report/v1`), per case `cases/<case_id>/verdict.json` and per attempt
+  `attempt-<n>.trajectory.jsonl` (streams while running), `attempt-<n>.world.json` (`evals/world/v1`: per world
+  `{before, after, changes}`), `attempt-<n>.invariants.json` (`evals/invariants/v1`), `attempt-<n>.diff.json`
+  (`evals/trajectory_diff/v1`). Atomic writes, JSONL appends, readers ignore unknown fields. Python and TS write
+  byte-identical files except timing.
+- **Read API** (evals owns spec and conformance; both languages): `GET /api/runs`, `/api/runs/:run`,
+  `/api/runs/:run/cases/:case`, `/api/runs/:run/cases/:case/attempts/:n/{trajectory,world,invariants,diff}`,
+  `/api/runs/:run/events` (SSE). TS `createResultsHandler({ dir })` from `@viewportai/evals/results` (Console reuses
+  it); Python serves it with stdlib `http.server`. Ids validated, no path traversal.
+- **UI**: `@viewportai/evals-viewer` in this repo under `viewer/` (React + the Viewport token preset), a component
+  library (`<EvalsViewer apiBase basePath link navigate />`, no router of its own) plus a prebuilt static bundle
+  shipped in the npm package and the Python wheel. Built by the Console lead on a `viewer/*` branch, reviewed by the
+  evals lead, merged after evals' gates pass.
+- **Simulated time** on the timeline: trajectory attribute `viewport.evals.clock = "simulated"`, optional per-event
+  `attributes["viewport.evals.wall_ms"]`; virtual time by default, wall time as a toggle.
+
+### 20.8 Additions proposed by the evals lead (for owner review)
+
+- **Model qualification matrix** (`run --model a,b,c` / `models:` in config): run one suite across models and
+  report pass rate, cost and latency side by side; the owner's own lesson "qualify a cheaper model on evals before
+  switching" as one command.
+- **Flake detection** (`run --repeat N` on failures): classifies a failure as flaky or regressed with the observed
+  pass rate, so CI gates on real regressions.
+- **Golden set from production** (`import ... --sample N --tag golden`): turn sampled production traces into
+  replayable cases; "a golden set gates every PR" with zero hand-writing.
+- **Promptfoo assertion and Pydantic Evals evaluator**: thin bridges that run Viewport `expect` blocks inside
+  those tools; distribution for teams already there, no dependency on them.
+- **Glob tool names** in sequences and selectors (`mcp__crm__*`): MCP tool names are namespaced.
+- **Failure triage** (`viewport-evals show --failed`): one screen per failing case with the first divergent step,
+  the invariant or assertion that failed, and a copy-paste repro command.
+
 ---
+
+### 20.9 Examples are the docs (owner requirement)
+
+`examples/<lang>/<name>/main.<ext>` (workspace convention in `_work/leads-brief.md`) holds end-to-end examples, same name in both languages, each tested by `make examples`
+with no API keys (fakes, recorded fixtures, simulated clock). Docs MDX pulls `#region` blocks with Fumadocs `<include>`, never
+copied code; `make docs` fails on any fenced ts/python block or missing include. Required set: (1) support refund agent, (2) marketing
+send with approval under an invariant (`expect.invariants`), (3) booking agent with deposits and reminders (world fakes +
+simulated clock), (4) Claude Agent SDK coding agent, (5) LangGraph agent replaying a Langfuse trace, (6) model-swap
+qualification: one suite across two models with pass-rate thresholds.
+
+### 20.10 API review of section 20 (api-designer, 2026-11-25). Binding where it differs from 20.1 to 20.9
+
+Accepted:
+1. **SimulatedClock** is Evals' own `Clock` (not core's FakeClock, which jumps past intermediate timers): it wakes one
+   due time at a time and lets pending tasks run between wakes (sinon `tickAsync`, trio `MockClock`). TS
+   `simulatedClock(start?)`, `await clock.advance("2d" | ms)`, `await clock.runUntil(iso)`, `await clock.idle()`;
+   Python `simulated_clock(start=None)`, `await clock.advance("2d")`, `run_until`, `idle`. Pytest fixture `clock`.
+2. **Safe auto-advance**: a busy counter (replay/live transports, core tool calls, `clock.hold(promise)`); time
+   only jumps at zero. In simulated runs `timeout_ms` stays on wall time; `max_simulated` (default `30d`) stops
+   runaway intervals. Python fakes time in the running event loop (`loop.time()`, so `wait_for`, `call_later`,
+   anyio follow it); `datetime.now`/`time.time` through `time-machine` (optional extra; process-global, so those
+   scopes run serially). uvloop unsupported.
+3. **Patching is opt-in**: default patches wall-clock reads plus Clock waits; timers only with
+   `trace(fn, { clock, patch: "timers" })` / `trace(clock=c, patch="timers")`; refuses when vitest fake timers are on.
+4. **In-code invariants**: `expect(t).toUphold(invariants)`, `t.violations(invariants)`; Python
+   `assert t.upholds(invariants)` (a truthy `Check`), `t.violations(...)`. `loadInvariants(path)` /
+   `load_invariants(path)` and YAML `expect.invariants: { file: policies/booking.yaml }` load the same file HITL
+   enforces. (`toSatisfy` collides with vitest.)
+5. **Invariant additions**: `not_after` (no X after Y; needs a HITL addendum, HITL can enforce it), selector
+   `ok: true|false` (failed calls), `followed_by.within` (Evals-only), `limit.sum` (HITL already has it), a load
+   warning when `after` has no `same`. Failure messages name the nearest candidate event:
+   `invariant "approval before any send" failed at event 12 (turn 1, step 3)` /
+   `send_email(...) has no earlier approval{...}` / `nearest: approval send_email status=denied at event 10`.
+6. **Worlds**: tool calls serialize per world instance; only `WorldError` is a domain error the model sees, any
+   other exception rolls back and fails the test; paths carry `$`; arrays diff by index (no moves); `world_change`
+   only when something changed (selectable by invariants); no magic fixtures: `shop.create(seed)` in both,
+   Python `raise WorldError("not_found", ...)`; TS `.tool()` accepts a Standard Schema.
+7. **End-state keys**: `state`, `changed` (exact sorted list), `only_changed`, `not_changed` (unions across suite
+   defaults like `not_called`). YAML `changes` cut; `w.changes` stays in code.
+8. **Trace-to-test**: `viewport-evals import langfuse:<id> | langsmith:<id> | braintrust:<id> | <file> --case <id>`
+   writes a case with `~` placeholders for `--accept`. Imported traces pin **tool** responses; model calls record
+   on the first run (no HTTP exchanges exist in a production trace). `on_miss: error | world | live`, default
+   `error`. `t.diff(baseline)`, `trajectoryDiff(a, b)` / `trajectory_diff(a, b)`; `max_increase` takes `"20%"` or USD.
+   LCS tie-break pinned by vectors.
+9. **Byte-identity hazards** pinned by vectors: code point (not UTF-16) key order, `1.0` vs `1`, NaN rejected, wake
+   order of simultaneous timers, inclusive `per` window start / exclusive end, stringified args in vendor exports.
+   Results files are byte-identical only for `verdict`, `world`, `invariants`, `diff` (not `run.json`).
+10. **Cuts**: YAML scripted users with `when` (the hook plus Scenario/openevals bridges instead); `show --failed`
+   folded into the pretty reporter; "golden set" becomes `import --sample N`. Promptfoo / Pydantic Evals bridges
+   move to last in the v0.1 order.
+**Agreed with the Console lead (supersedes the HTTP read API and SSE in 20.7)**: the results directory is the
+read API, served as static files. (1) `runs/index.json` is updated under an exclusive lock file with temp+rename and
+is rebuildable from run dirs (`viewport-evals results reindex`); a run dir missing from the index is invisible, not an
+error. (2) Indexes hold relative paths only (no absolute paths, no `..`) and carry `$schema` (`evals/index/v1`).
+(3) `runs/index.json` holds the newest 500 runs and links older pages `runs/index-<k>.json`. (4) While `run.json` is
+`running`, the viewer polls the run and case indexes every 2 s and reads `attempt-<n>.trajectory.jsonl` with HTTP
+Range from its last byte (full fetch fallback); writers append whole lines only. Serving rules for `viewport-evals ui`
+and Console alike: only `*.json` / `*.jsonl` from the layout, `application/json` / `application/x-ndjson`,
+`X-Content-Type-Options: nosniff`, never HTML or JS from the results dir, no symlinks out, no dotfiles; the viewer
+bundle is served from a separate path.
+
+### 20.11 Harrison dogfood requirements (`_work/harrison-feedback.md`)
+
+- **CR-EVALS-1 (P0)**: `make build` installs the built wheel into a clean venv inside the repo and runs
+  `pytest --version` plus one collected YAML case (`scripts/check-wheel.mjs`); CI runs it.
+- **CR-EVALS-2 (P0, with HITL)**: the `approvals` stream is approval events with `decision: ask` (a human was
+  involved). A new `gated` SequenceExpect stream holds every policy outcome (one per gated action) and adds
+  `status` and `decision` maps. Policy-only `allowed` reads never count as approvals.
+- **CR-EVALS-3**: attach-by-id capture (a trace that collects events emitted elsewhere under a `trajectory_id`,
+  built on core CR-CORE-1/5 durable sinks); `instrument()` warns when an auto adapter's framework is importable but
+  the adapter failed, instead of silently capturing nothing.
+- **CR-EVALS-4**: multi-episode cases: `input.script` mixing user turns, approval decisions, external events and
+  `advance: 24h` on the simulated clock (20.4), typed events delivered to the agent. Acceptance: Harrison's
+  inquiry-to-paid-booking-to-reminder case is one YAML file (also example 3 in 20.9).
+- **CR-EVALS-5**: `import` from a trajectory store or JSONL segments, with redaction, into rescore fixtures (part of
+  trace-to-test, 20.3).
+- **CR-EVALS-6**: matrix suites with conditional expectations (the model qualification matrix, 20.8).
+- **Durable runs**: captures must survive a DBOS queue worker thread and recovery in another process (core
+  CR-CORE-1, CR-CORE-5). Verified by re-running Harrison's POC tests against Evals HEAD.
 
 ## Build status
 
@@ -967,12 +1262,24 @@ Python (`python/`)
 - [x] Runner (`run_cases` / `arun_cases`), replay transport tests
 - [x] `trace()` + Trace view, testing fakes, judges
 - [x] Reporters, CLI, pytest plugin (`migrate` is TS-only)
-- [~] Adapters: anthropic, openai, otel, langgraph, claude_agent_sdk, openai_agents, pydantic_ai
+- [x] Adapters: anthropic, openai (httpx and httpx2), otel, langgraph, claude_agent_sdk, openai_agents (pydantic_ai deferred); script targets
 - [x] Conformance green (121 vectors identical TS + Python)
 
 Shared
-- [~] Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
-- [~] docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
-- [ ] README quickstarts match the shipped API
+- [~] Examples per 20.9 (six end-to-end, both languages); interim TS examples exist. Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
+- [x] docs/ MDX (20 pages, include-only, `make docs` green); README rewritten. docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
+- [x] README quickstarts match the shipped API
+- [~] v1 standout features (20.0 order; 20.10 binding): invariants (building, TS+Py), worlds, clock + Temporal/DBOS bridges, trace-to-test, exporters; turn-producer hook
+- [~] Score export reporters (building, TS+Py); results viewer (static results-dir contract agreed with Console, 20.10; Console lead builds `viewer/` on a `viewer/*` branch); additions in 20.8
 - [ ] Adversarial review clean
 - [ ] `make check` green, merged to main locally
+
+Follow-ups (found by the docs pass and Harrison, not yet done):
+- [ ] Python `trace()` lacks TS's `replay` (hosts/ignore/redact) option.
+- [ ] `t.meets` ignores assertion plugins (`use:`) in both languages.
+- [ ] `evals.plugin_not_found`, `evals.invalid_tool_call`, `evals.timeout` are declared but never raised: raise or remove.
+- [ ] Python agent as an unannotated one-arg callable receives `CaseInput`; document or accept the prompt string.
+- [ ] CR-EVALS-2 approvals/gated (queued with the invariants builder); CR-EVALS-3 instrument() warning + attach-by-id.
+- [ ] `make wheel-check` (CR-EVALS-1) and `make pack-check` are in `make build`.
+- [ ] Re-run Harrison's POC tests (`~/projects/harrison-platform/pocs/agent`) against HEAD; do not edit their code.
+

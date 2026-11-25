@@ -224,3 +224,22 @@ def test_run_cases_keyword_form(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.chdir(tmp_path)
     report = run_cases([lc], mode="live")
     assert report["verdicts"][0]["error"]["code"] == "evals.agent_not_found"
+
+
+def test_timeout_runs_on_the_injected_clock() -> None:
+    from viewportai.core.testing import FakeClock
+
+    clock = FakeClock()
+
+    async def stuck(_inp: CaseInput) -> str:
+        await asyncio.sleep(0)
+        clock.advance(60_000)  # 60 seconds of fake time pass instantly
+        await asyncio.Event().wait()
+        return "never"
+
+    import time
+
+    t0 = time.perf_counter()
+    v = run_case(case(timeout_ms=60_000), RunOptions(config=resolve_config(agent=stuck), mode="live", clock=clock))
+    assert time.perf_counter() - t0 < 5
+    assert v["runs"][0]["assertions"][0]["message"] == "agent failed: TimeoutError: timed out after 60000ms"

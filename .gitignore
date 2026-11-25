@@ -16,3 +16,8 @@ htmlcov/
 *.egg-info/
 python/dist/
 ts/schemas/
+
+# docs gate temp dirs (scripts/check-docs.mjs)
+python/.docs/
+examples/ts/.docs/
+python/.wheel-check/

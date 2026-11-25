@@ -43,6 +43,7 @@ from viewportai.core import (
 from viewportai.core._sink import coerce_event  # pyright: ignore[reportPrivateUsage]
 
 from .._config import MODES, CaseInput, EvalsConfig, Mode, resolve_agent, wants_prompt
+from .._dedupe import dedupe_events
 from .._errors import ViewportEvalsError
 from .._expect.evaluate import EvalContext, aevaluate, reads_trajectory
 from .._fixture import (
@@ -201,14 +202,32 @@ async def run_agent_once(
         if timeout_ms is None:
             await work()
         else:
-            try:
-                await asyncio.wait_for(work(), timeout_ms / 1000)
-            except TimeoutError:
-                raise TimeoutError(f"timed out after {timeout_ms}ms") from None
+            await _with_deadline(work(), timeout_ms, clock)
     except Exception as err:
         error = err
     t = recorder.finish(output=output, error=error) if error is not None else recorder.finish(output=output)
-    return cast("dict[str, Any]", to_json_value(t))
+    data = cast("dict[str, Any]", to_json_value(t))
+    data["events"] = dedupe_events(data["events"])
+    return data
+
+
+async def _with_deadline(work: Coroutine[Any, Any, None], ms: int, clock: Clock | None) -> None:
+    """Race ``work`` against the clock (every wait goes through the Clock, so a fake clock fires timeouts without
+    real waiting). The loser is cancelled. Raises ``TimeoutError: timed out after <ms>ms``."""
+    timer = (clock or SYSTEM_CLOCK).sleep(ms)
+    job: asyncio.Future[None] = asyncio.ensure_future(work)
+    deadline: asyncio.Future[None] = asyncio.ensure_future(timer)
+    try:
+        done, _ = await asyncio.wait({job, deadline}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for f in (job, deadline):
+            if not f.done():
+                f.cancel()
+    if job in done:
+        job.result()
+        return
+    await asyncio.gather(job, return_exceptions=True)
+    raise TimeoutError(f"timed out after {ms}ms")
 
 
 # ---------------------------------------------------------------- judges with the fixture's judgment cache
@@ -330,6 +349,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                 and not model_calls(t)
             ):
                 return {"error": _err("evals.nothing_captured", msg("verdict.nothing_captured", {"hint": ""}))}
+            t = {**t, "events": dedupe_events(t.get("events") or [])}  # stored fixtures may hold several layers
             assertions = await aevaluate(c.get("expect"), t, ctx)
             return {
                 "passed": all(a["passed"] for a in assertions),

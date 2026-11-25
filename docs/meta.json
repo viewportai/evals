@@ -1,0 +1,27 @@
+{
+  "title": "Evals",
+  "pages": [
+    "index",
+    "quickstart",
+    "---Concepts---",
+    "concepts/trajectories-and-traces",
+    "concepts/cases-and-expectations",
+    "concepts/modes-and-fixtures",
+    "concepts/matchers",
+    "concepts/judges-and-plugins",
+    "concepts/conformance",
+    "---Guides---",
+    "guides/langgraph",
+    "guides/openai-agents",
+    "guides/ai-sdk",
+    "guides/claude-agent-sdk",
+    "guides/pydantic-ai",
+    "guides/ci",
+    "---Reference---",
+    "reference/cli",
+    "reference/api",
+    "reference/case-schema",
+    "reference/errors",
+    "reference/reporters"
+  ]
+}

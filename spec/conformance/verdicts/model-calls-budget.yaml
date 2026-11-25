@@ -354,3 +354,49 @@ vectors:
       status: fail
       tags: []
       total: 1
+  - name: one call seen by two capture layers counts once
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, model: claude-haiku-4-5, response_id: r1, usage: { input_tokens: 10, output_tokens: 5 }, attributes: { viewport.evals.source: spans } }
+          - { type: model_call, model: claude-haiku-4-5, response_id: r1, usage: { input_tokens: 10, output_tokens: 5 }, attributes: { viewport.evals.source: client } }
+          - { type: tool_call, call_id: c1, tool_name: lookup, args: {}, attributes: { viewport.evals.source: client } }
+          - { type: tool_call, call_id: c1, tool_name: lookup, args: {}, result: 1, attributes: { viewport.evals.source: framework } }
+    expect: { model_calls: 1, tools: { exactly: [ lookup ] }, budget: { tokens: 15 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - lookup
+              expected:
+                - lookup
+              message: sequence is lookup
+              name: tools.exactly
+              passed: true
+              score: 1
+            - actual: 1
+              expected: 1
+              message: "model calls: 1"
+              name: model_calls
+              passed: true
+            - actual: 15
+              expected: 15
+              message: 15 tokens <= 15 tokens
+              name: budget.tokens
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.000035
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - lookup
+      status: pass
+      tags: []
+      total: 1

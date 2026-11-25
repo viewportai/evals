@@ -1,0 +1,59 @@
+---
+title: CI
+description: Gate every pull request on replayed trajectory tests with no secrets, and run a live suite with pass thresholds before deploys.
+---
+
+Two tiers work well for agents:
+
+- **Golden, on every pull request.** A small, fast set replayed from committed fixtures. No API keys, no model calls,
+  deterministic. It gates the merge.
+- **Full, before deploys or nightly.** A larger suite in `live` mode with `runs` and `pass_threshold`, so
+  nondeterminism becomes a pass rate you can gate on. It costs money, so it does not run on every pull request.
+
+## Why CI never calls a model
+
+When `CI` is set, the default mode is `replay`. A missing or stale fixture, a request the recording cannot answer,
+or a judge verdict that is not cached each fail the case as an error. A pull request can never spend money, need a
+secret, or pass because a model happened to answer well. Record locally (`auto` records only what is missing,
+`--rerecord` refreshes everything) and commit the fixtures with the change.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | every case passed, was skipped, or failed as expected (`xfail`) |
+| 1 | some case failed, errored, or passed unexpectedly (`xpass`) |
+| 2 | usage or spec error: a bad flag, an invalid case file, a config error |
+
+## A workflow
+
+This GitHub Actions workflow runs the golden tier on pull requests and the full tier on `main`:
+
+<include lang="yaml" meta='title=".github/workflows/agent-evals.yml"'>../../examples/ci/github-actions.yml</include>
+
+For a Python project, the golden step is:
+
+```yaml
+- uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+- run: uv sync
+- run: uv run viewport-evals run --tag golden --reporter junit=reports/evals-junit.xml
+# or, with the pytest plugin: uv run pytest -m golden
+```
+
+`viewport-evals init` writes a starter workflow for your language next to an example case.
+
+## Reporters in CI
+
+- `github` writes annotations on the failing case's line and a step summary. It is on by default when
+  `GITHUB_ACTIONS=true`.
+- `junit=path` feeds test result views in most CI systems.
+- `markdown=path` writes a summary sized for a pull request comment.
+- `json=path` writes the `evals/report/v1` report, identical in both languages, for your own tooling.
+
+Pass `--reporter` more than once to combine them. Details: [reporters](../reference/reporters).
+
+## Selecting cases
+
+Tag golden cases (`tags: [golden]`) and select them with `--tag golden` (CLI) or `-m golden` (pytest). Use
+`--exclude-tag`, `--grep` on id or description, and `--bail` to stop starting cases after the first failure.
+`--concurrency` sets the case pool (default 4).

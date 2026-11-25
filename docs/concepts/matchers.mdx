@@ -1,0 +1,76 @@
+---
+title: Matchers
+description: One plain-data language for tool arguments, results and output, in YAML and in code, with helpers in both languages.
+---
+
+A matcher is plain data, so a YAML case, an inline `t.meets({...})` and a helper call such as `lte(100)` are the
+same document. The engine is Viewport Core's, shared with HITL policies, and both languages give the same answer
+and the same failure message.
+
+- A literal (string, number, boolean, null) matches by deep equality.
+- An object whose keys are all operators applies every operator: `{ gt: 0, lte: 100 }`.
+- Any other object is a partial pattern: listed keys must match, extra keys are allowed, a missing key fails.
+- An object that mixes operators and field names is a load error. To match a field whose name is an operator, use
+  `fields`: `{ fields: { is: "refund" } }`.
+
+## In code
+
+`t.called(tool, args)` checks that some call to `tool` has matching arguments. Helpers build operator objects:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/matchers/main.py#called</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/matchers/main.ts#called</include>
+
+`t.meets(...)` takes a whole `expect:` block, and literal operator objects work as well as helpers:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/matchers/main.py#meets</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/matchers/main.ts#meets</include>
+
+A failed check explains itself, one line per failed assertion, with the path, the expectation and the actual value:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/matchers/main.py#failure</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/matchers/main.ts#failure</include>
+
+## Operators and helpers
+
+| Operator | Passes when | Python helper | TypeScript helper |
+|---|---|---|---|
+| `equals` | deep equal (exact, not partial) | `equals(v)` | `equals(v)` |
+| `gt` `gte` `lt` `lte` | the number comparison holds | `gt(n)` ... `lte(n)` | `gt(n)` ... `lte(n)` |
+| `contains` | substring of a string, or some array element matches | `contains(m)` | `contains(m)` |
+| `not_contains` | the negation of `contains` | `not_contains(m)` | `notContains(m)` |
+| `icontains` | case-insensitive substring | `icontains(s)` | `icontains(s)` |
+| `starts_with`, `ends_with` | prefix or suffix | `starts_with(s)`, `ends_with(s)` | `startsWith(s)`, `endsWith(s)` |
+| `regex` | RE2 search, unanchored; flags `i`, `m`, `s` | `regex(p, flags)` | `regex(p, flags)` |
+| `glob` | anchored glob: `*`, `?`, `[a-z]` | none: write `{"glob": "..."}` | none: write `{ glob: "..." }` |
+| `len` | length of a string, array or object is in a Range | `len_(r)` | `len(r)` |
+| `is` | the JSON type: `string`, `number`, `integer`, `boolean`, `object`, `array`, `null` | `is_(t)` | `is(t)` |
+| `exists` | present (`true`) or missing (`false`) | `exists(b)` | `exists(b)` |
+| `jsonpath` | every node the path selects matches | `jsonpath(path, m)` | `jsonpath(path, m)` |
+| `json_schema` | the value validates against a JSON Schema | `json_schema(s)` | `jsonSchema(s)` |
+| `any_of`, `all_of` | some or every matcher passes | `any_of(*ms)`, `all_of(*ms)` | `anyOf(...ms)`, `allOf(...ms)` |
+| `not` | the matcher fails | `not_(m)` | `not(m)` |
+| `fields` | partial match on field names that collide with operators | `fields(**f)` | `fields(f)` |
+| `judge` | a [judge](judges-and-plugins) passes the value | `judge(rubric, threshold=...)` | `judge(rubric, { threshold })` |
+
+TypeScript also exports every helper on the `m` namespace (`m.lte(100)`). Python appends an underscore where the name
+is a keyword or builtin (`is_`, `not_`, `len_`). Vitest's asymmetric matchers (`expect.any(...)`) are not accepted
+inside Viewport matchers: one language, so YAML and code agree.
+
+Details that keep both languages identical:
+
+- Regex is RE2 everywhere: linear time, no lookaround, no backreferences.
+- JSONPath is a subset of RFC 9535 (`$`, `.name`, `['name']`, `[n]`, `[-n]`, `[*]`, `.*`); filters and `..` are
+  load errors.
+- `json_schema` and `jsonpath` parse a string that holds JSON, and an `output` check unwraps a fenced json block
+  first, so `output: { jsonpath: { $.status: issued } }` works on a model's JSON answer.
+- String operators never stringify: the number `42` does not contain `"4"`. A matcher applied to the wrong type is
+  "unknown", which fails an expectation and says why.
+
+Mistakes are caught when the case loads, with file, line and column: unknown operators with a did-you-mean, an
+invalid regex or JSONPath, `min` greater than `max`, and the pre-1.0 operator names `type`, `path`, `length` and
+`schema` (now `is`, `jsonpath`, `len` and `json_schema`).
+
+Next: [judges and plugins](judges-and-plugins).

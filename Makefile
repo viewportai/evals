@@ -2,7 +2,7 @@
 PNPM := corepack pnpm
 UV := uv
 .PHONY: setup setup-ts setup-py codegen fix lint lint-ts lint-py types types-ts types-py test test-ts test-py \
-        conformance build build-ts build-py examples docs check
+        conformance build build-ts build-py pack-check wheel-check examples docs check
 
 setup: setup-ts setup-py
 setup-ts:
@@ -38,7 +38,11 @@ test-py:
 conformance:
 	node scripts/conformance.mjs
 
-build: build-ts build-py
+build: build-ts build-py pack-check wheel-check
+wheel-check:
+	node scripts/check-wheel.mjs
+pack-check:
+	node scripts/check-pack.mjs
 build-ts:
 	cd ts && $(PNPM) exec tsup && $(PNPM) exec publint --pack npm && $(PNPM) exec attw --pack . --profile esm-only
 build-py:

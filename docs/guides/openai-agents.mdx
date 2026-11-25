@@ -1,0 +1,53 @@
+---
+title: OpenAI Agents SDK
+description: Test OpenAI Agents SDK agents, handoffs and tools in Python and TypeScript with automatic capture and a scripted model.
+---
+
+**Adapter status:** built and tested in TypeScript (`@openai/agents` 0.22) and Python (`openai-agents` 0.26).
+Install the Python extra with `viewport-evals[openai-agents]`.
+
+## What is captured
+
+The first `trace()` adds a tracing processor next to your own exporters (`addTraceProcessor` /
+`add_trace_processor`), so nothing you configured is replaced.
+
+| Span | Event |
+|---|---|
+| `agent` | `agent` (its name), parent of everything the agent did |
+| `response`, `generation` | `model_call` with model, usage and response id |
+| `function` | `tool_call` with args and the result or the span's error |
+| `handoff` | `handoff` (`from_agent`, `to_agent`) |
+| `guardrail` | `guardrail` (name, triggered), assertable with `events` |
+
+If tracing is disabled with `OPENAI_AGENTS_DISABLE_TRACING`, nothing is captured, and a run that asserts on the
+trajectory fails with `evals.nothing_captured` naming the cause. In TypeScript the SDK turns tracing off under
+`NODE_ENV=test`, which vitest sets; in that case only (and unless `OPENAI_AGENTS_DISABLE_TRACING` is set) the
+adapter turns tracing on with Viewport's processor as the only one, so tests capture trajectories and export
+nothing.
+
+## Test an agent
+
+`script(...).openai_agents()` / `.openaiAgents()` is a `Model` that plays the script.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/openai-agents/main.py#agent</include>
+
+<include lang="ts" meta='tab="TypeScript" title="src/agent.ts"'>../../examples/ts/openai-agents/src/agent.ts</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/openai-agents/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="test/support.test.ts"'>../../examples/ts/openai-agents/test/support.test.ts</include>
+
+The TypeScript example hands off from a triage agent to a support agent. Handoffs count as tool calls named
+`transfer_to_<agent>` in the model's script and as `handoff` events in the trace; `t.within("support")` scopes the
+tool assertions to the agent that did the work. In YAML:
+
+```yaml
+expect:
+  agents: { exactly: [triage, support], within: { support: { tools: { exactly: [lookup_order, issue_refund] } } } }
+  handoffs: [support]
+```
+
+## With a real model
+
+Use the default OpenAI model provider. Its HTTP traffic to `api.openai.com` is recorded on the first local run and
+replayed after. See [modes and fixtures](../concepts/modes-and-fixtures).
