@@ -1,0 +1,39 @@
+{
+  "id": "6a1f0000-0000-4000-8000-0000000000a1",
+  "name": "refund_agent",
+  "run_type": "chain",
+  "start_time": "2026-11-23T09:15:00.123456",
+  "end_time": "2026-11-23T09:15:02.000001",
+  "trace_id": "6a1f0000-0000-4000-8000-0000000000a1",
+  "parent_run_id": null,
+  "inputs": { "input": "Refund order A-2002" },
+  "outputs": { "output": "Refund failed: order not found." },
+  "error": null,
+  "child_runs": [
+    {
+      "id": "6a1f0000-0000-4000-8000-0000000000a2",
+      "name": "gpt-4.1",
+      "run_type": "llm",
+      "start_time": "2026-11-23T09:15:00.200000",
+      "end_time": "2026-11-23T09:15:00.900250",
+      "trace_id": "6a1f0000-0000-4000-8000-0000000000a1",
+      "extra": { "invocation_params": { "model_name": "gpt-4.1" } },
+      "prompt_tokens": 300,
+      "completion_tokens": 25,
+      "total_tokens": 325,
+      "child_runs": []
+    },
+    {
+      "id": "6a1f0000-0000-4000-8000-0000000000a3",
+      "name": "lookup_order",
+      "run_type": "tool",
+      "start_time": "2026-11-23T09:15:01.000000",
+      "end_time": "2026-11-23T09:15:01.100000",
+      "trace_id": "6a1f0000-0000-4000-8000-0000000000a1",
+      "inputs": { "input": "{\"order_id\": \"A-2002\"}" },
+      "outputs": null,
+      "error": "KeyError: 'A-2002'",
+      "child_runs": []
+    }
+  ]
+}

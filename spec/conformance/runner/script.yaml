@@ -1,0 +1,387 @@
+description: >-
+  Multi-episode cases (input.script). Each step is an episode: user, approval and event steps call the agent once with CaseInput.event and CaseInput.episode; advance moves the case clock between a suspend and a resume event, waking due timers. Events carry episode_id "ep_<step>". On a clock, an agent call still waiting on simulated time is suspended and resumes when an advance wakes it; one still waiting when the script ends fails the run (EpisodeSuspended). Harness extras: a step's `wait` awaits that much simulated time before its events (an asyncio.sleep / setTimeout on the patched timers); `later: { after, events }` starts background work that emits its events after that much simulated time; on a case clock a scripted event without started_at gets the simulated now. With `trace: true` the output adds `inputs` (per agent call: episode, turn, prompt, event) and `timeline` (per run, each event's type, tool_name, episode_id, turn, started_at, wait_id, wait_for, until, waited_ms when present).
+vectors:
+  - name: without a clock, every step runs the agent with its typed event
+    mode: live
+    trace: true
+    case:
+      id: v
+      allow_empty: true
+      input:
+        script:
+          - user: book Saturday
+          - approval: { status: approved, approval_id: ap_1, by: owner }
+          - event: { type: payment.succeeded, amount_cents: 5000 }
+      expect: { output: paid }
+    agent:
+      - events: [ { type: model_call, model: m } ]
+        output: quote sent
+      - output: booked
+      - events: [ { type: tool_call, tool_name: mark_paid } ]
+        output: paid
+    expected:
+      calls: 3
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            content: book Saturday
+            type: user
+          prompt: book Saturday
+          turn: 0
+        - episode: 1
+          event:
+            approval_id: ap_1
+            by: owner
+            status: approved
+            type: approval
+          prompt: book Saturday
+          turn: 1
+        - episode: 2
+          event:
+            amount_cents: 5000
+            type: payment.succeeded
+          prompt: book Saturday
+          turn: 2
+      timeline:
+        - - episode_id: ep_0
+            turn: 0
+            type: model_call
+          - episode_id: ep_2
+            tool_name: mark_paid
+            turn: 2
+            type: tool_call
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - mark_paid
+        status: pass
+        tags: []
+        total: 1
+  - name: an advance wakes a durable timer in its own episode at the simulated time
+    mode: live
+    trace: true
+    case:
+      id: v
+      allow_empty: true
+      clock: { start: 2026-11-25T09:00:00Z }
+      input:
+        script:
+          - user: book Saturday
+          - event: { type: payment.succeeded }
+          - advance: 24h
+      expect: { tools: [ send_reminder ] }
+    agent:
+      - output: quote sent
+      - later: { after: 23h, events: [ { type: tool_call, tool_name: send_reminder } ] }
+        output: paid
+    expected:
+      calls: 2
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            content: book Saturday
+            type: user
+          prompt: book Saturday
+          turn: 0
+        - episode: 1
+          event:
+            type: payment.succeeded
+          prompt: book Saturday
+          turn: 1
+      timeline:
+        - - episode_id: ep_2
+            started_at: 2026-11-25T09:00:00.000Z
+            turn: 2
+            type: suspend
+            until: 2026-11-26T09:00:00.000Z
+            wait_for: timer
+            wait_id: advance-2
+          - episode_id: ep_2
+            started_at: 2026-11-26T08:00:00.000Z
+            tool_name: send_reminder
+            turn: 2
+            type: tool_call
+          - episode_id: ep_2
+            started_at: 2026-11-26T09:00:00.000Z
+            turn: 2
+            type: resume
+            wait_id: advance-2
+            waited_ms: 86400000
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  - send_reminder
+                expected:
+                  - send_reminder
+                message: "all present: send_reminder"
+                name: tools.called
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 86400000
+              model_calls: 0
+              tokens: 0
+              tools:
+                - send_reminder
+        status: pass
+        tags: []
+        total: 1
+  - name: an agent call waiting on the clock is suspended and resumed by the next advance
+    mode: live
+    trace: true
+    case:
+      id: v
+      allow_empty: true
+      clock: { start: 2026-11-25T09:00:00Z }
+      input:
+        script:
+          - approval: { status: approved }
+          - user: still there?
+          - advance: 2h
+      expect: { output: quote sent, tools: [ send_quote ] }
+    agent:
+      - wait: 1h
+        events: [ { type: tool_call, tool_name: send_quote } ]
+        output: quote sent
+      - output: yes
+    expected:
+      calls: 2
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            status: approved
+            type: approval
+          prompt: ""
+          turn: 0
+        - episode: 1
+          event:
+            content: still there?
+            type: user
+          prompt: still there?
+          turn: 1
+      timeline:
+        - - episode_id: ep_2
+            started_at: 2026-11-25T09:00:00.000Z
+            turn: 2
+            type: suspend
+            until: 2026-11-25T11:00:00.000Z
+            wait_for: timer
+            wait_id: advance-2
+          - episode_id: ep_2
+            started_at: 2026-11-25T10:00:00.000Z
+            tool_name: send_quote
+            turn: 2
+            type: tool_call
+          - episode_id: ep_2
+            started_at: 2026-11-25T11:00:00.000Z
+            turn: 2
+            type: resume
+            wait_id: advance-2
+            waited_ms: 7200000
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  - send_quote
+                expected:
+                  - send_quote
+                message: "all present: send_quote"
+                name: tools.called
+                passed: true
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 7200000
+              model_calls: 0
+              tokens: 0
+              tools:
+                - send_quote
+        status: pass
+        tags: []
+        total: 1
+  - name: a call still waiting when the script ends fails the run
+    mode: live
+    trace: true
+    case:
+      id: v
+      allow_empty: true
+      clock: { start: 2026-11-25T09:00:00Z }
+      input:
+        script:
+          - user: remind me tomorrow
+          - advance: 1h
+      expect: { output: done }
+    agent:
+      - wait: 24h
+        output: done
+    expected:
+      calls: 1
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            content: remind me tomorrow
+            type: user
+          prompt: remind me tomorrow
+          turn: 0
+      timeline:
+        - - episode_id: ep_1
+            started_at: 2026-11-25T09:00:00.000Z
+            turn: 1
+            type: suspend
+            until: 2026-11-25T10:00:00.000Z
+            wait_for: timer
+            wait_id: advance-1
+          - episode_id: ep_1
+            started_at: 2026-11-25T10:00:00.000Z
+            turn: 1
+            type: resume
+            wait_id: advance-1
+            waited_ms: 3600000
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  message: episode 0 still waits on the clock when the script ends; add an advance step after it
+                  type: EpisodeSuspended
+                expected: false
+                message: "agent failed: EpisodeSuspended: episode 0 still waits on the clock when the script ends; add an advance step after it"
+                name: error
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 3600000
+              model_calls: 0
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1
+  - name: an advance past max_simulated fails the run
+    mode: live
+    case:
+      id: v
+      allow_empty: true
+      clock: { start: 2026-11-25T09:00:00Z, max_simulated: 7d }
+      input:
+        script:
+          - user: hi
+          - advance: 8d
+      expect: { output: ok }
+    agent:
+      - output: ok
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  message: advance 8d would pass max_simulated (7d after 2026-11-25T09:00:00.000Z)
+                  type: evals.simulated_time_exceeded
+                expected: false
+                message: "agent failed: evals.simulated_time_exceeded: advance 8d would pass max_simulated (7d after 2026-11-25T09:00:00.000Z)"
+                name: error
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 1
+  - name: a prompt case on a clock is one user episode at the clock's start
+    mode: live
+    trace: true
+    case:
+      id: v
+      allow_empty: true
+      clock: { start: 2026-11-25T09:00:00Z }
+      input: hello
+      expect: { output: hi }
+    agent:
+      - events: [ { type: model_call, model: m } ]
+        output: hi
+    expected:
+      calls: 1
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            content: hello
+            type: user
+          prompt: hello
+          turn: 0
+      timeline:
+        - - episode_id: ep_0
+            started_at: 2026-11-25T09:00:00.000Z
+            turn: 0
+            type: model_call
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1

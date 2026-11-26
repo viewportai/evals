@@ -28,6 +28,9 @@ from ._layout import is_results_path, results_content_type
 
 DEFAULT_UI_PORT = 7073
 RESULTS_PREFIX = "/results/"
+VIEWER_PREFIX = "/_viewer/"
+"""The viewer bundle's files are served under ``/_viewer/``; its ``index.html`` references them there."""
+VIEWER_SEGMENT = "_viewer"
 
 _BASE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -266,39 +269,33 @@ class _Handler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if segments[0] == VIEWER_SEGMENT:
+            self._viewer_file(segments[1:])
+            return
+        # Every other path is the app shell: the viewer routes on the client.
         if self.bundle is None:
-            if len(segments) == 1 and segments[0] in ("", "index.html"):
-                body = placeholder_page(self.directory).encode()
-                self._send(
-                    200,
-                    {
-                        "Content-Type": "text/html; charset=utf-8",
-                        "Cache-Control": "no-store",
-                        "Content-Security-Policy": _PAGE_CSP,
-                    },
-                    body,
-                )
-                return
+            body = placeholder_page(self.directory).encode()
+            headers = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}
+            self._send(200, {**headers, "Content-Security-Policy": _PAGE_CSP}, body)
+            return
+        index = contained_file(self.bundle, "index.html")
+        if index is None:
             self._fail(404, "not_found")
             return
-        if any(s.startswith(".") for s in segments):
-            self._fail(404, "not_found")
-            return
-        last = segments[-1]
-        rel = "index.html" if last == "" or "." not in last else "/".join(segments)
+        headers = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}
+        self._send_file(index, {**headers, "Content-Security-Policy": _BUNDLE_CSP})
+
+    def _viewer_file(self, segments: list[str]) -> None:
+        """The viewer's own files: only a bundle's, only known types, never a dotfile or a symlink out."""
+        rel = "/".join(segments)
         kind = _BUNDLE_TYPES.get(os.path.splitext(rel)[1].lower())
-        file = contained_file(self.bundle, rel) if kind is not None else None
+        safe = rel != "" and not any(s == "" or s.startswith(".") for s in segments)
+        file = contained_file(self.bundle, rel) if self.bundle is not None and safe and kind is not None else None
         if file is None or kind is None:
             self._fail(404, "not_found")
             return
-        self._send_file(
-            file,
-            {
-                "Content-Type": kind,
-                "Cache-Control": "no-cache" if rel == "index.html" else "public, max-age=3600",
-                "Content-Security-Policy": _BUNDLE_CSP,
-            },
-        )
+        headers = {"Content-Type": kind, "Cache-Control": "public, max-age=3600"}
+        self._send_file(file, {**headers, "Content-Security-Policy": _BUNDLE_CSP})
 
     def do_GET(self) -> None:
         try:

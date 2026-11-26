@@ -188,3 +188,32 @@ describe("reporterFor", () => {
     expect(seen).toEqual(["a:start", "b:start", "a:case", "b:case", "a:end", "b:end"]);
   });
 });
+
+describe("model matrix and flakes", () => {
+  it("pretty and markdown show the side-by-side table and each flake", async () => {
+    const { modelSummary } = await import("../../src/matrix.js");
+    const { summaryLines, verdictLines } = await import("../../src/report/pretty.js");
+    const v = {
+      ...(verdicts[0] as (typeof verdicts)[number]),
+      id: "refund",
+      model: "claude-haiku-4-5",
+      status: "fail" as const,
+      flake: { status: "flaky" as const, passes: 2, reruns: 3 },
+    };
+    const r = {
+      ...report([v]),
+      ok: true,
+      models: modelSummary([v], ["claude-haiku-4-5"]),
+      flakes: { flaky: 1, regressed: 0 },
+    };
+    const head = verdictLines(v)[0] as string;
+    expect(head).toContain("refund [claude-haiku-4-5]");
+    expect(head).toContain("flaky: 2 of 3 re-runs passed");
+    const lines = summaryLines(r);
+    expect(lines[1]).toMatch(/^model .*pass rate/);
+    expect(lines).toContain("flaky: 1, regressed: 0");
+    const md = formatMarkdown(r);
+    expect(md).toContain("| Model | Pass | Fail | Error | Pass rate | Cost | Latency |");
+    expect(md).toContain("flaky: 2 of 3 re-runs passed");
+  });
+});

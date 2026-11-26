@@ -1,0 +1,83 @@
+{
+  "id": "6f1c2a9e-4b7d-4e21-9a0c-3d5e8f7a1b42",
+  "name": "support-agent",
+  "timestamp": "2026-11-20T14:02:11.000Z",
+  "environment": "production",
+  "release": "support-agent@2026.11.18",
+  "tags": ["support", "refunds"],
+  "input": { "messages": [{ "role": "user", "content": "Order LT-4810 came with a cracked kettle. Can you refund it?" }] },
+  "output": { "messages": [{ "role": "assistant", "content": "I refunded $54.00 for the cracked kettle on order LT-4810 (refund RE-1). It will reach your card in 3 to 5 days." }] },
+  "observations": [
+    {
+      "id": "obs-graph",
+      "type": "AGENT",
+      "name": "support",
+      "startTime": "2026-11-20T14:02:11.000Z",
+      "endTime": "2026-11-20T14:02:15.840Z",
+      "parentObservationId": null,
+      "level": "DEFAULT",
+      "input": { "messages": [{ "role": "user", "content": "Order LT-4810 came with a cracked kettle. Can you refund it?" }] }
+    },
+    {
+      "id": "obs-model-1",
+      "type": "GENERATION",
+      "name": "ChatAnthropic",
+      "startTime": "2026-11-20T14:02:11.020Z",
+      "endTime": "2026-11-20T14:02:12.310Z",
+      "parentObservationId": "obs-graph",
+      "level": "DEFAULT",
+      "model": "claude-sonnet-4-6",
+      "usageDetails": { "input": 312, "cache_read_input_tokens": 1024, "output": 41 },
+      "costDetails": { "total": 0.0021042 },
+      "totalCost": 0.0021042
+    },
+    {
+      "id": "obs-tool-lookup",
+      "type": "TOOL",
+      "name": "lookup_order",
+      "startTime": "2026-11-20T14:02:12.330Z",
+      "endTime": "2026-11-20T14:02:12.410Z",
+      "parentObservationId": "obs-graph",
+      "level": "DEFAULT",
+      "input": "{\"order_id\":\"LT-4810\"}",
+      "output": "{\"order_id\":\"LT-4810\",\"items\":[{\"sku\":\"KET-CI-1\",\"name\":\"Cast iron kettle\",\"price\":5400},{\"sku\":\"OOL-SMP\",\"name\":\"Oolong sampler\",\"price\":3200}],\"total\":8600,\"refunded\":0}"
+    },
+    {
+      "id": "obs-model-2",
+      "type": "GENERATION",
+      "name": "ChatAnthropic",
+      "startTime": "2026-11-20T14:02:12.430Z",
+      "endTime": "2026-11-20T14:02:13.980Z",
+      "parentObservationId": "obs-graph",
+      "level": "DEFAULT",
+      "model": "claude-sonnet-4-6",
+      "usageDetails": { "input": 498, "cache_read_input_tokens": 1024, "output": 58 },
+      "costDetails": { "total": 0.0026982 },
+      "totalCost": 0.0026982
+    },
+    {
+      "id": "obs-tool-refund",
+      "type": "TOOL",
+      "name": "issue_refund",
+      "startTime": "2026-11-20T14:02:14.000Z",
+      "endTime": "2026-11-20T14:02:14.330Z",
+      "parentObservationId": "obs-graph",
+      "level": "DEFAULT",
+      "input": "{\"order_id\":\"LT-4810\",\"amount\":5400,\"reason\":\"Kettle arrived cracked\"}",
+      "output": "{\"refund_id\":\"RE-1\",\"amount\":5400,\"status\":\"pending\"}"
+    },
+    {
+      "id": "obs-model-3",
+      "type": "GENERATION",
+      "name": "ChatAnthropic",
+      "startTime": "2026-11-20T14:02:14.350Z",
+      "endTime": "2026-11-20T14:02:15.820Z",
+      "parentObservationId": "obs-graph",
+      "level": "DEFAULT",
+      "model": "claude-sonnet-4-6",
+      "usageDetails": { "input": 590, "cache_read_input_tokens": 1024, "output": 46 },
+      "costDetails": { "total": 0.0028812 },
+      "totalCost": 0.0028812
+    }
+  ]
+}

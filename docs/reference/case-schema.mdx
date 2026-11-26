@@ -15,7 +15,7 @@ A file is a single case (an object with `input`) or a suite (an object with `cas
 | Key | Type | Meaning |
 |---|---|---|
 | `$schema` | string | optional schema URL, for editors |
-| `defaults` | object (suite only) | applied to every case: `tags`, `agent`, `skip`, `xfail`, `runs`, `pass_threshold`, `min_passes`, `parallel_runs`, `retries`, `timeout_ms`, `allow_empty`, `expect` |
+| `defaults` | object (suite only) | applied to every case: `tags`, `agent`, `skip`, `xfail`, `runs`, `pass_threshold`, `min_passes`, `parallel_runs`, `retries`, `timeout_ms`, `clock`, `allow_empty`, `replay`, `world`, `expect` |
 | `cases` | array of cases, at least one (suite only) | each case must have an `id` |
 
 ## Case
@@ -34,7 +34,10 @@ A file is a single case (an object with `input`) or a suite (an object with `cas
 | `min_passes` | integer >= 1 | absolute number of runs that must pass; exclusive with `pass_threshold` |
 | `parallel_runs` | boolean | run repetitions concurrently. Default false |
 | `retries` | integer >= 0 | re-run a crashed run, never a failed assertion |
-| `timeout_ms` | integer >= 1 | abort a run after this long; the run records a `TimeoutError` |
+| `timeout_ms` | integer >= 1 | abort a run after this long, on wall time; the run records a `TimeoutError` |
+| `clock` | Clock | run on simulated time (below) |
+| `world` | object of name to WorldDecl | simulated worlds, a fresh instance per run (below) |
+| `replay` | Replay | serve tool calls from the fixture's imported trajectory (below) |
 | `allow_empty` | boolean | allow runs that capture no model call |
 | `fixture` | string | fixture path, relative to this file |
 | `expect` | Expect | the expectations (below) |
@@ -43,8 +46,9 @@ A file is a single case (an object with `input`) or a suite (an object with `cas
 
 | Key | Type | Meaning |
 |---|---|---|
-| `prompt` | string | one user prompt; exclusive with `turns` |
+| `prompt` | string | one user prompt; exclusive with `turns` and `script` |
 | `turns` | array of strings, at least one | scripted user turns; the agent runs once per turn |
+| `script` | array of ScriptStep, at least one | episodes in order; exclusive with `prompt` and `turns` |
 | `messages` | array of `{ role: system \| user \| assistant, content: string }` | prior conversation history |
 | `context` | object | free-form data passed to the agent untouched |
 
@@ -57,16 +61,21 @@ A file is a single case (an object with `input`) or a suite (an object with `cas
 | `budget` | object | resource limits; each number means at most N |
 | `output` | Matcher, or array of Matchers | the final output; every matcher in a list must pass |
 | `error` | ErrorExpect | whether and how the run fails. Default `false` |
-| `approvals` | array of tool names, or Approvals object | approval requests by `tool_name` |
+| `approvals` | array of tool names, or Approvals object | human approvals (`decision: ask`) by `tool_name`, once per `approval_id` |
+| `gated` | array of tool names, or Gated object | every policy outcome (`allow`, `ask`, `deny`) by `tool_name` |
 | `skills` | array of names, or Skills object | skill loads by skill name |
 | `agents` | array of names, or Agents object | agent runs by name |
 | `handoffs` | array of names, or Sequence object | handoffs by target agent |
 | `events` | array of Event expectations | any event type |
+| `invariants` | `{ file }`, or array of invariants and `{ file }` | [rules over the whole run](../concepts/invariants) (`invariant/v1`); one assertion per invariant |
+| `world` | object of world name to WorldExpect | end-state assertions per declared world |
 | `use` | array of `name` or `{ name: options }` | [assertion plugins](../concepts/judges-and-plugins) |
+| `when` | array of When, at least one | expectations for matching models |
+| `baseline` | BaselineExpect | the behavior diff against the imported trajectory |
 
 ### Sequence keys
 
-Shared by `tools`, `approvals`, `skills`, `agents` and `handoffs`.
+Shared by `tools`, `approvals`, `gated`, `skills`, `agents` and `handoffs`. Names may be globs (`mcp__crm__*`).
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -122,6 +131,13 @@ is a Matcher on the error's `type` and `message`, at least one key required.
 | `status` | object of tool name to `pending`, `approved`, `denied`, `expired` or `cancelled` | every approval for that tool ended with this status |
 | `before_side_effect` | boolean | each approved tool's first call comes after its approval |
 
+### Gated object extras
+
+| Key | Type | Meaning |
+|---|---|---|
+| `status` | object of tool name to `allowed`, `approved`, `denied`, `expired`, `cancelled` or `pending` | every gated action for that tool ended with this status (latest event per `approval_id`) |
+| `decision` | object of tool name to `allow`, `ask` or `deny` | every policy decision for that tool was this |
+
 ### Skills object extras
 
 | Key | Type | Meaning |
@@ -141,3 +157,63 @@ is a Matcher on the error's `type` and `message`, at least one key required.
 | `type` | string | required. The event type, including types Evals does not know |
 | `where` | Matcher | over the whole event |
 | `count` | Range | how many matching events. Default `{ min: 1 }` |
+
+### WorldExpect
+
+| Key | Type | Meaning |
+|---|---|---|
+| `state` | Matcher | over the whole end state |
+| `changed` | array of paths (`$...`) | exactly these paths changed, compared as a sorted set; no wildcards |
+| `only_changed` | array of path patterns | every change is at or under one of these (`*` matches one key or index) |
+| `not_changed` | array of path patterns | nothing changed at, under or above these; unions across suite defaults |
+
+### When
+
+| Key | Type | Meaning |
+|---|---|---|
+| `model` | string or array of strings | a model name or glob (`claude-haiku-*`), or a list |
+| `expect` | Expect without `error`, `world` or `when` | added for matching models; assertions are named `when[<i>].<name>` |
+
+### BaselineExpect
+
+At least one key.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `tools` | `same` | the tool sequence and every call's arguments equal the baseline's |
+| `output` | Matcher | over this run's output, reported next to the baseline's |
+| `cost_usd` | `{ max_increase: number \| "<n>%" }` | cost rose at most this many US dollars, or this percentage of the baseline |
+
+## Clock
+
+| Key | Type | Meaning |
+|---|---|---|
+| `start` | ISO 8601 instant | required. The simulated time each run starts at, such as `2026-11-25T09:00:00Z` |
+| `max_simulated` | duration (`30d`, `12h`, `500ms`) | most simulated time a run may pass; default `30d`; past it, `evals.simulated_time_exceeded` |
+
+## WorldDecl
+
+| Key | Type | Meaning |
+|---|---|---|
+| `use` | string | the registered world (config `worlds`) or pack (`crm`, `calendar`, `payments`, `inbox`); default: the declared name |
+| `seed` | object | deep-merged over the world's default state; objects merge key by key, arrays and scalars replace |
+
+World names match `[A-Za-z][A-Za-z0-9_-]*`.
+
+## Replay
+
+| Key | Type | Meaning |
+|---|---|---|
+| `tools` | `recorded` | required. Serve tool results from the fixture's imported trajectory, by tool name plus canonical arguments, in recorded order |
+| `on_miss` | `error`, `world` or `live` | a call the recording never made: fail it with `evals.replay_tool_miss` (default), run the declared world's tool, or run the real tool |
+
+## ScriptStep
+
+Exactly one key per step.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `user` | string | a user message; the agent runs with it as the prompt |
+| `approval` | `{ status, approval_id?, tool_name?, by?, reason? }` | a human decision (`approved`, `denied`, `expired`, `cancelled`); the agent runs with it as `event` |
+| `event` | object with `type` | an external typed event; the agent runs with it as `event` |
+| `advance` | duration | move the case clock forward, waking due timers; the agent is not called; needs `clock` |

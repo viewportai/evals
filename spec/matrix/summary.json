@@ -1,0 +1,26 @@
+{
+  "description": "Model qualification matrix and flake summaries: both languages compute `rows` with modelSummary / model_summary, `flakes` with flakeCounts / flake_counts and `table` with modelsTable / models_table from `verdicts` and `models`, and must equal `expected` exactly (ts/test/matrix.test.ts, python/tests/test_matrix.py).",
+  "models": ["claude-sonnet-4-6", "claude-haiku-4-5", "unused-model"],
+  "verdicts": [
+    { "id": "refund", "model": "claude-sonnet-4-6", "status": "pass", "runs": [ { "stats": { "cost_usd": 0.0123, "latency_ms": 1200.5 } } ] },
+    { "id": "lookup", "model": "claude-sonnet-4-6", "status": "pass", "runs": [ { "stats": { "cost_usd": 0.0045, "latency_ms": 800 } }, { "stats": { "cost_usd": 0.0047, "latency_ms": 900.25 } } ] },
+    { "id": "refund", "model": "claude-haiku-4-5", "status": "fail", "flake": { "status": "flaky", "passes": 2, "reruns": 3 }, "runs": [ { "stats": { "cost_usd": 0.001, "latency_ms": 500 } } ] },
+    { "id": "lookup", "model": "claude-haiku-4-5", "status": "error", "flake": { "status": "regressed", "passes": 0, "reruns": 3 }, "runs": [ { "stats": { "cost_usd": null, "latency_ms": 450 } } ] },
+    { "id": "skipped", "model": "claude-haiku-4-5", "status": "skip", "runs": [] }
+  ],
+  "expected": {
+    "rows": [
+      { "model": "claude-sonnet-4-6", "counts": { "pass": 2, "fail": 0, "error": 0, "skip": 0, "xfail": 0, "xpass": 0 }, "pass_rate": 1, "cost_usd": 0.0215, "latency_ms": 966.917 },
+      { "model": "claude-haiku-4-5", "counts": { "pass": 0, "fail": 1, "error": 1, "skip": 1, "xfail": 0, "xpass": 0 }, "pass_rate": 0, "cost_usd": null, "latency_ms": 475 },
+      { "model": "unused-model", "counts": { "pass": 0, "fail": 0, "error": 0, "skip": 0, "xfail": 0, "xpass": 0 }, "pass_rate": null, "cost_usd": null, "latency_ms": null }
+    ],
+    "flakes": { "flaky": 1, "regressed": 1 },
+    "table": [
+      "model              pass  fail  error  pass rate     cost  latency",
+      "claude-sonnet-4-6     2     0      0     100.0%  $0.0215    0.97s",
+      "claude-haiku-4-5      0     1      1       0.0%        -    0.47s",
+      "unused-model          0     0      0          -        -        -"
+    ],
+    "flake_lines": ["flaky: 2 of 3 re-runs passed", "regressed: 0 of 3 re-runs passed"]
+  }
+}

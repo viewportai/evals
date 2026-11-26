@@ -1,0 +1,9 @@
+# expect.when: model and expect required, model names compile as globs, no error or nested when inside.
+id: bad-when
+input: x
+expect:
+  when:
+    - { model: "claude-[", expect: { error: true } }
+    - { models: [ a ] }
+    - { model: [], expect: { when: [ { model: a, expect: {} } ] } }
+    - { model: 3, expect: { tools: [ a ] } }

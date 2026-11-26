@@ -1,0 +1,6 @@
+# advance without a clock
+id: no-clock
+input:
+  script:
+    - user: hi
+    - advance: 24h

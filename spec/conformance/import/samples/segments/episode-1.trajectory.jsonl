@@ -1,0 +1,4 @@
+{"$schema":"https://getviewport.com/schemas/trajectory/v1.json","id":"traj-inquiry","episode_id":"ep-inquiry","started_at":"2026-11-24T09:00:00.000Z","input":"Do you have Saturday slots?"}
+{"type":"model_call","id":"evt_m1","started_at":"2026-11-24T09:00:00.100Z","latency_ms":800,"model":"claude-haiku-4-5","usage":{"input_tokens":400,"output_tokens":30}}
+{"type":"tool_call","id":"evt_t1","started_at":"2026-11-24T09:00:01.000Z","latency_ms":120,"tool_name":"list_slots","args":{"day":"2026-11-28"},"result":{"slots":["09:00","13:00"]}}
+{"type":"suspend","id":"evt_s1","started_at":"2026-11-24T09:00:01.500Z","wait_id":"w1","reason":"waiting for the customer"}

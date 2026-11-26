@@ -204,3 +204,137 @@ describe("runner", () => {
     expect(v.error).toEqual({ code: "evals.run_failed", message: "disk on fire" });
   });
 });
+
+describe("model matrix and flake detection", () => {
+  it("runs each case once per model with its own fixture, model attribute and when blocks", async () => {
+    const seen: Array<string | undefined> = [];
+    const store = memoryFixtureStore();
+    const config = resolveConfig({
+      agent: (input) => {
+        seen.push(input.model);
+        emit({ type: "model_call", model: input.model ?? "?", usage: { input_tokens: 100, output_tokens: 10 } });
+        return "ok";
+      },
+    });
+    const report = await runCases(
+      [
+        lc({
+          id: "c",
+          input: "hi",
+          expect: { output: "ok", when: [{ model: "claude-haiku-*", expect: { budget: { tokens: 50 } } }] },
+        }),
+      ],
+      { config, mode: "record", store, models: ["claude-sonnet-4-6", "claude-haiku-4-5"] },
+    );
+    expect(seen).toEqual(["claude-sonnet-4-6", "claude-haiku-4-5"]);
+    expect(report.verdicts.map((v) => [v.model, v.status])).toEqual([
+      ["claude-sonnet-4-6", "pass"],
+      ["claude-haiku-4-5", "fail"],
+    ]);
+    expect(report.models?.map((r) => [r.model, r.pass_rate])).toEqual([
+      ["claude-sonnet-4-6", 1],
+      ["claude-haiku-4-5", 0],
+    ]);
+    expect([...store.files.keys()].sort()).toEqual([
+      "/virtual/evals/__fixtures__/c.claude-haiku-4-5.fixture.json",
+      "/virtual/evals/__fixtures__/c.claude-sonnet-4-6.fixture.json",
+    ]);
+    const run = store.files.get("/virtual/evals/__fixtures__/c.claude-haiku-4-5.fixture.json")?.runs[0]?.trajectory;
+    expect(run?.attributes?.["viewport.evals.model"]).toBe("claude-haiku-4-5");
+  });
+
+  it("classifies a failure flaky when a re-run passes, regressed when none does", async () => {
+    let n = 0;
+    const flaky = resolveConfig({
+      agent: () => {
+        modelCall();
+        n++;
+        return n % 2 === 0 ? "ok" : "nope";
+      },
+    });
+    const c = lc({ id: "c", input: "hi", expect: { output: "ok" } });
+    let report = await runCases([c], { config: flaky, mode: "live", store: memoryFixtureStore(), repeat: 3 });
+    expect(report.verdicts[0]?.flake).toEqual({ status: "flaky", passes: 2, reruns: 3 });
+    expect(report.flakes).toEqual({ flaky: 1, regressed: 0 });
+    expect(report.ok).toBe(true);
+    const broken = resolveConfig({
+      agent: () => {
+        modelCall();
+        return "nope";
+      },
+    });
+    report = await runCases([c], { config: broken, mode: "live", store: memoryFixtureStore(), repeat: 2 });
+    expect(report.verdicts[0]?.flake).toEqual({ status: "regressed", passes: 0, reruns: 2 });
+    expect(report.ok).toBe(false);
+  });
+});
+
+describe("simulated users", () => {
+  it("a turn producer writes the next turns until it stops, recorded as simulated messages", async () => {
+    const seen: Array<[number, string]> = [];
+    const config = resolveConfig({
+      agent: (input) => {
+        modelCall();
+        seen.push([input.turn, input.prompt]);
+        return `reply ${input.turn}`;
+      },
+    });
+    const report = await runCases(
+      [lc({ id: "c", input: "hi", expect: { output: "reply 2", events: [{ type: "message", count: 2 }] } })],
+      {
+        config,
+        mode: "live",
+        store: memoryFixtureStore(),
+        user: (c) => {
+          expect(c.lastReply).toBe(`reply ${c.turn - 1}`);
+          return c.turn === 3 ? null : `follow-up ${c.turn}`;
+        },
+      },
+    );
+    const v = report.verdicts[0];
+    expect(v?.status).toBe("pass");
+    expect(seen).toEqual([
+      [0, "hi"],
+      [1, "follow-up 1"],
+      [2, "follow-up 2"],
+    ]);
+    const msgs = (v?.runs[0]?.trajectory?.events ?? []).filter((e) => e.type === "message");
+    expect(msgs.map((m) => [(m as { content?: unknown }).content, m.turn, m.attributes])).toEqual([
+      ["follow-up 1", 1, { simulated: true }],
+      ["follow-up 2", 2, { simulated: true }],
+    ]);
+  });
+
+  it("converse and the openevals bridge inside trace", async () => {
+    const { converse, openevalsUser, trace } = await import("../src/index.js");
+    // openevals' custom simulated user shape: ({ trajectory, turnCounter }) => ({ role: "user", content })
+    const mySimulatedUser = async ({ trajectory }: { trajectory: unknown[]; turnCounter: number }) => ({
+      role: "user",
+      content: trajectory.length === 0 ? "refund please" : "thanks",
+    });
+    let conv: Awaited<ReturnType<typeof converse>> | undefined;
+    const t = await trace(
+      async () => {
+        conv = await converse(
+          async (text) => {
+            modelCall();
+            return `ok: ${text}`;
+          },
+          openevalsUser(mySimulatedUser),
+          { maxTurns: 2 },
+        );
+      },
+      { fixture: false },
+    );
+    expect(conv?.messages.map((m) => m.content)).toEqual([
+      "refund please",
+      "ok: refund please",
+      "thanks",
+      "ok: thanks",
+    ]);
+    expect(t.events.filter((e) => e.type === "message").map((e) => (e as { content?: unknown }).content)).toEqual([
+      "refund please",
+      "thanks",
+    ]);
+  });
+});

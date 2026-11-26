@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
-from viewportai.core import format_range, in_range
+from viewportai.core import compile_matcher, format_range, in_range
 
 from .._messages import msg, names, noun, sequence
 from .result import AssertionResult, result, round4, sorted_entries
@@ -13,13 +15,47 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 
+GLOB_CHARS = re.compile(r"[*?\[\\]")
+r"""An expected name is a glob (core's ``glob`` operator: ``mcp__crm__*``) when it has ``*``, ``?``, ``[`` or ``\``."""
+
+
+@lru_cache(maxsize=1024)
+def _glob(pattern: str) -> Any:
+    return compile_matcher({"glob": pattern})
+
+
+def name_matches(pattern: str, name: str) -> bool:
+    """``pattern`` names ``name``: equal, or a glob that matches it whole."""
+    return _glob(pattern).match(name).passed if GLOB_CHARS.search(pattern) else pattern == name
+
+
+def _pairs_up(want: Sequence[str], seq: Sequence[str]) -> bool:
+    """Every expected name (or glob) pairs with its own actual name and none are left over (bipartite matching)."""
+    if len(want) != len(seq):
+        return False
+    owner: list[int | None] = [None] * len(seq)
+
+    def assign(i: int, seen: set[int]) -> bool:
+        for j, n in enumerate(seq):
+            if j in seen or not name_matches(want[i], n):
+                continue
+            seen.add(j)
+            prev = owner[j]
+            if prev is None or assign(prev, seen):
+                owner[j] = i
+                return True
+        return False
+
+    return all(assign(i, set()) for i in range(len(want)))
+
+
 def _lcs(a: Sequence[str], b: Sequence[str]) -> int:
     row = [0] * (len(b) + 1)
     for i in range(1, len(a) + 1):
         prev = 0
         for j in range(1, len(b) + 1):
             tmp = row[j]
-            row[j] = prev + 1 if a[i - 1] == b[j - 1] else max(row[j], row[j - 1])
+            row[j] = prev + 1 if name_matches(a[i - 1], b[j - 1]) else max(row[j], row[j - 1])
             prev = tmp
     return row[len(b)]
 
@@ -34,7 +70,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
 
     if spec.get("called") is not None:
         called: list[str] = spec["called"]
-        missing = [n for n in called if n not in seq]
+        missing = [n for n in called if not any(name_matches(n, s) for s in seq)]
         out.append(
             result(
                 name("called"),
@@ -48,7 +84,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
         )
     if spec.get("not_called") is not None:
         nc: list[str] = spec["not_called"]
-        hit = [n for n in nc if n in seq]
+        hit = [n for n in nc if any(name_matches(n, s) for s in seq)]
         out.append(
             result(
                 name("not_called"),
@@ -64,7 +100,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
         io: list[str] = spec["in_order"]
         i = 0
         for s in seq:
-            if i < len(io) and s == io[i]:
+            if i < len(io) and name_matches(io[i], s):
                 i += 1
         score = round4(_lcs(io, seq) / len(io)) if io else 1
         out.append(
@@ -84,7 +120,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
         if want is None:
             out.append(result(name("exactly"), False, msg("seq.placeholder"), None, actual))
         else:
-            same = list(want) == actual
+            same = len(want) == len(actual) and all(name_matches(w, a) for w, a in zip(want, actual, strict=True))
             total = len(want) + len(seq)
             score = 1 if total == 0 else round4((2 * _lcs(want, seq)) / total)
             out.append(
@@ -108,7 +144,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
             )
     if spec.get("unordered") is not None:
         un: list[str] = spec["unordered"]
-        same = sorted(un) == sorted(seq)
+        same = _pairs_up(un, seq)
         out.append(
             result(name("unordered"), True, msg("seq.unordered.pass", {"names": names(un)}), un, actual)
             if same
@@ -122,8 +158,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
         )
     if spec.get("only") is not None:
         only: list[str] = spec["only"]
-        allowed = set(only)
-        extra = list(dict.fromkeys(n for n in seq if n not in allowed))
+        extra = list(dict.fromkeys(n for n in seq if not any(name_matches(o, n) for o in only)))
         out.append(
             result(name("only"), False, msg("seq.only.fail", {"names": names(extra)}), only, actual)
             if extra
@@ -135,7 +170,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
             continue
         out.append(
             result(name(k), True, msg(f"seq.{k}.pass", {"name": w}), w, pick)
-            if pick == w
+            if pick is not None and name_matches(w, pick)
             else result(
                 name(k),
                 False,
@@ -160,7 +195,7 @@ def assert_sequence(group: str, spec: Mapping[str, Any], seq: Sequence[str]) -> 
         )
     if spec.get("counts") is not None:
         for nm, rng in sorted_entries(spec["counts"]):
-            c = sum(1 for s in seq if s == nm)
+            c = sum(1 for s in seq if name_matches(nm, s))
             out.append(
                 result(f"{group}.counts.{nm}", True, msg("seq.counts.pass", {"name": nm, "n": c}), rng, c)
                 if in_range(c, rng)

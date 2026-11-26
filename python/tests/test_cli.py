@@ -145,7 +145,8 @@ def test_show_import_schema(project: Path) -> None:
         (project / "b.json").write_text(bad)
         assert cli(project, "import", "b.json", "--case", "example")[0] == 2
     assert cli(project, "import", "t.json")[0] == 2
-    assert cli(project, "import", "t.json", "--case", "nope")[0] == 2
+    code, out, _ = cli(project, "import", "t.json", "--case", "nope")
+    assert code == 0 and out.startswith("wrote case nope to evals/nope.yaml\n")
 
     code, out, _ = cli(project, "schema", "report")
     assert code == 0 and json.loads(out)["$id"].endswith("/evals/report/v1.json")

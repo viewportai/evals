@@ -224,7 +224,8 @@ describe("viewport-evals ui server", () => {
     expect(page.body).toContain("2 pass, 1 fail");
     expect(page.body).not.toContain("<img");
     expect(page.body).not.toContain("<script");
-    expect((await get(port, "/app.js")).status).toBe(404);
+    expect((await get(port, "/runs/evr_A")).body).toContain("Viewport Evals results"); // every path is the shell
+    expect((await get(port, "/_viewer/app.js")).status).toBe(404); // no bundle, no viewer files
   });
 
   it("serves a viewer bundle from its own path, never its dotfiles or symlinks out", async () => {
@@ -234,11 +235,15 @@ describe("viewport-evals ui server", () => {
     expect(index).toMatchObject({ status: 200, body: "<!doctype html><title>viewer</title>" });
     expect(index.headers["content-security-policy"]).toContain("script-src 'self'");
     expect((await get(port, "/runs/evr_A/cases/c1")).body).toContain("<title>viewer</title>"); // client route
-    const js = await get(port, "/assets/app.js");
+    expect((await get(port, "/assets/app.js")).body).toContain("<title>viewer</title>"); // not a viewer path
+    const js = await get(port, "/_viewer/assets/app.js");
     expect(js.headers["content-type"]).toBe("text/javascript; charset=utf-8");
-    expect((await get(port, "/.env")).status).toBe(404);
-    expect((await get(port, "/assets/leak.json")).status).toBe(404);
-    expect((await get(port, "/assets/../../secret/run.json")).status).toBe(404);
+    expect(js.headers["cache-control"]).toBe("public, max-age=3600");
+    for (const path of ["/_viewer/.env", "/_viewer/assets/leak.json", "/_viewer/assets/../../secret/run.json"])
+      expect((await get(port, path)).status, path).toBe(404);
+    expect((await get(port, "/_viewer/")).status).toBe(404);
+    expect((await get(port, "/_viewer/index.html")).body).toContain("<title>viewer</title>");
+    expect((await get(port, "/.env")).body).toContain("<title>viewer</title>"); // the shell, never the file
     expect((await get(port, "/results/index.json")).headers["content-type"]).toBe("application/json");
   });
 

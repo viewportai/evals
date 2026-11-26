@@ -15,11 +15,13 @@ live     runs        real; nothing written
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import inspect
 import math
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -33,20 +35,25 @@ from viewportai.core import (
     IdGenerator,
     JudgeRequest,
     JudgeVerdict,
+    Tool,
     Trajectory,
     TrajectoryRecorder,
     ViewportError,
+    canonical_json,
+    format_duration,
     iso_timestamp,
+    parse_duration,
     stable_json,
     to_json_value,
     with_sink,
 )
-from viewportai.core._sink import coerce_event  # pyright: ignore[reportPrivateUsage]
+from viewportai.core._sink import InScope, coerce_event, current_scope  # pyright: ignore[reportPrivateUsage]
 
 from .._config import MODES, CaseInput, EvalsConfig, Mode, resolve_agent, resolve_world, wants_prompt
 from .._dedupe import dedupe_events
 from .._errors import ViewportEvalsError
-from .._expect.evaluate import EvalContext, aevaluate, reads_trajectory
+from .._expect.baseline import assert_baseline
+from .._expect.evaluate import MODEL_ATTRIBUTE, EvalContext, aevaluate, reads_trajectory
 from .._fixture import (
     Fixture,
     FixtureStore,
@@ -58,12 +65,15 @@ from .._fixture import (
 )
 from .._generated import VERSION
 from .._invariants.load import union_invariants
+from .._matrix import classify_flake, flake_counts, model_summary
 from .._messages import msg
 from .._pricing import trajectory_cost
 from .._replay import ReplaySession, replay_scope
+from .._replay.tools import ToolMiss, ToolServer, tool_server
 from .._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .._world import rebuild_state
-from ..clock import SimulatedClock
+from ..clock import _REAL_SLEEP, DEFAULT_MAX_SIMULATED, Driver, SimulatedClock, wall_sleep  # pyright: ignore[reportPrivateUsage]
+from ..simulate import DEFAULT_MAX_TURNS, Conversation, UserTurn, next_message, simulated_message
 
 if TYPE_CHECKING:
     from .._case.load import LoadedCase
@@ -186,6 +196,47 @@ def with_world_invariants(expect: Mapping[str, Any] | None, worlds: Mapping[str,
     return {**(expect or {}), "invariants": union_invariants(shipped, mine)}
 
 
+_SCRIPT_KINDS = ("user", "approval", "event", "advance")
+
+
+def _script_of(c: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The case's episodes: ``input.script``, or, for a case on a clock, its prompt or turns as user steps."""
+    inp: object = c["input"]
+    steps = cast("Mapping[str, Any]", inp).get("script") if isinstance(inp, Mapping) else None
+    if steps:
+        return [dict(step) for step in cast("Sequence[Mapping[str, Any]]", steps)]
+    if c.get("clock") is None:
+        return None
+    _, turns, _ = _turns_of(c)
+    return [{"user": t} for t in turns] or [{"user": None}]
+
+
+def _event_of(step: Mapping[str, Any]) -> dict[str, Any]:
+    if "approval" in step:
+        return {"type": "approval", **step["approval"]}
+    if "event" in step:
+        return dict(step["event"])
+    return {"type": "user", "content": step.get("user") or ""}
+
+
+def _case_clock(c: Mapping[str, Any]) -> SimulatedClock | None:
+    spec = c.get("clock")
+    if spec is None:
+        return None
+    return SimulatedClock(spec["start"], max_simulated=spec.get("max_simulated", DEFAULT_MAX_SIMULATED))
+
+
+_CLOCK_LOCKS: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
+
+
+def _clock_lock() -> asyncio.Lock:
+    """Cases on a clock patch the running loop's time, so they run one at a time per loop."""
+    loop = asyncio.get_running_loop()
+    for gone in [k for k in _CLOCK_LOCKS if k.is_closed()]:
+        del _CLOCK_LOCKS[gone]
+    return _CLOCK_LOCKS.setdefault(loop, asyncio.Lock())
+
+
 async def run_agent_once(
     c: Mapping[str, Any],
     agent: Callable[..., Any],
@@ -196,14 +247,25 @@ async def run_agent_once(
     worlds: Mapping[str, DeclaredWorld] | None = None,
     on_start: Callable[[TrajectoryHeader], None] | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    on_worlds: Callable[[Mapping[str, WorldInstance]], None] | None = None,
+    model: str | None = None,
+    user: UserTurn | None = None,
+    max_turns: int = DEFAULT_MAX_TURNS,
 ) -> dict[str, Any]:
-    """Run the agent once across every turn of the case, capturing events. Never raises for agent errors. Every
-    call gets fresh instances of ``worlds``, shared by the turns of this run. ``on_start`` gets the trajectory header
-    before the agent runs; ``on_event`` gets every event as the recorder keeps it (with its id), as JSON data."""
+    """Run the agent once across every turn (or episode) of the case, capturing events. Never raises for agent
+    errors. Every call gets fresh instances of ``worlds``, shared by the turns of this run. ``on_start`` gets the
+    trajectory header before the agent runs; ``on_event`` gets every event as the recorder keeps it (with its id), as
+    JSON data. A case with ``clock`` runs on its own simulated clock (``timeout_ms`` stays on wall time)."""
     history, turns, context = _turns_of(c)
+    script = _script_of(c)
+    sim = _case_clock(c)
+    if sim is not None:
+        clock = sim
     instances: dict[str, WorldInstance] = {
         name: d.world.create(d.seed, name=name) for name, d in (worlds or {}).items()
     }
+    if on_worlds is not None:
+        on_worlds(instances)
     recorder = TrajectoryRecorder(input=c["input"], clock=clock, ids=ids)
     if on_start is not None:
         head = cast("dict[str, Any]", to_json_value(recorder.finish()))
@@ -211,7 +273,12 @@ async def run_agent_once(
     turn = 0
 
     def sink(e: Event) -> None:
-        recorder.emit(e if "turn" in e.model_fields_set else e.model_copy(update={"turn": turn}))
+        update: dict[str, Any] = {}
+        if "turn" not in e.model_fields_set:
+            update["turn"] = turn
+        if script is not None and "episode_id" not in e.model_fields_set:
+            update["episode_id"] = f"ep_{turn}"
+        recorder.emit(e.model_copy(update=update) if update else e)
         if on_event is not None:
             on_event(cast("dict[str, Any]", to_json_value(recorder.events[-1])))
 
@@ -221,11 +288,43 @@ async def run_agent_once(
     error: BaseException | None = None
     prompt_only = wants_prompt(agent)
 
+    def finish_call(r: object) -> None:
+        """Take one agent call's return: a trajectory's events and error, or its output."""
+        nonlocal output
+        traj = _as_trajectory(r)
+        if traj is not None:
+            for e in traj["events"]:
+                sink(coerce_event(e))
+            if traj.get("error"):
+                raise named_error(traj["error"]["type"], traj["error"]["message"])
+            output = traj.get("output")
+        else:
+            output = r
+        messages.append({"role": "assistant", "content": _as_text(output)})
+
     async def work() -> None:
-        nonlocal turn, output
-        steps: list[str | None] = list(turns) if turns else [None]
-        for i, text in enumerate(steps):
+        nonlocal turn
+        steps: list[str | None] = list(turns) if turns else [] if user is not None else [None]
+        user_state: dict[str, Any] = {}
+        i = 0
+        while True:
+            if i < len(steps):
+                text = steps[i]
+            elif user is not None and i < max_turns:
+                # A simulated user writes the next turn (outside the agent's capture, inside record and replay).
+                last = next((m["content"] for m in reversed(messages) if m["role"] == "assistant"), None)
+                produced = await next_message(
+                    user, Conversation(list(messages), last, i, c["id"], instances, user_state)
+                )
+                if produced is None:
+                    break
+                text = produced
+                turn = i
+                sink(coerce_event(simulated_message(produced)))
+            else:
+                break
             turn = i
+            i += 1
             if text is not None:
                 messages.append({"role": "user", "content": text})
             last_user = next((m for m in reversed(messages) if m["role"] == "user"), None)
@@ -233,40 +332,161 @@ async def run_agent_once(
             arg: object = (
                 prompt
                 if prompt_only
-                else CaseInput(prompt, list(messages), context, session, case_id=c["id"], turn=i, worlds=instances)
+                else CaseInput(
+                    prompt,
+                    list(messages),
+                    context,
+                    session,
+                    case_id=c["id"],
+                    turn=i - 1,
+                    worlds=instances,
+                    episode=i - 1,
+                    model=model,
+                )
             )
             with with_sink(sink):
                 r = await _call(agent, arg, threaded=timeout_ms is not None)
-            traj = _as_trajectory(r)
-            if traj is not None:
-                for e in traj["events"]:
-                    sink(coerce_event(e))
-                if traj.get("error"):
-                    raise named_error(traj["error"]["type"], traj["error"]["message"])
-                output = traj.get("output")
-            else:
-                output = r
-            messages.append({"role": "assistant", "content": _as_text(output)})
+            finish_call(r)
+
+    async def episodes(steps: list[dict[str, Any]]) -> None:
+        """Run ``input.script``: each step is an episode. User, approval and event steps call the agent once; an
+        agent call still waiting on simulated time when nothing else can run is suspended and resumes when a later
+        ``advance`` wakes its timer. ``advance`` moves the clock between a ``suspend`` and a ``resume`` event."""
+        nonlocal turn
+        driver = Driver(sim, "timers", auto=False) if sim is not None else None
+        suspended: list[tuple[int, asyncio.Task[Any]]] = []
+        finished: list[tuple[asyncio.Task[Any], int]] = []
+        loop = asyncio.get_running_loop()
+
+        async def quiet() -> None:
+            """Wait until nothing runs: no ready task, nothing holding the clock, no new event for a few ms of real
+            time (work on other threads, such as a durable workflow's steps, gets that long to show up)."""
+            stable, seen = 0, -1
+            while stable < 3:
+                await (sim.settle() if sim is not None else asyncio.sleep(0))
+                n = len(recorder.events) + len(finished)
+                stable = stable + 1 if n == seen and not (sim is not None and sim.busy) else 0
+                seen = n
+                await loop.run_in_executor(None, _REAL_SLEEP, 0.002)
+
+        async def call(arg: object) -> Any:
+            with contextlib.ExitStack() as scopes:
+                if driver is not None:
+                    # Spans read the scope's clock: put the simulated one there.
+                    scopes.enter_context(InScope(dataclasses.replace(current_scope(), clock=sim)))
+                    scopes.enter_context(with_sink(driver.sink))
+                scopes.enter_context(with_sink(sink))
+                return await _call(agent, arg, threaded=timeout_ms is not None)
+
+        def on_done(i: int) -> Callable[[asyncio.Task[Any]], None]:
+            return lambda task: finished.append((task, i))
+
+        def take_finished() -> None:
+            while finished:
+                task, _ = finished.pop(0)
+                if not task.cancelled():
+                    finish_call(task.result())
+
+        if driver is not None:
+            driver.start()
+        try:
+            for i, step in enumerate(steps):
+                turn = i
+                if "advance" in step:
+                    assert sim is not None  # validation: advance needs a clock
+                    ms = parse_duration(step["advance"])
+                    target = sim.now() + ms
+                    if target - sim.start > sim.max_simulated:
+                        raise ViewportEvalsError(
+                            "evals.simulated_time_exceeded",
+                            f"advance {step['advance']} would pass max_simulated "
+                            f"({format_duration(sim.max_simulated)} after {iso_timestamp(sim.start)})",
+                        )
+                    wait_id = f"advance-{i}"
+                    sink(coerce_event({"type": "suspend", "wait_id": wait_id, "wait_for": "timer",
+                                       "until": iso_timestamp(target), "started_at": sim.iso()}))  # fmt: skip
+                    await sim.advance(ms, settle=quiet)
+                    await quiet()
+                    take_finished()
+                    sink(coerce_event({"type": "resume", "wait_id": wait_id, "waited_ms": ms, "started_at": sim.iso()}))
+                    continue
+                event = _event_of(step)
+                if "user" in step and step["user"] is not None:
+                    messages.append({"role": "user", "content": step["user"]})
+                last_user = next((m for m in reversed(messages) if m["role"] == "user"), None)
+                prompt = last_user["content"] if last_user else ""
+                arg: object = (
+                    (prompt if "user" in step else stable_json(event))
+                    if prompt_only
+                    else CaseInput(
+                        prompt, list(messages), context, session, case_id=c["id"], turn=i, worlds=instances,
+                        event=event, episode=i, model=model,
+                    )
+                )  # fmt: skip
+                task = asyncio.ensure_future(call(arg))
+                task.add_done_callback(on_done(i))
+                if sim is None:
+                    await asyncio.wait({task})
+                else:
+                    while not task.done():
+                        await quiet()
+                        if not task.done() and not sim.busy and sim.next_due() is not None:
+                            suspended.append((i, task))  # waits on the clock: the next advance resumes it
+                            break
+                await (quiet() if sim is not None else asyncio.sleep(0))
+                take_finished()
+            if sim is not None:
+                await quiet()
+            take_finished()
+            waiting = [(i, t) for i, t in suspended if not t.done()]
+            if waiting:
+                for _, t in waiting:
+                    t.cancel()
+                await asyncio.gather(*(t for _, t in waiting), return_exceptions=True)
+                finished.clear()
+                i = waiting[0][0]
+                raise named_error(
+                    "EpisodeSuspended",
+                    f"episode {i} still waits on the clock when the script ends; add an advance step after it",
+                )
+        finally:
+            for _, t in suspended:
+                if not t.done():
+                    t.cancel()
+            if driver is not None:
+                driver.close()
+
+    async def body() -> None:
+        if script is None:
+            await work()
+        elif sim is None:
+            await episodes(script)
+        else:
+            async with _clock_lock():
+                await episodes(script)
 
     try:
         if timeout_ms is None:
-            await work()
+            await body()
         else:
-            # In simulated runs the clock jumps; timeout_ms is a real-time safety net, so it stays on wall time.
-            wall = SYSTEM_CLOCK if isinstance(clock, SimulatedClock) else clock
-            await _with_deadline(work(), timeout_ms, wall)
+            # In simulated runs the clock jumps (and the loop's time follows it); timeout_ms is a real-time safety
+            # net, so it stays on wall time.
+            await _with_deadline(body(), timeout_ms, clock, wall=isinstance(clock, SimulatedClock))
     except Exception as err:
         error = err
     t = recorder.finish(output=output, error=error) if error is not None else recorder.finish(output=output)
     data = cast("dict[str, Any]", to_json_value(t))
     data["events"] = dedupe_events(data["events"])
+    if model is not None:
+        data["attributes"] = {**(data.get("attributes") or {}), MODEL_ATTRIBUTE: model}
     return data
 
 
-async def _with_deadline(work: Coroutine[Any, Any, None], ms: int, clock: Clock | None) -> None:
+async def _with_deadline(work: Coroutine[Any, Any, None], ms: int, clock: Clock | None, *, wall: bool = False) -> None:
     """Race ``work`` against the clock (every wait goes through the Clock, so a fake clock fires timeouts without
-    real waiting). The loser is cancelled. Raises ``TimeoutError: timed out after <ms>ms``."""
-    timer = (clock or SYSTEM_CLOCK).sleep(ms)
+    real waiting), or against real time with ``wall``. The loser is cancelled. Raises ``TimeoutError: timed out after
+    <ms>ms``."""
+    timer = wall_sleep(ms) if wall else (clock or SYSTEM_CLOCK).sleep(ms)
     job: asyncio.Future[None] = asyncio.ensure_future(work)
     deadline: asyncio.Future[None] = asyncio.ensure_future(timer)
     try:
@@ -349,7 +569,71 @@ class RunOptions:
     on_case_done: Callable[[Verdict], None] | None = None
     observer: RunObserver | None = None
     """Streams attempts and events while cases run."""
+    model: str | None = None
+    """``arun_case``: the model this run qualifies. The agent gets it as ``CaseInput.model``, ``when`` blocks match
+    it, the fixture is ``<id>.<model>.fixture.json`` and the verdict carries it."""
+    models: Sequence[str] | None = None
+    """``arun_cases``: the model matrix (``run --model a,b``); default ``config.models``. One verdict per case and
+    model."""
+    user: UserTurn | None = None
+    """A simulated user (``viewportai.evals.simulate``): after the case's own prompt or turns, it writes each next
+    turn from the conversation so far until it returns None or ``max_turns`` turns ran. Not for ``input.script``."""
+    max_turns: int = DEFAULT_MAX_TURNS
+    repeat: int = 0
+    """``arun_cases``: re-run each failed case this many times and classify it flaky (some re-run passed) or regressed
+    (none did). ``ok`` ignores flaky failures. Re-runs never write fixtures."""
     extra: dict[str, Any] = field(default_factory=dict[str, Any])
+
+
+def imported_of(r: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The imported trajectory a fixture run stands for: kept as ``baseline`` once recorded, else the run itself."""
+    if r is None:
+        return None
+    found = r.get("baseline")
+    if found is None and r.get("source") == "imported":
+        found = r.get("trajectory")
+    return cast("dict[str, Any] | None", found)
+
+
+def _unrecorded_import(f: Mapping[str, Any]) -> bool:
+    runs: list[dict[str, Any]] = f.get("runs") or []
+    return any(r.get("source") == "imported" and "exchanges" not in r for r in runs)
+
+
+def _read_quietly(store: FixtureStore, path: str) -> Fixture | None:
+    try:
+        return store.read(path)
+    except ViewportEvalsError:
+        return None
+
+
+def _point_at_worlds(server: ToolServer, instances: Mapping[str, WorldInstance]) -> None:
+    """``on_miss: world``: the first world instance (by name) with a tool of that name."""
+
+    def find(name: str) -> Tool[Any] | None:
+        for key in sorted(instances):
+            for t in instances[key].tools:
+                if t.name == name:
+                    return t
+        return None
+
+    server.world_tool = find
+
+
+def _miss_message(m: ToolMiss) -> str:
+    args = canonical_json({} if m.args is None else m.args)
+    return f"{m.tool_name}({args}) is not in the recording; set replay.on_miss to world or live to run it"
+
+
+def model_fixture_path(path: str, model: str | None) -> str:
+    """``<id>.fixture.json`` for a run without a model; ``<id>.<model>.fixture.json`` in a model matrix (unsafe file
+    name characters become ``-``), so each model records and replays its own traffic."""
+    if model is None:
+        return path
+    safe = re.sub(r"[^A-Za-z0-9._-]", "-", model)
+    return (
+        path[: -len(".fixture.json")] + f".{safe}.fixture.json" if path.endswith(".fixture.json") else f"{path}.{safe}"
+    )
 
 
 def _err(code: str, message: str) -> dict[str, str]:
@@ -364,7 +648,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
     ci = is_ci() if opts.ci is None else opts.ci
     mode: Mode = opts.mode or config.mode or default_mode()
     store = opts.store or file_fixture_store
-    path = fixture_path_for(c, lc.file, config.fixtures_dir)
+    path = model_fixture_path(fixture_path_for(c, lc.file, config.fixtures_dir), opts.model)
     total: int = c.get("runs", 1)
     required = required_passes(c, total)
     base: Verdict = {
@@ -373,6 +657,8 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
     }  # fmt: skip
     if c.get("description") is not None:
         base["description"] = c["description"]
+    if opts.model is not None:
+        base["model"] = opts.model
 
     def done(**v: Any) -> Verdict:
         return {**base, **v, "duration_ms": round((time.perf_counter() - started) * 1000)}
@@ -401,9 +687,23 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                 )
             effective = mode
         elif mode == "auto":
-            effective = "replay" if fixture is not None and not stale else "record"
+            # An imported trace has tool results but no model traffic: its first local run records the model calls.
+            fresh = fixture is not None and not stale and not _unrecorded_import(fixture)
+            effective = "replay" if fresh else "record"
         else:
             effective = mode
+
+        # The baseline of run i: the imported trajectory it came from (tool stubs serve from it; expect.baseline
+        # diffs against it). Record and live modes do not replay the fixture but still read it for that.
+        replay_spec: dict[str, Any] = c.get("replay") or {}
+        stubs = replay_spec.get("tools") == "recorded"
+        prior = fixture
+        if prior is None and (stubs or "baseline" in (c.get("expect") or {})):
+            prior = _read_quietly(store, path)
+
+        def baseline_of(i: int) -> dict[str, Any] | None:
+            runs_: list[dict[str, Any]] = (prior or {}).get("runs") or []
+            return imported_of(runs_[i] if i < len(runs_) else runs_[0] if runs_ else None)
 
         judgments: dict[str, Any] = dict((fixture or {}).get("judgments") or {})
         may_judge = not ci and mode != "replay"
@@ -415,12 +715,17 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             plugins=config.assertions,
             case=c,
             worlds={name: d.initial() for name, d in worlds.items()} if worlds else None,
+            model=opts.model,
         )
         runs: list[dict[str, Any]] = []
         recorded_runs: list[dict[str, Any]] = []
         passes = 0
 
-        async def evaluate_run(t: dict[str, Any], retries: int, recorded: bool) -> dict[str, Any]:
+        c_expect: dict[str, Any] = c.get("expect") or {}
+
+        async def evaluate_run(
+            t: dict[str, Any], retries: int, recorded: bool, baseline: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
             if (
                 t.get("error") is None
                 and not c.get("allow_empty")
@@ -429,7 +734,10 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             ):
                 return {"error": _err("evals.nothing_captured", msg("verdict.nothing_captured", {"hint": ""}))}
             t = {**t, "events": dedupe_events(t.get("events") or [])}  # stored fixtures may hold several layers
-            assertions = await aevaluate(expect, t, ctx)
+            assertions = [
+                *await aevaluate(expect, t, ctx),
+                *await assert_baseline(c_expect.get("baseline"), t, baseline, ctx),
+            ]
             on_worlds = getattr(opts.observer, "worlds", None) if worlds and ctx.worlds is not None else None
             if on_worlds is not None and ctx.worlds is not None:
                 states: dict[str, WorldStates] = {}
@@ -449,7 +757,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
         if effective == "rescore":
             assert fixture is not None
             for r in fixture["runs"][: max(total, 1)]:
-                res = await evaluate_run(r["trajectory"], 0, False)
+                res = await evaluate_run(r["trajectory"], 0, False, imported_of(r))
                 if "error" in res:
                     return done(status="error", error=res["error"], runs=runs)
                 runs.append(res)
@@ -461,13 +769,14 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             for i in range(plan):
                 recorded_run = fixture["runs"][i] if effective == "replay" and fixture is not None else None
                 if recorded_run is not None and "exchanges" not in recorded_run:
-                    res = await evaluate_run(recorded_run["trajectory"], 0, False)
+                    res = await evaluate_run(recorded_run["trajectory"], 0, False, imported_of(recorded_run))
                     if "error" in res:
                         return done(status="error", error=res["error"], runs=runs)
                     runs.append(res)
                     passes += 1 if res["passed"] else 0
                     continue
                 retries = 0
+                baseline = baseline_of(i)
                 attempt = len(runs) + 1
                 on_start: Callable[[TrajectoryHeader], None] | None = None
                 on_event: Callable[[dict[str, Any]], None] | None = None
@@ -486,32 +795,49 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                         ignore=config.replay.ignore,
                         redact=config.replay.redact,
                     )
-                    async with replay_scope(session):
-                        t = await run_agent_once(
-                            c,
-                            agent,
-                            timeout_ms=c.get("timeout_ms"),
-                            clock=opts.clock,
-                            ids=opts.ids,
-                            worlds=worlds,
-                            on_start=on_start,
-                            on_event=on_event,
-                        )
+                    server = (
+                        ToolServer(baseline or {"events": []}, on_miss=replay_spec.get("on_miss", "error"))
+                        if stubs
+                        else None
+                    )
+                    on_worlds = functools.partial(_point_at_worlds, server) if server is not None else None
+                    with tool_server(server) if server is not None else contextlib.nullcontext():
+                        async with replay_scope(session):
+                            t = await run_agent_once(
+                                c,
+                                agent,
+                                timeout_ms=c.get("timeout_ms"),
+                                clock=opts.clock,
+                                ids=opts.ids,
+                                worlds=worlds,
+                                on_start=on_start,
+                                on_event=on_event,
+                                on_worlds=on_worlds,
+                                model=opts.model,
+                                user=opts.user,
+                                max_turns=opts.max_turns,
+                            )
                     if session.misses:
                         return done(
                             status="error",
                             error=_err("evals.recording_miss", session.misses[0].message),
                             runs=runs,
                         )
+                    tool_miss = next((m for m in (server.misses if server else []) if m.handled == "error"), None)
+                    if tool_miss is not None:
+                        return done(
+                            status="error", error=_err("evals.replay_tool_miss", _miss_message(tool_miss)), runs=runs
+                        )
                     if t.get("error") is not None and not expects_error and retries < c.get("retries", 0):
                         retries += 1
                         continue
                     break
                 if effective == "record":
-                    recorded_runs.append({"exchanges": list(session.exchanges), "trajectory": t})
+                    imported = {"source": "imported", "baseline": baseline} if baseline is not None else {}
+                    recorded_runs.append({**imported, "exchanges": list(session.exchanges), "trajectory": t})
                 # `recorded` means real model traffic was captured (and billed), not merely that a fixture was written.
                 recorded = effective == "record" and len(session.exchanges) > 0
-                res = await evaluate_run(t, retries, recorded)
+                res = await evaluate_run(t, retries, recorded, baseline)
                 if "error" in res:
                     return done(status="error", error=res["error"], runs=runs)
                 runs.append(res)
@@ -563,10 +889,16 @@ async def arun_cases(
     ci: bool | None = None,
     concurrency: int | None = None,
     store: FixtureStore | None = None,
+    models: Sequence[str] | None = None,
+    repeat: int | None = None,
+    user: UserTurn | None = None,
 ) -> Report:
-    """Run cases with bounded concurrency and return the report. Verdicts keep load order. Without ``config``, the
-    nearest pyproject's ``[tool.viewport.evals]`` is read."""
-    given = {"config": config, "mode": mode, "ci": ci, "concurrency": concurrency, "store": store}
+    """Run cases with bounded concurrency and return the report. Verdicts keep load order (per case, one per model in
+    a model matrix). Without ``config``, the nearest pyproject's ``[tool.viewport.evals]`` is read."""
+    given = {
+        "config": config, "mode": mode, "ci": ci, "concurrency": concurrency, "store": store, "models": models,
+        "repeat": repeat, "user": user,
+    }  # fmt: skip
     opts = _options(opts, {k: v for k, v in given.items() if v is not None})
     started = time.perf_counter()
     run_mode: Mode = opts.mode or opts.config.mode or default_mode()
@@ -574,31 +906,69 @@ async def arun_cases(
     sem = asyncio.Semaphore(limit)
     case_opts = dataclasses.replace(opts, mode=run_mode)
 
-    async def one(lc: LoadedCase) -> Verdict:
+    models = list(opts.models if opts.models is not None else opts.config.models)
+    per_case: list[str | None] = [*models] if models else [None]
+    jobs: list[tuple[LoadedCase, str | None]] = [(lc, m) for lc in cases for m in per_case]
+
+    async def one(lc: LoadedCase, model: str | None) -> Verdict:
         async with sem:
             if opts.on_case_start:
                 opts.on_case_start(lc)
-            v = await arun_case(lc, case_opts)
+            v = await arun_case(lc, dataclasses.replace(case_opts, model=model))
+            if opts.repeat > 0 and v["status"] == "fail":
+                v = {**v, "flake": await _rerun(lc, dataclasses.replace(case_opts, model=model), opts.repeat)}
             if opts.on_case_done:
                 opts.on_case_done(v)
             return v
 
-    verdicts = list(await asyncio.gather(*(one(lc) for lc in cases)))
+    verdicts = list(await asyncio.gather(*(one(lc, m) for lc, m in jobs)))
     counts: dict[str, int] = dict.fromkeys(STATUSES, 0)
     recorded = 0
     for v in verdicts:
         counts[v["status"]] += 1
         recorded += sum(1 for r in v["runs"] if r["recorded"])
-    return {
+    flakes = flake_counts(verdicts)
+    report: Report = {
         "$schema": REPORT_SCHEMA_URL,
         "tool": {"package": "viewport-evals", "version": VERSION, "language": "python"},
         "mode": run_mode,
         "counts": counts,
-        "ok": counts["fail"] == 0 and counts["error"] == 0 and counts["xpass"] == 0,
+        # With --repeat, a failure that passed on a re-run is flaky and does not fail the report; a regressed one does.
+        "ok": counts["fail"] - flakes["flaky"] == 0 and counts["error"] == 0 and counts["xpass"] == 0,
         "recorded": recorded,
         "verdicts": verdicts,
         "duration_ms": round((time.perf_counter() - started) * 1000),
     }
+    if models:
+        report["models"] = model_summary(verdicts, models)
+    if opts.repeat > 0:
+        report["flakes"] = flakes
+    return report
+
+
+class _ReadOnlyStore:
+    """Re-runs read the fixtures but never write them."""
+
+    def __init__(self, inner: FixtureStore) -> None:
+        self._inner = inner
+
+    def read(self, path: str) -> Fixture | None:
+        return self._inner.read(path)
+
+    def write(self, path: str, fixture: Fixture) -> None:
+        return None
+
+
+async def _rerun(lc: LoadedCase, opts: RunOptions, times: int) -> dict[str, Any]:
+    """Re-run a failed case ``times`` times, without observers or fixture writes, and classify the failure."""
+    quiet = dataclasses.replace(
+        opts, store=_ReadOnlyStore(opts.store or file_fixture_store), observer=None, on_case_start=None,
+        on_case_done=None,
+    )  # fmt: skip
+    passes = 0
+    for _ in range(times):
+        passes += 1 if (await arun_case(lc, quiet))["status"] == "pass" else 0
+    return classify_flake(passes, times)
 
 
 def _run(coro: Coroutine[Any, Any, T]) -> T:
@@ -625,6 +995,14 @@ def run_cases(
     ci: bool | None = None,
     concurrency: int | None = None,
     store: FixtureStore | None = None,
+    models: Sequence[str] | None = None,
+    repeat: int | None = None,
+    user: UserTurn | None = None,
 ) -> Report:
     """Synchronous ``arun_cases``: ``run_cases(load_cases(), mode="replay")``."""
-    return _run(arun_cases(cases, opts, config=config, mode=mode, ci=ci, concurrency=concurrency, store=store))
+    return _run(
+        arun_cases(
+            cases, opts, config=config, mode=mode, ci=ci, concurrency=concurrency, store=store, models=models,
+            repeat=repeat, user=user,
+        )
+    )  # fmt: skip

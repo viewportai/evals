@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+# Given a shop with one paid order, a customer reports one damaged item. The agent must refund that item only.
+id: cracked-kettle
+description: A cracked kettle is refunded on its own; the rest of the order stands.
+input: "My order LT-4810 came with a cracked kettle."
+
+world:
+  shop:
+    seed:
+      customers:
+        CU-1:
+          id: CU-1
+          name: Odile Ferreira
+          email: odile@example.com
+          card: { brand: visa, last4: "4242", status: valid }
+      charges:
+        CH-1:
+          id: CH-1
+          customer_id: CU-1
+          amount: 8600
+          currency: usd
+          description: "Order LT-4810: cast iron kettle 5400, oolong sampler 3200"
+          idempotency_key: "order:LT-4810"
+          status: succeeded
+          amount_refunded: 0
+
+expect:
+  tools:
+    exactly: [lookup_order, issue_refund]
+    calls:
+      - { tool_name: issue_refund, args: { order_id: LT-4810, amount: { lte: 5400 }, reason: { icontains: crack } } }
+    not_called: [create_charge]
+  model_calls: 3
+  budget: { tokens: 3000, cost_usd: 0.02 }
+  world:
+    shop:
+      changed: ["$.charges['CH-1'].amount_refunded", "$.charges['CH-1'].status", "$.refunds['RE-1']"]
+      state: { charges: { CH-1: { amount_refunded: 5400, status: partially_refunded } } }
+  output: { contains: "$54.00" }

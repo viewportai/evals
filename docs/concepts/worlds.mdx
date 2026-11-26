@@ -1,0 +1,75 @@
+---
+title: Worlds
+description: Simulated systems your agent acts on, with tools that change their state and end-state assertions on what changed. Ships with crm, calendar, payments and inbox packs.
+---
+
+An agent that acts needs something to act on. A test that only checks tool arguments cannot tell you whether the
+refund left the order in the right state, or whether the agent booked over another customer. A **world** is plain
+JSON state plus tools that act on it. Your agent calls the tools as it would call the real ones; the test asserts
+what the agent did **to** the world.
+
+World tools are Viewport Core tools, so every adapter records them as `tool_call` events, and each call that changes
+the state also records a `world_change` event under it, with the changed paths and their before and after values.
+
+## Define a world
+
+Start from a pack or from scratch (`world("name", state=...)` in Python, `defineWorld({ name, state })` in
+TypeScript), and add tools. A tool receives the state and its arguments, changes the state in place and returns
+what the model sees. Raise `WorldError(code, message)` for a domain error the model should see, such as "only 32.00
+left to refund". Any other exception rolls the call's changes back and fails the test, because it is a bug in the
+tool, not a behavior of the agent.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/support-refund/main.py#world</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/support-refund/main.ts#world</include>
+
+`create(seed)` returns a fresh, isolated instance; the seed deep-merges over the default state (objects merge key by
+key, arrays and scalars replace). State must be JSON. Calls on one instance run one at a time, and a call either
+applies all its changes or none.
+
+## Assert on the end state
+
+An instance exposes `state` (the current state), `changed` (the sorted list of paths that changed) and `changes`
+(every change, in order). Paths use core's JSONPath subset and start with `$`, such as `$.refunds['RE-1']`.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/support-refund/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/support-refund/main.ts#test</include>
+
+## Worlds in YAML
+
+Declare worlds under `world:` in a case or in suite defaults. Each run gets a fresh instance, seeded from the case,
+and the agent receives the instances as `input.worlds` / `case_input.worlds`. Register your worlds under `worlds` in
+config; the packs resolve by name. `expect.world.<name>` asserts on the end state:
+
+| Key | Passes when |
+|---|---|
+| `state` | a matcher over the whole end state passes |
+| `changed` | exactly these paths changed (a sorted set, no wildcards) |
+| `only_changed` | every change is at or under one of these path patterns (`*` matches one key or index) |
+| `not_changed` | nothing changed at, under or above these patterns; unions across suite defaults |
+
+<include lang="yaml" meta='title="evals/refunds.yaml"'>../../examples/ts/support-refund/evals/refunds.yaml</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/support-refund/main.py#yaml</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/support-refund/main.ts#yaml</include>
+
+## Packs
+
+`viewportai.evals.worlds` and `@viewportai/evals/worlds` ship four worlds with the same state shape and tool
+semantics in both languages. Extend one with your own tools, as the support example does with `payments`.
+
+| Pack | State | Tools |
+|---|---|---|
+| `crm` | `contacts`, `deals` | `find_contacts`, `get_contact`, `create_contact`, `update_contact`, `add_note`, `create_deal`, `update_deal` |
+| `calendar` | `events` | `list_events`, `find_free_slots`, `create_event`, `reschedule_event`, `cancel_event` |
+| `payments` | `customers`, `charges`, `refunds` | `get_customer`, `list_charges`, `create_charge`, `refund_charge` |
+| `inbox` | `address`, `messages` | `search_emails`, `read_email`, `send_email`, `archive_email`, `label_email` |
+
+The packs behave like the systems they stand in for: confirmed calendar events may not overlap; `create_charge` is
+idempotent on its key and reports a conflict when the key is reused with other parameters; contact emails are
+unique. `payments` ships one [invariant](invariants), "one charge per idempotency key", added to every case that
+uses it. Amounts are integers in cents.
+
+Next: [simulated time](simulated-time).

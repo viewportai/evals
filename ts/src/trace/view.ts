@@ -19,8 +19,10 @@ import {
 } from "@viewportai/core";
 import type { Expect } from "../case/types.js";
 import { expectIssues } from "../case/validate.js";
+import { type TrajectoryDiff, type TrajectoryDiffOptions, trajectoryDiff } from "../diff/index.js";
 import { ViewportEvalsError } from "../errors.js";
-import { type AssertionResult, type EvalContext, evaluate } from "../expect/evaluate.js";
+import { type AssertionPlugin, type AssertionResult, type EvalContext, evaluate } from "../expect/evaluate.js";
+import { nameMatches } from "../expect/sequence.js";
 import { assertInvariants, findViolations } from "../invariants/evaluate.js";
 import { invariantList, resolveExpectInvariants } from "../invariants/load.js";
 import type { Invariant, Violation } from "../invariants/types.js";
@@ -57,6 +59,8 @@ export interface Check {
 export interface TraceViewOptions {
   prices?: PriceTable;
   judge?: EvalContext["judge"];
+  /** Assertion plugins for `use:` in `meets`. */
+  assertions?: Readonly<Record<string, AssertionPlugin>>;
   /** Allow `called()` on a trajectory that captured nothing. */
   allowEmpty?: boolean;
 }
@@ -148,9 +152,9 @@ export class Trace<T = unknown> {
     };
   }
 
-  /** Calls to one tool. */
+  /** Calls to one tool, or to every tool a glob names (`"mcp__crm__*"`). */
   calls(tool: string): ToolCallEvent[] {
-    return this.toolCalls.filter((c) => c.tool_name === tool);
+    return this.toolCalls.filter((c) => nameMatches(tool, c.tool_name));
   }
 
   /**
@@ -177,6 +181,7 @@ export class Trace<T = unknown> {
     expect = e;
     const ctx: EvalContext = { prices: this.#options.prices ?? DEFAULT_PRICES };
     if (this.#options.judge) ctx.judge = this.#options.judge;
+    if (this.#options.assertions) ctx.plugins = this.#options.assertions;
     const assertions = await evaluate(expect, this.#t, ctx);
     return { passed: assertions.every((a) => a.passed), assertions, message: explain(assertions) };
   }
@@ -193,6 +198,15 @@ export class Trace<T = unknown> {
   /** Every violation of `invariants`, in invariant order then event order. Empty when all hold. */
   violations(invariants: Invariant | readonly Invariant[]): Violation[] {
     return findViolations(invariantList(invariants), this.#t);
+  }
+
+  /**
+   * What changed against a baseline run (a production trace from `importTraces`, a fixture run, another Trace): tool
+   * steps aligned by LCS with argument diffs, the output, and model call, token, cost and latency deltas.
+   */
+  diff(baseline: Trace | Trajectory, options: Omit<TrajectoryDiffOptions, "prices"> = {}): TrajectoryDiff {
+    const b = baseline instanceof Trace ? baseline.toJSON() : baseline;
+    return trajectoryDiff(b, this.#t, { ...options, prices: this.prices });
   }
 
   /** The part of the trace produced under agent `name` (its descendant events, its last output and error). */

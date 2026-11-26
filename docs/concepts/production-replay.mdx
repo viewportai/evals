@@ -1,0 +1,77 @@
+---
+title: Production replay
+description: Turn a Langfuse, LangSmith or Braintrust trace into a regression test with one command, replay a new agent version against the trace's real tool responses, and assert the behavior diff.
+---
+
+Your observability platform already holds the runs that matter: the refund that went right, the escalation that
+went wrong. **Trace-to-test** turns one of them into a case. The new version of your agent then runs against the
+tool responses production actually returned, and the case asserts how its behavior differs from production.
+
+## Import a trace
+
+```sh
+uv run viewport-evals import langfuse:<trace id> --case refund-from-prod --tag golden
+pnpm exec viewport-evals import langfuse-export.json --case refund-from-prod --tag golden
+```
+
+Sources are `langfuse:<trace id>`, `langsmith:<trace id>` and `braintrust:<root span id>` (fetched with each
+platform's API keys from the environment; see the [CLI reference](../reference/cli#import)), or a file or directory:
+OTLP JSON, a Langfuse, LangSmith or Braintrust export, trajectory JSON or JSONL segments, or trajectory store
+records. Segments of one run are stitched by episode. Values under credential-like keys are redacted; add keys with
+`--redact`.
+
+`import` writes a fixture whose run is the trace (`source: imported`) and, for a new case, a case file with `~`
+placeholders. Run `run --mode rescore --accept` to fill them from the trace, review the diff, and commit both.
+`--sample N` picks N traces and writes one case each, which turns a production sample into a golden set.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph-replay/main.py#import</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/langgraph-replay/main.ts#import</include>
+
+The imported case:
+
+<include lang="yaml" meta='title="evals/refund-from-prod.yaml"'>../../examples/ts/langgraph-replay/evals/refund-from-prod.yaml</include>
+
+## Serve tools from the trace
+
+A production trace has no HTTP exchanges to replay, and your tools call systems a test cannot reach. With
+`replay: { tools: recorded }`, tool calls are served from the trace instead: matched by tool name plus canonical
+arguments, in recorded order, each recorded call serving once. Model calls are not in the trace, so the first local
+run records them like any other run, and CI replays that recording.
+
+Tools are served when they run through the stub: world tools are stubbed automatically; wrap your own tools with
+`stub_tools` / `stubTools`. Outside a replaying run, wrapped tools execute as usual. **Limitation in 0.1:** a tool
+that is not wrapped runs for real, even in a replaying case.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph-replay/main.py#tools</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/langgraph-replay/main.ts#tools</include>
+
+`on_miss` decides what happens to a call the trace never made: `error` (the default) fails the call with
+`evals.replay_tool_miss`, `world` runs the same-named tool of a declared [world](worlds), and `live` runs the real
+tool.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph-replay/main.py#yaml</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/langgraph-replay/main.ts#yaml</include>
+
+## Diff behavior against the baseline
+
+A **trajectory diff** aligns two runs' tool calls (longest common subsequence, ties broken by equal arguments) and
+reports each step as `same`, `added`, `removed` or `changed` with argument diffs, plus the output and the model
+call, token, cost and latency deltas, and new invariant violations.
+
+- In a case, `expect.baseline` asserts on the diff against the imported trace: `tools: same` (same tools and
+  arguments), `output: <matcher>` (reported next to the baseline's output; a judge checks the meaning still holds),
+  and `cost_usd: { max_increase: "20%" }` (a percentage or US dollars).
+- In code, `t.diff(baseline)`, or `trajectory_diff(a, b)` / `trajectoryDiff(a, b)` with `format_diff` /
+  `formatDiff` for text.
+- From the command line, `viewport-evals diff <baseline> <candidate>` compares fixtures, reports, trajectory files
+  or import sources; `--against imported` uses the imported trace, `--json` prints `evals/trajectory_diff/v1`, and
+  `--fail-on-change` exits 1 when anything changed.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph-replay/main.py#diff</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/langgraph-replay/main.ts#diff</include>
+
+Next: [results and the viewer](results-and-viewer).

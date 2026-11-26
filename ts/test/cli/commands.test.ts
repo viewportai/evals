@@ -314,7 +314,9 @@ describe("import", () => {
     expect(f.case_hash).toMatch(/^sha256:/);
     const r = await cli(["run", "--mode", "rescore", "--grep", "refund"], dir);
     expect(r.out).toMatch(/PASS refund/);
-    expect((await cli(["import", "trace.json", "--case", "ghost"], dir)).err).toMatch(/no case "ghost"/);
+    expect((await cli(["import", "trace.json", "--case", "ghost"], dir)).out).toMatch(
+      /^wrote case ghost to evals\/ghost\.yaml/,
+    );
     expect((await cli(["import", "trace.json", "--case", "ghost", "--out", "g.json"], dir, io)).code).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, "g.json"), "utf8")).id).toBe("ghost");
     expect((await cli(["import", "trace.json"], dir)).err).toMatch(/needs --case/);

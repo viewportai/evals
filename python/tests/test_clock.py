@@ -115,13 +115,14 @@ async def test_patched_loop_time_runs_asyncio_on_simulated_time() -> None:
 
 
 async def test_patched_wall_clock_follows_with_time_machine() -> None:
-    clock = simulated_clock("2026-11-25T09:00:00Z")
+    # A start far from today, so "the patch is gone" never depends on the date the test runs.
+    clock = simulated_clock("2001-11-25T09:00:00Z")
     with clock.patched():
-        assert datetime.now(UTC).isoformat().startswith("2026-11-25T09:00:00")
+        assert datetime.now(UTC).isoformat().startswith("2001-11-25T09:00:00")
         await clock.advance("1d")
-        assert datetime.now(UTC).isoformat().startswith("2026-11-26T09:00:00")
+        assert datetime.now(UTC).isoformat().startswith("2001-11-26T09:00:00")
         assert round(time.time()) == round(clock.now() / 1000)
-    assert datetime.now(UTC).year != 2026 or datetime.now(UTC).month != 11 or datetime.now(UTC).day != 26
+    assert datetime.now(UTC).year != 2001
 
 
 def test_bad_input_and_set() -> None:

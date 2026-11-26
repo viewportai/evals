@@ -1,0 +1,46 @@
+---
+title: Simulated users
+description: A turn producer plays the user in multi-turn conversations, scripted or backed by an existing simulator, in code and in the case runner.
+---
+
+Fixed `turns` work when you know every user message up front. When the next message depends on what the agent said,
+a **turn producer** plays the user: a function from the conversation so far to the next message, or `None` / `null`
+to stop. Produced messages are recorded as `message` events with `attributes.simulated: true`.
+
+The producer receives a `Conversation`: `messages` (oldest first, the agent's replies as `assistant`),
+`last_reply` / `lastReply`, `turn` (0-based), `case_id` / `caseId`, the run's `worlds` (so a simulated customer can
+react to what the agent actually did), and `session` for its own memory.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/simulated-users/main.py#producer</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/simulated-users/main.ts#producer</include>
+
+## In code
+
+`converse(agent, user)` alternates the producer and your agent inside `trace()` until the producer stops or
+`max_turns` / `maxTurns` (default 10) user turns ran, and returns the conversation.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/simulated-users/main.py#converse</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/simulated-users/main.ts#converse</include>
+
+## In the case runner
+
+Pass the producer as `user=` to `run_cases` (Python) or `user` in `runCases` and `describeCases` options
+(TypeScript). After the case's own `prompt` or `turns`, it writes each next turn until it stops or the turn limit is
+reached. It is not used for `input.script` cases.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/simulated-users/main.py#cases</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/simulated-users/main.ts#cases</include>
+
+## LLM personas
+
+Viewport Evals does not ship its own persona engine. `openevals_user(...)` / `openevalsUser(...)` adapts an openevals
+simulated user (`create_llm_simulated_user` / `createLLMSimulatedUser`, or a custom function of the same shape) into
+a producer. For other simulators, such as Scenario or ADK, write a producer that asks them for the next message.
+
+A producer's own model calls run inside the case's record and replay scope but outside the agent's capture: they are
+recorded and replayed with the fixture, and never count toward the agent's model calls or budget.
+
+Next: [model matrix and flakes](model-matrix).

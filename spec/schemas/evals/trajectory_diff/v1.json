@@ -18,7 +18,7 @@
       "properties": {
         "source": {
           "type": "string",
-          "description": "fixture, report, imported, or a path relative to this file."
+          "description": "Where the baseline came from: imported:<vendor>:<trace id> for an imported trace, else a fixture or file path relative to where the diff ran, or fixture, report, imported."
         },
         "trajectory": {
           "type": "string",
@@ -55,6 +55,9 @@
             "type": "integer",
             "minimum": 0,
             "description": "This attempt's tool_call event; absent for removed."
+          },
+          "baseline_args": {
+            "description": "same, changed and removed: the baseline call's arguments (null when it had none), so a viewer shows them without the baseline trajectory."
           },
           "args": {
             "type": "array",

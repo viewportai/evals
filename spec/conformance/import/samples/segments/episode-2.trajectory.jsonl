@@ -1,0 +1,4 @@
+{"$schema":"https://getviewport.com/schemas/trajectory/v1.json","id":"traj-inquiry","episode_id":"ep-reply","started_at":"2026-11-24T15:00:00.000Z","output":"Booked Saturday 09:00.","latency_ms":2000}
+{"type":"tool_call","id":"evt_t1","started_at":"2026-11-24T09:00:01.000Z","latency_ms":120,"tool_name":"list_slots","args":{"day":"2026-11-28"},"result":{"slots":["09:00","13:00"]}}
+{"type":"resume","id":"evt_r1","started_at":"2026-11-24T15:00:00.000Z","wait_id":"w1"}
+{"type":"tool_call","id":"evt_t2","started_at":"2026-11-24T15:00:00.500Z","latency_ms":200,"tool_name":"create_booking","args":{"slot":"2026-11-28T09:00","password":"hunter2"},"result":{"booking_id":"B-9"}}

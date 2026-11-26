@@ -14,9 +14,14 @@ run, apart from timings and the `tool` block that names the language.
 | `junit` | JUnit XML: one `testsuite` per case file, one `testcase` per case | CI test result views |
 | `markdown` | a summary table and a collapsible section per failing case, capped at 60,000 characters | pull request comments, job summaries |
 | `github` | `::error` workflow annotations on the case file, plus the markdown summary appended to `$GITHUB_STEP_SUMMARY` | GitHub Actions; added automatically when `GITHUB_ACTIONS=true` |
+| `langfuse`, `braintrust`, `langsmith`, `phoenix`, `otel` | every verdict and assertion score to that platform | observability platforms; see [score exporters](../guides/exporters) |
 
 In pytest, `--viewport-report json=path` (also `junit` and `markdown`) writes the same reports for the YAML cases
 pytest collected.
+
+Separately from reporters, every local run writes the [results directory](../concepts/results-and-viewer) that
+`viewport-evals ui` serves. With a model matrix, `pretty`, `markdown` and `github` add a table with one row per
+model; with `--repeat`, they mark each failure flaky or regressed.
 
 ## Output
 

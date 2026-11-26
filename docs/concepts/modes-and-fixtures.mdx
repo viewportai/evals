@@ -15,7 +15,8 @@ description: How Viewport Evals records model traffic at the HTTP boundary and r
 
 The mode comes from, highest first: `--mode` (CLI) or `--viewport-mode` / `--rerecord` (pytest), the
 `VIEWPORT_EVALS_MODE` environment variable, `mode` in config, then the default: `replay` when `CI` is set (and not
-`false`), otherwise `auto`. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope.
+`false`), otherwise `auto`. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope, and
+`trace(replay=...)` / `trace(fn, { replay })` takes the same `hosts`, `ignore` and `redact` options as config.
 
 `auto` only spends money on a test or case that has no recording yet, which is exactly when you expect it to. Runs
 that called a real model are reported as recorded, so you always know.
@@ -45,8 +46,10 @@ Streaming responses are stored as event lists and replayed chunk by chunk, so st
 A miss in `replay` fails the test with `evals.recording_miss` and a diff against the closest recorded request, for
 example `messages[3].content changed`.
 
-Tools run for real during replay. Pure tools need nothing; fake the ones with side effects in tests (`fake_tool` /
-`fakeTool` from the testing helpers record their calls and land in the trajectory).
+Tools run for real during replay. Pure tools need nothing. For tools with side effects, give the agent a
+[world](worlds) to act on, or fake them (`fake_tool` / `fakeTool` from the testing helpers record their calls and
+land in the trajectory). To serve tool results from a production trace instead, see
+[production replay](production-replay).
 
 ## Record, replay and rescore, end to end
 

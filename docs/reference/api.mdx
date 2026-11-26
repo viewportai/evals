@@ -12,12 +12,20 @@ in TypeScript). Wire data, such as `expect:` blocks, verdicts and reports, uses 
 | Concept | Python | TypeScript |
 |---|---|---|
 | Capture a run | `with trace() as t:` / `async with trace() as t:` | `const t = await trace(fn, options?)` |
-| Trace options | `sink`, `fixture`, `mode`, `instrument`, `pricing`, `judge`, `allow_empty`, `input`, `clock`, `ids`, `store` | `sink`, `fixture`, `mode`, `instrument`, `pricing`, `judge`, `allow_empty` as `allowEmpty`, `replay`, `clock`, `ids`, `store` |
+| Trace options | `sink`, `fixture`, `mode`, `instrument`, `pricing`, `judge`, `assertions`, `replay`, `allow_empty`, `input`, `clock`, `patch`, `ids`, `store` | `sink`, `fixture`, `mode`, `instrument`, `pricing`, `judge`, `assertions`, `replay`, `allowEmpty`, `clock`, `patch`, `ids`, `store` |
 | The result | `Trace` | `Trace` |
 | Tool called? | `t.called("x", a=1)` returns a truthy `Check` | `t.called("x", { a: 1 })` returns a boolean |
 | Full expectations | `t.meets({...})`, `await t.ameets({...})` return a `Check` | `await t.meets({...})` returns a `Check` |
-| Test fixture | `trajectory` (pytest fixture) | none; call `trace()` in the test |
-| Assertion matchers | plain `assert` on the Trace | `toHaveCalledTool`, `toHaveModelCalls`, `toBeWithinBudget`, `toHaveRequestedApproval`, `toHaveLoadedSkill`, `toMeet` from `@viewportai/evals/vitest` |
+| Invariants | `t.upholds(invs)` (a truthy `Check`), `t.violations(invs)`, `violations(invs, trajectory)`, `load_invariants(path)`, `parse_invariants_file`, `Invariant`, `Violation`, `InvariantLoadError`, `InvariantWarning` | `t.upholds(invs)`, `t.violations(invs)`, `violations(invs, trajectory)`, `loadInvariants(path)`, `loadInvariantsSync`, `parseInvariantsFile`, `InvariantLoadError` |
+| Worlds | `world(name, state=)` with `@w.tool`, `w.create(seed)`, `w.extend(...)`, `World`, `WorldInstance`, `WorldError`, `WorldChange`, `WorldFault` | `defineWorld({ name, state }).tool(name, spec, fn)`, `w.create(seed)`, `w.extend({ name })`, `World`, `WorldInstance`, `WorldError` |
+| World packs | `viewportai.evals.worlds`: `crm`, `calendar`, `payments`, `inbox` | `@viewportai/evals/worlds`: `crm`, `calendar`, `payments`, `inbox`, `packs` |
+| Simulated clock | `simulated_clock(start)`, `SimulatedClock`, `current_simulated_clock()`, `trace(clock=, patch=)` | `simulatedClock(start)`, `SimulatedClock`, `currentSimulatedClock()`, `trace(fn, { clock, patch })` |
+| Production replay | `import_traces`, `parse_traces`, `sample_traces`, `redact_trajectory`, `ImportedTrace`, `stub_tools`, `stub_tool`, `ToolServer`, `tool_server` | `importTraces`, `parseTraces`, `sampleTraces`, `redactTrajectory`, `langfuseTraces`, `langsmithTraces`, `braintrustTraces`, `stubTools`, `stubTool`, `ToolServer`, `withToolServer` |
+| Behavior diff | `t.diff(baseline)`, `trajectory_diff(a, b)`, `format_diff`, `TrajectoryDiff` | `t.diff(baseline)`, `trajectoryDiff(a, b)`, `formatDiff` |
+| Simulated users | `converse(agent, user)`, `run_cases(..., user=)`, `viewportai.evals.simulate`: `Conversation`, `UserTurn`, `openevals_user` | `converse(agent, user, options)`, `runCases(cases, { user, maxTurns })`, `Conversation`, `UserTurn`, `openevalsUser` |
+| Model matrix and flakes | `run_cases(..., models=, repeat=)`, `CaseInput.model` | `runCases(cases, { models, repeat })`, `CaseInput.model` |
+| Test fixture | `trajectory` and `clock` (pytest fixtures) | none; call `trace()` in the test |
+| Assertion matchers | plain `assert` on the Trace | `toHaveCalledTool`, `toHaveModelCalls`, `toBeWithinBudget`, `toHaveRequestedApproval`, `toHaveLoadedSkill`, `toUphold`, `toMeet` from `@viewportai/evals/vitest` |
 | Repeated runs | `@pytest.mark.viewport(runs=, pass_threshold=, min_passes=)` | `repeat({ runs, passThreshold, minPasses }, fn)`, throws `RepeatError` |
 | YAML cases as tests | collected automatically by the pytest plugin | `describeCases(globs, options?)` from `@viewportai/evals/vitest/cases` |
 | Load cases | `load_cases(globs, cwd=)`, `parse_case_file(text, file)`, `find_case_files` | `loadCases(globs, { cwd })`, `loadCasesSync`, `parseCaseFile(text, file)` |
@@ -26,7 +34,7 @@ in TypeScript). Wire data, such as `expect:` blocks, verdicts and reports, uses 
 | Config file | `[tool.viewport.evals]` in `pyproject.toml` | `viewport.config.ts`, key `evals` |
 | Build config in code | `resolve_config(agent=, agents=, cases=, ...)`, `load_config()` | `defineConfig({ evals })`, `resolveConfig(config)`, `loadConfig()`, `validateConfig`, `configFromEnv` |
 | Register an agent | `agent = "module:attr"` in config, or `@agent` / `@agent("name")` | `agent` / `agents` in config |
-| Agent input | `CaseInput` (`prompt`, `history`, `context`, `session`, `case_id`, `turn`) | `CaseInput` (`prompt`, `history`, `context`, `session`, `caseId`, `turn`, `signal`) |
+| Agent input | `CaseInput` (`prompt`, `history`, `context`, `session`, `case_id`, `turn`, `worlds`, `event`, `episode`, `model`) | `CaseInput` (`prompt`, `history`, `context`, `session`, `caseId`, `turn`, `worlds`, `event`, `episode`, `model`, `signal`) |
 | Assertion plugin | `@assertion("name")`, returning `bool` or `Outcome` | `defineAssertion({ options, check })`, registered under `assertions` |
 | Judges | `llm_judge(complete=)`, `judge(rubric, threshold=)` | `llmJudge({ complete, prompt? })`, `judgePrompt`, `judge(rubric, { threshold })` |
 | Matcher helpers | `equals` `lt` `lte` `gt` `gte` `contains` `not_contains` `icontains` `starts_with` `ends_with` `regex` `len_` `is_` `exists` `jsonpath` `json_schema` `any_of` `all_of` `not_` `fields` `judge` | same in camelCase, `len`, `is`, `not`, plus the `m` namespace |
@@ -36,6 +44,7 @@ in TypeScript). Wire data, such as `expect:` blocks, verdicts and reports, uses 
 | Errors | `ViewportEvalsError`, `FixtureError`, `ConfigError`, `CaseLoadError` | same, plus `ReplayMissError` |
 | Version | `__version__` | `version` in `package.json` |
 
+Both re-export Viewport Core's `emit` and its tool helpers (`tool` in Python, `defineTool` and `Tool` in TypeScript).
 TypeScript also exports the replay internals (`ReplaySession`, `withReplay`), the dedupe helpers
 (`dedupeEvents`, `dedupeModelCalls`, `dedupeToolCalls`), `setTraceFixtureResolver` for other test runners, the run
 helpers `defaultMode`, `isCi`, `MODES` and `requiredPasses`, and every reporter. Python exposes
@@ -49,6 +58,9 @@ helpers `defaultMode`, `isCi`, `MODES` and `requiredPasses`, and every reporter.
 | Test helpers | `viewportai.evals.testing` | `@viewportai/evals/testing` |
 | Test runner | `pytest_plugin` (loaded by pytest's entry point, never imported by the main module) | `@viewportai/evals/vitest` (setup file), `@viewportai/evals/vitest/cases` |
 | Reporters | `viewportai.evals.reporters` | `@viewportai/evals` |
+| Results directory | `viewportai.evals.results` | `@viewportai/evals/results` |
+| World packs | `viewportai.evals.worlds` | `@viewportai/evals/worlds` |
+| Simulated users | `viewportai.evals.simulate` (also `converse` from the main module) | `@viewportai/evals` |
 | Anthropic SDK | `viewportai.evals.anthropic`: `wrap(client)` | `@viewportai/evals/anthropic`: `wrap(client)` |
 | OpenAI SDK | `viewportai.evals.openai`: `wrap(client)` | `@viewportai/evals/openai`: `wrap(client)` |
 | LangGraph | `viewportai.evals.langgraph`: `ViewportCallbackHandler`, `auto_instrument` | `@viewportai/evals/langgraph`: `viewportCallbacks`, `ViewportCallbackHandler`, `autoInstrument` |

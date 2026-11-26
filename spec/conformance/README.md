@@ -27,8 +27,10 @@ message is covered.
 | `load/invalid/*.yaml` | a case file that fails -> the SpecIssues (`<name>.expected.json`) |
 | `worlds/*.yaml` | simulated worlds: the snapshot diff, world paths, pack descriptors and tool semantics |
 | `capture/<adapter>/` | a scripted model run through an adapter -> the normalized trajectory (owned by the adapter work) |
+| `diff/*.yaml` | `trajectoryDiff(baseline, candidate)` -> `evals/trajectory_diff/v1` (LCS steps, argument diffs, deltas) |
+| `import/*.yaml` | a vendor export in `import/samples/` -> the imported traces `{ id, format, trajectory }` |
 
-Output order: `verdicts`, then `runner`, then `worlds` (files sorted by path, recursively; vectors in file order), then
+Output order: `verdicts`, then `runner`, then `worlds`, then `diff`, then `import` (files sorted by path, recursively; vectors in file order), then
 `fixtures` (sorted), then `load/valid`, then `load/invalid` (sorted). Sorting is by code point of the path relative to
 `spec/conformance`, `/`-separated. Vector ids: `<rel path>#<vector name>` for YAML vector files, `<rel path>` for
 fixtures and load vectors.
@@ -191,3 +193,44 @@ Registered only by the conformance harness.
 | `conformance/fail` | returns false (message `failed`) |
 | `conformance/throw` | throws an error with message `kaput` |
 | `conformance/options` | passes when `options.pass` is true; message is `options.message` when given |
+
+## Diff vectors (`diff/`)
+
+```yaml
+vectors:
+  - name: ...
+    baseline: { events: [...], output: ..., latency_ms: ... }
+    candidate: { ... }
+    prices: { toy: { input: 1, output: 5 } }       # optional, merged over the bundled table
+    invariants: [ { name: ..., never: { ... } } ]  # optional: report new violations
+    source: imported                               # optional: written as baseline.source
+```
+
+Output = `trajectoryDiff(baseline, candidate, { prices, invariants, source })`. Rules the vectors pin:
+- Steps align tool names by LCS. Among alignments of equal length, the one with more aligned calls whose arguments
+  are equal wins; then, walking forward, a match comes before a removal, and a removal before an addition.
+- Missing arguments read as null. `changed` steps carry the snapshot diff of the arguments (world paths, structural
+  order). `output` holds both values only when they differ (deep equality, `1 == 1.0`).
+- Deltas: `model_calls`; `tokens` (null when a model call reports no usage); `cost_usd` (usage.cost_usd, else the
+  price table; null when a model is unpriced; rounded half up to 10 decimals); `latency_ms` (the trajectory's, else
+  the sum of top-level events, else null; deltas rounded half up to microseconds).
+- `violations`: per invariant, the candidate's violations beyond the baseline's count of that invariant.
+
+## Import vectors (`import/`)
+
+```yaml
+vectors:
+  - name: ...
+    source: samples/langfuse-v2-observations.json   # a file or a directory, relative to the vector file
+    redact: [ email ]                               # optional extra keys
+    sample: 2                                       # optional: sampleTraces(n)
+```
+
+Output = `importTraces(source, { redact })` (then `sampleTraces`), each trace `{ id?, format, trajectory }`. Vendor
+records become spans and go through the OTel mapping (`trajectoriesFromSpans`): Langfuse `GENERATION`/`TOOL`/`AGENT`,
+LangSmith `run_type` `llm`/`tool`, Braintrust `span_attributes.type` `llm`/`tool`. Timestamps are RFC 3339 parsed
+to milliseconds with sub-millisecond digits kept (no zone is UTC); Braintrust seconds are rounded to microseconds.
+The trace root (earliest-starting record without a parent) gives `input`, `output` (its answer: `{output: x}`, the
+last message, or a message's text), `started_at` and `latency_ms` (half up). JSONL segments and store records are
+stitched with core's `stitch`. Redaction replaces values under the default and extra keys (case-insensitive) and
+masks credential shapes in every string.

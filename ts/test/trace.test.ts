@@ -84,6 +84,20 @@ describe("trace", () => {
     await expect(t.meets({ tools: { not_caled: [] } } as never)).rejects.toThrow(SpecError);
   });
 
+  it("meets runs use: plugins from trace({ assertions }) and names TypeScript for a missing one", async () => {
+    const words = ({ trajectory }: { trajectory: Trajectory }) => ({
+      passed: String(trajectory.output).split(" ").length < 10,
+      message: "short",
+    });
+    const t = await trace(() => agent("x"), { ...offline, assertions: { "max-words": words } });
+    const r = await t.meets({ use: ["max-words"] });
+    expect(r.passed).toBe(true);
+    expect(r.assertions[0]).toMatchObject({ name: "use:max-words", message: "short" });
+    await expect(t.meets({ use: ["nope"] })).rejects.toThrow(
+      'no assertion plugin named "nope" is registered (TypeScript: add it to assertions in viewport.config.ts)',
+    );
+  });
+
   it("meets uses the configured judge", async () => {
     const t = await trace(() => agent("x"), { ...offline, judge: fakeJudge([{ passed: false, score: 0.2 }]) });
     const r = await t.meets({ output: judge("apologizes") });

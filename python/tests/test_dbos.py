@@ -108,3 +108,65 @@ async def test_time_sleep_on_a_worker_thread_follows_the_clock_but_not_on_the_lo
         time.sleep(0.001)  # noqa: ASYNC251 - on the loop's own thread time.sleep stays real
     assert clock.iso() == "2026-01-01T01:00:00.000Z"
     assert time.sleep.__name__ == "sleep"  # restored
+
+
+INQUIRY_TO_REMINDER = """
+id: inquiry-to-paid-booking-to-reminder
+clock: { start: 2026-11-25T09:00:00Z }
+allow_empty: true
+input:
+  script:
+    - user: Can you do a full detail Saturday at 9?
+    - approval: { status: approved, approval_id: ap_1, tool_name: send_quote, by: owner }
+    - event: { type: payment.succeeded, booking: B-3003, amount_cents: 15000 }
+    - advance: 24h
+expect:
+  tools: { in_order: [ draft_quote, send_quote, confirm_booking, send_reminder ] }
+  invariants:
+    - name: quote-needs-approval
+      each: { tool: send_quote }
+      after: { approval: { tool: send_quote, status: approved } }
+"""
+
+
+async def test_inquiry_to_paid_booking_to_reminder_is_one_yaml_case(dbos: Any) -> None:
+    """CR-EVALS-4 acceptance: the episodes of a booking (inquiry, owner approval, payment webhook, a durable 24-hour
+    reminder) as one case file, on a per-run simulated clock, in milliseconds of wall time."""
+    from viewportai.core import emit
+
+    from viewportai.evals import CaseInput, RunOptions, arun_case, resolve_config
+    from viewportai.evals._case.load import parse_case_file
+
+    booking_reminder, warm_up = dbos
+    await warm_up()
+
+    def tool(name: str, **args: Any) -> None:
+        with span({"type": "tool_call", "tool_name": name, "args": args}) as s:
+            s.set(result="ok")
+
+    async def agent(inp: CaseInput) -> str:
+        event = inp.event or {}
+        if event["type"] == "user":
+            tool("draft_quote", text=inp.prompt)
+            return "quote drafted, waiting for the owner"
+        if event["type"] == "approval":
+            emit(
+                {"type": "approval", "decision": "ask", "status": event["status"], "tool_name": "send_quote",
+                 "approval_id": event["approval_id"]}
+            )  # fmt: skip
+            tool("send_quote", approval_id=event["approval_id"])
+            return "quote sent"
+        tool("confirm_booking", booking=event["booking"])
+        await DBOS.start_workflow_async(booking_reminder, event["booking"])  # sleeps 24h in DBOS
+        return "booked"
+
+    [lc] = parse_case_file(INQUIRY_TO_REMINDER, "evals/booking.yaml")
+    t0 = time.perf_counter()
+    v = await arun_case(lc, RunOptions(config=resolve_config(agent=agent), mode="live"))
+    assert time.perf_counter() - t0 < 2.0
+    assert v["status"] == "pass", v
+    events = v["runs"][0]["trajectory"]["events"]
+    reminder = next(e for e in events if e.get("tool_name") == "send_reminder")
+    assert reminder["episode_id"] == "ep_3"
+    assert reminder["started_at"] == "2026-11-26T09:00:00.000Z"
+    assert [e["type"] for e in events if e["type"] in ("suspend", "resume")] == ["suspend", "resume"]

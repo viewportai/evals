@@ -124,7 +124,13 @@ def verdict_lines(v: Verdict, paint: Paint = _plain) -> list[str]:
         extra.append("passed, but marked xfail" + (f": {v['reason']}" if v.get("reason") else ""))
     elif v["status"] in ("skip", "xfail") and v.get("reason"):
         extra.append(v["reason"])
-    lines = ["  ".join([f"{label} {v['id']}", *(x for x in extra if x), paint(millis(v.get("duration_ms")), "dim")])]
+    from .._matrix import flake_line  # noqa: PLC0415 - _matrix imports this package's _format
+
+    flake = flake_line(v)
+    if flake:
+        extra.append(paint(flake, "yellow" if v["flake"]["status"] == "flaky" else "red"))
+    name = f"{v['id']} [{v['model']}]" if v.get("model") is not None else v["id"]
+    lines = ["  ".join([f"{label} {name}", *(x for x in extra if x), paint(millis(v.get("duration_ms")), "dim")])]
     if v["status"] in ("fail", "xpass"):
         runs = failed_runs(v)
         for index, run, failed in runs:
@@ -140,7 +146,13 @@ def verdict_lines(v: Verdict, paint: Paint = _plain) -> list[str]:
 
 
 def summary_lines(report: Report, paint: Paint = _plain) -> list[str]:
+    from .._matrix import models_table  # noqa: PLC0415 - _matrix imports this package's _format
+
     out = [""]
+    if report.get("models"):
+        out.extend([*models_table(report["models"]), ""])
+    if report.get("flakes"):
+        out.append(f"flaky: {report['flakes']['flaky']}, regressed: {report['flakes']['regressed']}")
     rec = recorded_text(report)
     if rec:
         out.append(paint(rec, "yellow"))
@@ -313,13 +325,20 @@ def format_markdown(report: Report, limit: int = MARKDOWN_LIMIT) -> str:
     rec = recorded_text(report)
     if rec:
         head[2:2] = [f"> {rec}", ""]
+    from .._matrix import flake_line, models_markdown  # noqa: PLC0415 - _matrix imports this package's _format
+
+    if report.get("models"):
+        head[len(head) - 1 : len(head) - 1] = [*models_markdown(report["models"]), ""]
+    if report.get("flakes"):
+        f = report["flakes"]
+        head[len(head) - 1 : len(head) - 1] = [f"Flaky: {f['flaky']}, regressed: {f['regressed']}", ""]
     if not bad:
         return "\n".join(head) + ("All cases passed.\n" if report["verdicts"] else "No cases ran.\n")
     table = ["| Status | Case | Runs | Why |", "|---|---|---|---|"]
-    table.extend(
-        f"| {LABELS[v['status']]} | {_code(_cell(v['id']))} | {runs_text(v) or '1'} | {_cell(headline(v))} |"
-        for v in bad
-    )
+    for v in bad:
+        name = f"{v['id']} [{v['model']}]" if v.get("model") is not None else v["id"]
+        why = "; ".join(x for x in (headline(v), flake_line(v)) if x)
+        table.append(f"| {LABELS[v['status']]} | {_code(_cell(name))} | {runs_text(v) or '1'} | {_cell(why)} |")
     text = "\n".join(head) + "\n".join(table) + "\n"
 
     def note(n: int) -> str:

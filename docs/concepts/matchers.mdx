@@ -73,4 +73,10 @@ Mistakes are caught when the case loads, with file, line and column: unknown ope
 invalid regex or JSONPath, `min` greater than `max`, and the pre-1.0 operator names `type`, `path`, `length` and
 `schema` (now `is`, `jsonpath`, `len` and `json_schema`).
 
+## Tool name globs
+
+Names in every sequence key, in `tools.calls[].tool_name`, in `approvals` and `gated`, in invariant selectors, and in
+`t.calls` and `t.called` may be globs: `mcp__crm__*` matches every tool of an MCP server, `*_refund` every refund
+tool. `*` matches any run of characters, `?` one, `[a-z]` a class.
+
 Next: [judges and plugins](judges-and-plugins).

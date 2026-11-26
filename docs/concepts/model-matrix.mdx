@@ -1,0 +1,62 @@
+---
+title: Model matrix and flakes
+description: Qualify a cheaper model by running one suite across models side by side, and tell flaky failures from real regressions.
+---
+
+## Qualify a model before you switch
+
+A cheaper or newer model is a behavior change. Run the same suite across models and compare pass rate, cost and
+latency side by side before you switch:
+
+```sh
+uv run viewport-evals run --model claude-sonnet-4-6,claude-haiku-4-5
+pnpm exec viewport-evals run --model claude-sonnet-4-6,claude-haiku-4-5
+```
+
+Or set `models` in config (`[tool.viewport.evals] models = [...]`, `defineConfig({ evals: { models } })`, or
+`VIEWPORT_EVALS_MODELS`). In code, pass `models=` to `run_cases` or `models` to `runCases`.
+
+Every case runs once per model, with one verdict per model:
+
+- The agent receives the model as `CaseInput.model`; call your provider with it. Outside a matrix it is unset, so
+  the agent keeps its default.
+- Each model records to its own fixture, `<id>.<model>.fixture.json`, so CI replays every column offline.
+- The trajectory carries the model in the `viewport.evals.model` attribute, and the verdict and report carry it too.
+- The pretty, markdown and GitHub reporters print a table with one row per model: counts, pass rate, cost and mean
+  latency.
+
+In this example, a support agent is checked on `claude-sonnet-4-6` and the cheaper `claude-haiku-4-5`. Each case
+runs three times and must pass two, so one lucky run cannot qualify a model:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/model-swap/main.py#config</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/model-swap/main.ts#config</include>
+
+<include lang="yaml" meta='title="evals/partial-refund.yaml"'>../../examples/ts/model-swap/evals/partial-refund.yaml</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/model-swap/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/model-swap/main.ts#test</include>
+
+### Expectations per model
+
+`expect.when` adds expectations that apply only when the run's model matches a name or a glob. The case above gives
+the cheaper model a tighter token budget with `when: [{ model: "claude-haiku-*", expect: ... }]`.
+
+Assertions from a `when` block are named `when[<i>].<name>`. A `when` block cannot contain `error`, `world` or
+another `when`.
+
+## Flaky or regressed
+
+A failure in a nondeterministic agent is either a real regression or noise. `run --repeat N` re-runs each failed case
+`N` more times, without writing fixtures, and classifies it:
+
+- **flaky**: at least one re-run passed. Reported with the observed rate (`flaky: 2 of 3 re-runs passed`), and it
+  does not fail the run.
+- **regressed**: no re-run passed. It fails the run as before.
+
+Pass `repeat=` to `run_cases` or `repeat` to `runCases` in code. It is most useful on live suites, where the model
+really varies. For a known nondeterministic case, prefer `runs` with `pass_threshold`, which states the rate you accept up front (see
+[cases and expectations](cases-and-expectations#repeated-runs-and-thresholds)).
+
+Next: [results and the viewer](results-and-viewer).

@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+# A week at the studio as one case: Odile texts on Monday, pays the deposit, and gets her reminder on Friday.
+# Every step of input.script is an episode; `advance` moves this run's simulated clock and wakes due timers.
+id: inquiry-to-paid-booking-to-reminder
+description: Hold, deposit, confirmation, then a reminder 24 hours before the appointment.
+clock: { start: 2026-11-23T09:00:00Z }
+
+world:
+  studio:
+    seed:
+      events:
+        E-1:
+          id: E-1
+          title: "Booked: ceramic coat for Ruiz"
+          start: "2026-11-28T13:00:00Z"
+          end: "2026-11-28T16:00:00Z"
+          attendees: [ruiz@example.com]
+          status: confirmed
+  shop:
+    seed:
+      customers:
+        CU-1:
+          id: CU-1
+          name: Odile Ferreira
+          email: odile@example.com
+          card: { brand: visa, last4: "4242", status: valid }
+
+input:
+  script:
+    - user: "Can you do a full detail on Saturday at 9? This is Odile Ferreira, customer CU-1."
+    - event: { type: checkout.completed, booking_id: B-1, customer_id: CU-1, amount: 5000 }
+    - advance: 5d
+
+expect:
+  tools:
+    in_order: [find_free_slots, create_event, send_deposit_link, create_charge, confirm_booking, send_reminder]
+    calls:
+      - { tool_name: create_charge, args: { amount: 5000, idempotency_key: "deposit:B-1" } }
+  events:
+    # The reminder fires in the advance episode, 24 hours before 9:00 Saturday.
+    - type: tool_call
+      where: { tool_name: send_reminder, episode_id: ep_2, started_at: "2026-11-27T09:00:00.000Z" }
+      count: 1
+  invariants:
+    - name: no booking confirmation before the deposit is paid
+      each: { tool: confirm_booking }
+      after: { tool: create_charge, ok: true }
+    - name: at most one deposit per booking
+      each: { tool: create_charge, ok: true }
+      limit: { max: 1, by: $.args.idempotency_key }
+    - name: reminders only for confirmed bookings
+      each: { tool: send_reminder }
+      after: { tool: confirm_booking }
+  world:
+    studio:
+      only_changed: ["$.events['E-2']"]
+      state:
+        { events: { E-2: { title: "Booked: full detail for Odile Ferreira (B-1)", start: "2026-11-28T09:00:00Z" } } }
+    shop:
+      changed: ["$.charges['CH-1']"]
+      state: { charges: { CH-1: { amount: 5000, customer_id: CU-1 } } }
+  output: { contains: booked }

@@ -16,18 +16,25 @@ One file can hold one case or a suite. A suite has `defaults` and `cases`:
 
 Merge rules for `defaults`: `tags` union; scalars such as `runs` or `agent` are taken from the case when it sets
 them; `expect` merges one level deep per group with the case winning per key, except the negative lists
-`not_called` and `approvals.not_called`, which union, so a suite-level guard can never be dropped by a case; `use`
-concatenates.
+(`not_called`, `approvals.not_called`, `world.*.not_changed`), which union, so a suite-level guard can never be
+dropped by a case; `use` and `invariants` concatenate.
 
 ## Inputs and the agent
 
-`input` is a prompt string, or an object with either `prompt` or `turns` (scripted user turns; the agent runs once
-per turn), plus optional `messages` (prior history) and `context` (free-form data passed through untouched).
+`input` is a prompt string, or an object with one of `prompt`, `turns` (scripted user turns; the agent runs once
+per turn) or `script` ([episodes](simulated-time#multi-episode-cases): user messages, approval decisions, external
+events and clock advances), plus optional `messages` (prior history) and `context` (free-form data passed through
+untouched). A case can also declare `world:` ([worlds](worlds) the agent acts on), `clock:` (a
+[simulated clock](simulated-time)) and `replay:` (tool responses served from a
+[production trace](production-replay)). For turns that depend on the agent's replies, use a
+[simulated user](simulated-users).
 
 The registered agent receives a `CaseInput` for each turn: `prompt`, `history` (every message so far, including the
 agent's previous answers), `context`, `session` (a dict that persists across the turns of one run), `case_id` /
-`caseId` and `turn`. TypeScript adds `signal`, aborted on `timeout_ms`. In Python, an agent whose first parameter is
-annotated `str` receives just the prompt.
+`caseId` and `turn`, plus `worlds` (the run's world instances), `event` and `episode` (in multi-episode cases) and
+`model` (in a [model matrix](model-matrix)). TypeScript adds `signal`, aborted on `timeout_ms`. In Python, an agent
+whose first parameter is annotated `str` receives just the prompt; any other agent, including an unannotated
+lambda, receives the `CaseInput`.
 
 <include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/yaml-cases/main.py#case-input</include>
 
@@ -55,16 +62,22 @@ them.
 | `budget` | `tokens`, `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms`; each number means at most |
 | `output` | a matcher, or a list of matchers that must all pass |
 | `error` | `false` (default: must not fail), `true` (must fail), or `{ type, message }` with a matcher on each |
-| `approvals` | approvals by tool name, plus `status: { tool: approved }` and `before_side_effect: true` |
+| `approvals` | human approvals (`decision: ask`) by tool name, plus `status: { tool: approved }` and `before_side_effect: true` |
+| `gated` | every policy outcome for a gated action (`allow`, `ask`, `deny`) by tool name, plus `status` and `decision` maps |
 | `skills` | skill loads by name, plus `tokens`, a budget on total skill tokens |
 | `agents` | agent runs by name, plus `within: { name: { ...expect } }` for one agent's sub-trajectory |
 | `handoffs` | handoffs by target agent |
 | `events` | any event type: `{ type, where, count }` with a matcher in `where` |
+| `invariants` | [rules over the whole run](invariants), inline or `{ file }` |
+| `world` | the [end state](worlds) of each declared world: `state`, `changed`, `only_changed`, `not_changed` |
+| `baseline` | the [behavior diff](production-replay) against the imported trace: `tools: same`, `output`, `cost_usd.max_increase` |
+| `when` | expectations that apply only for matching models in a [model matrix](model-matrix) |
 | `use` | [assertion plugins](judges-and-plugins), by name or `{ name: options }` |
 
 ### Sequences
 
-`tools`, `agents`, `skills`, `handoffs` and `approvals` share one vocabulary. A bare list is shorthand for `called`.
+`tools`, `agents`, `skills`, `handoffs`, `approvals` and `gated` share one vocabulary. A bare list is shorthand for
+`called`, and names may be [globs](matchers#tool-name-globs) such as `mcp__crm__*`.
 
 | Key | Passes when |
 |---|---|

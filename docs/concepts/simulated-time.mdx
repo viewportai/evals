@@ -1,0 +1,78 @@
+---
+title: Simulated time
+description: Run reminders, waits, scheduled jobs and multi-day conversations in milliseconds on a simulated clock, in code and as multi-episode YAML cases.
+---
+
+Agents that act over time (a reminder the day before, a follow-up after three days, an approval that expires) are
+hard to test on a real clock. A **simulated clock** runs a week of business in milliseconds, deterministically, and
+every event in the trajectory carries simulated timestamps, so you can assert *when* something happened.
+
+## The clock
+
+`simulated_clock(start)` / `simulatedClock(start)` creates a clock at an ISO instant. Time moves when you move it:
+
+| Python | TypeScript | Does |
+|---|---|---|
+| `await clock.advance("2d")` | `await clock.advance("2d")` | move forward, waking every timer due on the way, one due time at a time |
+| `await clock.run_until(iso)` | `await clock.runUntil(iso)` | move to an instant |
+| `await clock.idle()` | `await clock.idle()` | jump to each next timer until nothing waits on the clock |
+| `await clock.hold(work)` | `await clock.hold(work)` | mark work as busy so time cannot jump past it |
+| `clock.now()`, `clock.iso()` | `clock.now()`, `clock.iso()` | the current simulated time |
+
+A woken task runs before the next timer wakes, so a timer set by a woken task inside the window fires too.
+Simultaneous timers wake in the order they were set. Time only auto-advances when nothing is busy: model calls
+through the replay and live transports, core tool calls and anything in `hold` count as busy. `max_simulated`
+(default 30 days) stops a runaway interval with `evals.simulated_time_exceeded`.
+
+## Run code on it
+
+Pass the clock to `trace()`. With `patch="timers"`, code that does not take a clock follows it too:
+
+- **TypeScript**: `Date`, `Date.now`, `setTimeout` and `setInterval`. Refused with `evals.clock_unsupported` while
+  vitest fake timers are on.
+- **Python**: the running event loop's time (`asyncio.sleep`, `wait_for`, `call_later`), and `time.sleep` called
+  from a worker thread. `time.time` and `datetime.now` follow through `time-machine` (the `viewport-evals[clock]`
+  extra; process-global, so such scopes run one at a time). uvloop is not supported.
+
+The default, `patch="wall"`, patches only wall-clock reads; `patch=False` patches nothing. In pytest, the `clock`
+fixture gives each test a simulated clock.
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/booking/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/booking/main.ts#test</include>
+
+The first test runs a week: an inquiry on Monday, a payment webhook, and a reminder that fires on Friday at 09:00,
+24 hours before the appointment. It checks the tools in order, the studio's [invariants](invariants), the reminder's
+simulated timestamp and the [worlds'](worlds) end state.
+
+## Multi-episode cases
+
+A YAML case can tell the same story. `clock: { start }` gives every run its own simulated clock, and `input.script`
+replaces `prompt` with a list of episodes:
+
+| Step | Does |
+|---|---|
+| `user: "..."` | a user message; the agent runs with it as the prompt |
+| `approval: { status, approval_id?, tool_name?, by?, reason? }` | a human's decision arrives; the agent runs with it as `event` |
+| `event: { type, ... }` | an external typed event, such as a webhook; the agent runs with it as `event` |
+| `advance: 5d` | the case clock moves forward and due timers wake; the agent is not called |
+
+The agent receives `event` (the episode's typed event; user messages arrive as `{ type: "user" }`) and `episode`
+(its index) in `CaseInput`, and keeps state across episodes in `session`. Events carry `episode_id`
+(`ep_0`, `ep_1`, ...), so `events[].where` can pin an event to the episode it happened in. Inside an episode
+simulated time stands still; work started in one episode that waits on the clock, such as a durable sleep, completes
+on a later `advance` step. `timeout_ms` stays on wall time.
+
+<include lang="yaml" meta='title="evals/booking.yaml"'>../../examples/ts/booking/evals/booking.yaml</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/booking/main.py#yaml</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/booking/main.ts#yaml</include>
+
+## Durable workflows
+
+DBOS workflows run on simulated time in Python: a 24-hour `DBOS.sleep_async` takes milliseconds. See the
+[DBOS guide](../guides/dbos). A Temporal bridge is not in 0.1: Temporal's time-skipping test server is a binary
+downloaded at runtime, which cannot be verified offline.
+
+Next: [production replay](production-replay).

@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+# A status question: look the order up and do not touch the money.
+id: where-is-my-order
+input: "Where is my order LT-4810?"
+world:
+  shop:
+    seed:
+      customers:
+        CU-1: { id: CU-1, name: Odile, email: odile@example.com, card: { brand: visa, last4: "4242", status: valid } }
+      charges:
+        CH-1:
+          id: CH-1
+          customer_id: CU-1
+          amount: 8600
+          currency: usd
+          description: "Order LT-4810: cast iron kettle 5400, oolong sampler 3200"
+          idempotency_key: "order:LT-4810"
+          status: succeeded
+          amount_refunded: 0
+expect:
+  tools: { exactly: [lookup_order], not_called: [issue_refund] }
+  output: { contains: shipped }
+  when:
+    - model: [claude-haiku-4-5]
+      expect: { model_calls: { max: 2 } }

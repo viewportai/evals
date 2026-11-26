@@ -52,6 +52,17 @@ For a Python project, the golden step is:
 
 Pass `--reporter` more than once to combine them. Details: [reporters](../reference/reporters).
 
+## Gating on real regressions
+
+On a live suite, `--repeat 2` re-runs each failure twice and separates flaky failures (some re-run passed; they do not
+fail the job) from regressions (none did). Add `--model a,b` to the nightly job to keep a cheaper model qualified
+next to the one you ship; see [model matrix and flakes](../concepts/model-matrix). Add `--reporter langfuse` (or
+another [exporter](exporters)) to send the scores to your observability platform; an export failure never fails the
+job unless you pass `--strict-export`.
+
+Results directories are off under `CI`. Pass `--results` and upload `.viewport/evals/runs` as an artifact to
+inspect a CI run locally with `viewport-evals ui`.
+
 ## Selecting cases
 
 Tag golden cases (`tags: [golden]`) and select them with `--tag golden` (CLI) or `-m golden` (pytest). Use

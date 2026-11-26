@@ -1,0 +1,475 @@
+description: >-
+  Trace-to-test in the runner (DESIGN 20.3, 20.10 item 8). A fixture run with `source: imported` and no exchanges is a production trace: `auto` records its model calls on the first run and keeps the trace as the run's `baseline`; `replay: { tools: recorded }` serves world (and stubbed) tool calls from it by tool name plus canonical arguments, in order; a call the trace never made follows `on_miss`. `expect.baseline` asserts on the TrajectoryDiff against the baseline, after every other group.
+vectors:
+  - name: auto records an imported trace, serves its tool results and keeps it as the baseline
+    mode: auto
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      replay: { tools: recorded }
+      expect:
+        tools: { exactly: [ append, append ] }
+        world: { ledger: { changed: [] } }
+        baseline: { tools: same, output: { contains: done }, cost_usd: { max_increase: "20%" } }
+    fixture:
+      runs:
+        - source: imported
+          trajectory:
+            output: done in production
+            events:
+              - { type: model_call, model: toy, usage: { input_tokens: 10, output_tokens: 1, cost_usd: 0.01 } }
+              - { type: tool_call, tool_name: append, args: { item: a }, result: { count: 41 } }
+              - { type: tool_call, tool_name: append, args: { item: a }, result: { count: 42 } }
+    agent:
+      - calls:
+          - { world: ledger, tool: append, args: { item: a } }
+          - { world: ledger, tool: append, args: { item: a } }
+        events:
+          - { type: model_call, model: toy, usage: { input_tokens: 11, output_tokens: 1, cost_usd: 0.0115 } }
+        output: done
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - baseline:
+              - model_call
+              - tool_call
+              - tool_call
+            error: null
+            events:
+              - tool_call
+              - tool_call
+              - model_call
+            output: done
+            source: imported
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  - append
+                  - append
+                expected:
+                  - append
+                  - append
+                message: sequence is append > append
+                name: tools.exactly
+                passed: true
+                score: 1
+              - actual: []
+                expected: []
+                message: changed exactly (none)
+                name: world.ledger.changed
+                passed: true
+              - message: same 2 tool calls as the baseline
+                name: baseline.tools
+                passed: true
+                score: 1
+              - message: matched
+                name: baseline.output
+                passed: true
+              - actual: 0.0115
+                expected: 0.012
+                message: $0.0115 <= $0.012 (baseline $0.01 + 20%)
+                name: baseline.cost_usd
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0.0115
+              latency_ms: 0
+              model_calls: 1
+              tokens: 12
+              tools:
+                - append
+                - append
+        status: pass
+        tags: []
+        total: 1
+  - name: a call the trace never made fails the run with evals.replay_tool_miss
+    mode: auto
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      replay: { tools: recorded }
+      expect: { output: done }
+    fixture:
+      runs:
+        - source: imported
+          trajectory:
+            events:
+              - { type: tool_call, tool_name: append, args: { item: a }, result: { count: 1 } }
+    agent:
+      - calls:
+          - { world: ledger, tool: append, args: { item: a } }
+          - { world: ledger, tool: append, args: { item: z } }
+        output: done
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.replay_tool_miss
+          message: append({"item":"z"}) is not in the recording; set replay.on_miss to world or live to run it
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: on_miss world runs the world's tool for calls the trace never made
+    mode: auto
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      replay: { tools: recorded, on_miss: world }
+      expect:
+        output: done
+        world: { ledger: { state: { items: [ z ], count: 1 } } }
+    fixture:
+      runs:
+        - source: imported
+          trajectory:
+            events:
+              - { type: tool_call, tool_name: append, args: { item: a }, result: { count: 7 } }
+    agent:
+      - calls:
+          - { world: ledger, tool: append, args: { item: a } }
+          - { world: ledger, tool: append, args: { item: z } }
+        output: done
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - baseline:
+              - tool_call
+            error: null
+            events:
+              - tool_call
+              - world_change
+              - tool_call
+            output: done
+            source: imported
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+              - message: end state matches
+                name: world.ledger.state
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0
+              latency_ms: 0
+              model_calls: 0
+              tokens: 0
+              tools:
+                - append
+                - append
+        status: pass
+        tags: []
+        total: 1
+  - name: on_miss live runs the real tool, and a recorded tool error is served as that error
+    mode: auto
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      replay: { tools: recorded, on_miss: live }
+      expect:
+        tools:
+          calls:
+            - { tool_name: append, args: { item: a }, error: { type: Refused, message: no room } }
+            - { tool_name: append, args: { item: b }, result: { count: 1 } }
+    fixture:
+      runs:
+        - source: imported
+          trajectory:
+            events:
+              - { type: tool_call, tool_name: append, args: { item: a }, error: { type: Refused, message: no room } }
+    agent:
+      - calls:
+          - { world: ledger, tool: append, args: { item: a } }
+          - { world: ledger, tool: append, args: { item: b } }
+        events: [ { type: model_call, model: toy } ]
+        output: done
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - baseline:
+              - tool_call
+            error: null
+            events:
+              - tool_call
+              - world_change
+              - tool_call
+              - model_call
+            output: done
+            source: imported
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched 1 of 2 calls
+                name: tools.calls[0](append)
+                passed: true
+              - message: matched 1 of 2 calls
+                name: tools.calls[1](append)
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - append
+                - append
+        status: pass
+        tags: []
+        total: 1
+  - name: strict replay of an unrecorded import rescores the trace itself
+    mode: replay
+    case:
+      id: v
+      input: x
+      replay: { tools: recorded }
+      expect: { tools: [ lookup ] }
+    fixture:
+      runs:
+        - source: imported
+          trajectory:
+            events:
+              - { type: model_call, model: toy }
+              - { type: tool_call, tool_name: lookup, args: {}, result: {} }
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  - lookup
+                expected:
+                  - lookup
+                message: "all present: lookup"
+                name: tools.called
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - lookup
+        status: pass
+        tags: []
+        total: 1
+  - name: re-recording keeps the imported baseline
+    mode: record
+    case:
+      id: v
+      input: x
+      replay: { tools: recorded }
+      expect: { baseline: { tools: same } }
+    fixture:
+      runs:
+        - source: imported
+          exchanges: []
+          baseline: { events: [ { type: model_call, model: toy } ] }
+          trajectory: { events: [ { type: model_call, model: toy } ] }
+    agent:
+      - events: [ { type: model_call, model: toy } ]
+        output: again
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - baseline:
+              - model_call
+            error: null
+            events:
+              - model_call
+            output: again
+            source: imported
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: same 0 tool calls as the baseline
+                name: baseline.tools
+                passed: true
+                score: 1
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: baseline assertions read the diff and report what changed
+    mode: rescore
+    case:
+      id: v
+      input: x
+      expect:
+        baseline: { tools: same, output: { contains: refund }, cost_usd: { max_increase: 0.005 } }
+    fixture:
+      runs:
+        - source: imported
+          exchanges: []
+          baseline:
+            output: Refunded.
+            events:
+              - { type: model_call, model: toy, usage: { cost_usd: 0.01 } }
+              - { type: tool_call, tool_name: lookup, args: { id: 1 }, result: {} }
+              - { type: tool_call, tool_name: escalate, args: {}, result: {} }
+          trajectory:
+            output: Sent an email.
+            events:
+              - { type: model_call, model: toy, usage: { cost_usd: 0.02 } }
+              - { type: tool_call, tool_name: lookup, args: { id: 2 }, result: {} }
+              - { type: tool_call, tool_name: send_email, args: {}, result: {} }
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual:
+                  - lookup
+                  - send_email
+                expected:
+                  - lookup
+                  - escalate
+                message: "differs from the baseline: ~ lookup ($.id), - escalate, + send_email"
+                name: baseline.tools
+                passed: false
+                score: 0
+              - message: 'output: expected to contain "refund", got "Sent an email."'
+                name: baseline.output
+                passed: false
+              - actual: 0.02
+                expected: 0.015
+                message: $0.02 exceeds $0.015 (baseline $0.01 + $0.005)
+                name: baseline.cost_usd
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0.02
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - lookup
+                - send_email
+        status: fail
+        tags: []
+        total: 1
+  - name: baseline assertions without a baseline, and with an unpriced baseline
+    mode: rescore
+    case:
+      id: v
+      input: x
+      runs: 2
+      expect: { baseline: { tools: same, cost_usd: { max_increase: "10%" } } }
+    fixture:
+      runs:
+        - trajectory: { events: [ { type: model_call, model: toy } ] }
+        - source: imported
+          exchanges: []
+          baseline: { events: [ { type: model_call, model: not-priced } ] }
+          trajectory: { events: [ { type: model_call, model: toy, usage: { cost_usd: 0.01 } } ] }
+    expected:
+      calls: 0
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 0
+        required: 2
+        runs:
+          - assertions:
+              - message: "no baseline: the fixture has no imported trace for this run (viewport-evals import writes one)"
+                name: baseline.tools
+                passed: false
+              - message: "no baseline: the fixture has no imported trace for this run (viewport-evals import writes one)"
+                name: baseline.cost_usd
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+          - assertions:
+              - message: same 0 tool calls as the baseline
+                name: baseline.tools
+                passed: true
+                score: 1
+              - message: "cannot compare cost: the baseline has a model call with no price and no usage.cost_usd"
+                name: baseline.cost_usd
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: 0.01
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: fail
+        tags: []
+        total: 2

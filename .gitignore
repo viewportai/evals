@@ -21,3 +21,4 @@ ts/schemas/
 python/.docs/
 examples/ts/.docs/
 python/.wheel-check/
+.viewport/

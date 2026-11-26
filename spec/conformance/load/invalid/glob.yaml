@@ -1,0 +1,8 @@
+# A sequence name or tools.calls tool_name with glob characters must compile as a glob.
+id: bad-glob
+input: x
+expect:
+  tools:
+    called: [ "mcp__crm__[" ]
+    counts: { "send_\\": 1 }
+    calls: [ { tool_name: "mcp__[ab" } ]

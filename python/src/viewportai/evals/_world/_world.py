@@ -29,6 +29,7 @@ from viewportai.core import (
 )
 
 from .._errors import ViewportEvalsError
+from .._replay.tools import stub_tool
 from .._util import did_you_mean
 from ._diff import WorldChange, copy_json, diff_state, json_issue, merge_seed
 
@@ -318,7 +319,8 @@ class WorldInstance:
         self._history: list[WorldCall] = []
         self._faults: list[WorldFault] = []
         self._serial = _Serial()
-        self.tools = tuple(self._bind(d) for d in defs)
+        # Stubbed: inside a ``replay: {tools: recorded}`` run, calls are served from the imported trace.
+        self.tools = tuple(stub_tool(self._bind(d)) for d in defs)
 
     def _bind(self, d: _ToolDef) -> Tool[Any]:
         if d.input_schema is None:

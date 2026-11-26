@@ -1,0 +1,61 @@
+{
+  "issues": [
+    {
+      "code": "glob_invalid",
+      "column": 16,
+      "line": 6,
+      "message": "invalid glob: unclosed \"[\" at position 7",
+      "path": "expect.when[0].model"
+    },
+    {
+      "code": "unknown_key",
+      "column": 38,
+      "line": 6,
+      "message": "unknown key",
+      "path": "expect.when[0].expect.error"
+    },
+    {
+      "code": "required",
+      "column": 7,
+      "line": 7,
+      "message": "missing required key \"model\"",
+      "path": "expect.when[1].model"
+    },
+    {
+      "code": "required",
+      "column": 7,
+      "line": 7,
+      "message": "missing required key \"expect\"",
+      "path": "expect.when[1].expect"
+    },
+    {
+      "code": "unknown_key",
+      "column": 9,
+      "line": 7,
+      "message": "unknown key",
+      "path": "expect.when[1].models",
+      "suggestion": "model"
+    },
+    {
+      "code": "min_items",
+      "column": 16,
+      "line": 8,
+      "message": "expected at least 1 item",
+      "path": "expect.when[2].model"
+    },
+    {
+      "code": "unknown_key",
+      "column": 30,
+      "line": 8,
+      "message": "unknown key",
+      "path": "expect.when[2].expect.when"
+    },
+    {
+      "code": "type",
+      "column": 16,
+      "line": 9,
+      "message": "expected string or array, got number",
+      "path": "expect.when[3].model"
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+description: TrajectoryDiff output, deltas (model calls, tokens, cost_usd, latency_ms), the baseline reference and new invariant violations.
+vectors:
+  - name: output differs and deltas are known
+    source: imported
+    baseline:
+      id: trace-1
+      latency_ms: 1200
+      output: Refunded $42.50.
+      events:
+        - { type: model_call, model: m, usage: { input_tokens: 100, output_tokens: 10, cost_usd: 0.1 } }
+    candidate:
+      latency_ms: 1000.5
+      output: Refund issued.
+      events:
+        - { type: model_call, model: m, usage: { input_tokens: 120, output_tokens: 10, cost_usd: 0.1 } }
+        - { type: model_call, model: m, usage: { input_tokens: 50, output_tokens: 5, cost_usd: 0.2 } }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      baseline:
+        source: imported
+        trajectory: trace-1
+      deltas:
+        cost_usd:
+          baseline: 0.1
+          candidate: 0.3
+          delta: 0.2
+        latency_ms:
+          baseline: 1200
+          candidate: 1000.5
+          delta: -199.5
+        model_calls:
+          baseline: 1
+          candidate: 2
+          delta: 1
+        tokens:
+          baseline: 110
+          candidate: 185
+          delta: 75
+      output:
+        baseline: Refunded $42.50.
+        candidate: Refund issued.
+        same: false
+      steps: []
+  - name: same structured output omits the values
+    baseline: { output: { a: 1, b: [ 1, 2 ] }, events: [] }
+    candidate: { output: { b: [ 1, 2 ], a: 1.0 }, events: [] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps: []
+  - name: unknown usage and unpriced models are null
+    baseline: { events: [ { type: model_call, model: toy, usage: { input_tokens: 10, output_tokens: 1 } } ] }
+    candidate: { events: [ { type: model_call, model: not-a-priced-model } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: null
+          candidate: null
+          delta: null
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 1
+          candidate: 1
+          delta: 0
+        tokens:
+          baseline: 11
+          candidate: null
+          delta: null
+      output:
+        same: true
+      steps: []
+  - name: prices fill in cost, latency falls back to top-level events
+    prices: { toy: { input: 1, output: 5 } }
+    baseline:
+      events:
+        - { id: a, type: agent, name: s, latency_ms: 30 }
+        - { type: model_call, parent_id: a, model: toy, latency_ms: 20, usage: { input_tokens: 1000, output_tokens: 100 } }
+    candidate:
+      events:
+        - { type: model_call, model: toy, latency_ms: 12.25, usage: { input_tokens: 2000, output_tokens: 100 } }
+        - { type: tool_call, tool_name: t, latency_ms: 0.5, args: {} }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0.0015
+          candidate: 0.0025
+          delta: 0.001
+        latency_ms:
+          baseline: 30
+          candidate: 12.75
+          delta: -17.25
+        model_calls:
+          baseline: 1
+          candidate: 1
+          delta: 0
+        tokens:
+          baseline: 1100
+          candidate: 2100
+          delta: 1000
+      output:
+        same: true
+      steps:
+        - candidate: 1
+          op: added
+          tool: t
+  - name: only violations beyond the baseline's count are new
+    invariants:
+      - { name: never email, never: { tool: send_email } }
+      - { name: one charge, each: { tool: charge }, limit: { max: 1 } }
+    baseline:
+      events:
+        - { type: tool_call, tool_name: send_email, args: { to: a } }
+    candidate:
+      events:
+        - { type: tool_call, tool_name: send_email, args: { to: a } }
+        - { type: tool_call, tool_name: charge, args: {} }
+        - { type: tool_call, tool_name: send_email, args: { to: b } }
+        - { type: tool_call, tool_name: charge, args: {} }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - baseline: 0
+          baseline_args:
+            to: a
+          candidate: 0
+          op: same
+          tool: send_email
+        - candidate: 1
+          op: added
+          tool: charge
+        - candidate: 2
+          op: added
+          tool: send_email
+        - candidate: 3
+          op: added
+          tool: charge
+      violations:
+        - event: 2
+          invariant: never email
+          message: events[2] send_email({"to":"b"}) matches {"tool":"send_email"}
+        - event: 3
+          invariant: one charge
+          message: events[3] charge({}) is number 2, over max 1
+  - name: an imported baseline names its source as imported:<vendor>:<trace id>
+    baseline:
+      id: t-9
+      attributes: { viewport.evals.import.source: langfuse, viewport.evals.import.trace_id: t-9 }
+      events: [ { type: tool_call, tool_name: lookup, args: { id: 1 } } ]
+    candidate: { events: [] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      baseline:
+        source: imported:langfuse:t-9
+        trajectory: t-9
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - baseline: 0
+          baseline_args:
+            id: 1
+          op: removed
+          tool: lookup

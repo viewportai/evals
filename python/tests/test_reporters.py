@@ -235,3 +235,29 @@ def test_reporter_for_and_combine() -> None:
     c.on_run_end(report())
     assert c.name == "a+b+c"
     assert seen == ["a:start", "b:start", "a:case", "b:case", "a:end", "b:end"]
+
+
+def test_model_matrix_and_flakes_in_pretty_and_markdown() -> None:
+    from viewportai.evals._matrix import model_summary
+    from viewportai.evals.reporters import summary_lines, verdict_lines
+
+    stats: dict[str, Any] = {"cost_usd": 0.01, "latency_ms": 900, "tokens": 10, "model_calls": 1, "tools": []}
+    v: dict[str, Any] = {
+        "id": "refund", "model": "claude-haiku-4-5", "status": "fail", "passes": 0, "required": 1, "total": 1,
+        "tags": [], "mode": "live", "duration_ms": 3, "flake": {"status": "flaky", "passes": 2, "reruns": 3},
+        "runs": [{"passed": False, "retries": 0, "recorded": False, "stats": stats,
+                  "assertions": [{"name": "output", "passed": False, "message": "nope"}]}],
+    }  # fmt: skip
+    report: dict[str, Any] = {
+        "mode": "live", "ok": True, "duration_ms": 5, "verdicts": [v], "recorded": 0,
+        "counts": {"pass": 0, "fail": 1, "error": 0, "skip": 0, "xfail": 0, "xpass": 0},
+        "models": model_summary([v], ["claude-haiku-4-5"]), "flakes": {"flaky": 1, "regressed": 0},
+    }  # fmt: skip
+    head = verdict_lines(v)[0]
+    assert "refund [claude-haiku-4-5]" in head and "flaky: 2 of 3 re-runs passed" in head
+    lines = summary_lines(report)
+    assert lines[1].startswith("model") and "pass rate" in lines[1]
+    assert "flaky: 1, regressed: 0" in lines
+    md = format_markdown(report)
+    assert "| Model | Pass | Fail | Error | Pass rate | Cost | Latency |" in md
+    assert "flaky: 2 of 3 re-runs passed" in md

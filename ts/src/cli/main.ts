@@ -5,6 +5,7 @@
 import { formatIssue, SpecError, ViewportError } from "@viewportai/core";
 import { VERSION } from "../generated/spec.js";
 import { conformanceCommand } from "./conformance.js";
+import { diffCommand } from "./diff.js";
 import { importCommand } from "./import.js";
 import { initCommand } from "./init.js";
 import { type CliIo, defaultIo, EXIT, UsageError } from "./io.js";
@@ -26,7 +27,8 @@ Commands:
   show <fixture>       print a recorded run as a tree
   schema [name]        print a JSON Schema (case, verdict, run, world, ...); --project for your agents and plugins
   init                 create a config, an example case and a CI workflow
-  import <file>        turn a trajectory or OTLP JSON trace into a fixture (--case <id>)
+  import <source>      turn production traces into tests (langfuse:<id>, langsmith:<id>, braintrust:<id>, a file)
+  diff <a> <b>         compare two runs: tool steps, arguments, output, cost and latency
   migrate [globs...]   upgrade pre-v1 cases and fixtures
   ui [dir]             serve the results directory to the viewer on 127.0.0.1:7073
   results reindex      rebuild the results directory's indexes
@@ -43,6 +45,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   schema: schemaCommand,
   init: initCommand,
   import: importCommand,
+  diff: diffCommand,
   migrate: migrateCommand,
   ui: uiCommand,
   results: resultsCommand,

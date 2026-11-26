@@ -80,6 +80,67 @@
         "$ref": "https://getviewport.com/schemas/evals/verdict/v1.json"
       }
     },
+    "models": {
+      "type": "array",
+      "description": "The model qualification matrix, one row per model in run order: verdict counts, pass rate, total cost and mean run latency.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "counts",
+          "pass_rate",
+          "cost_usd",
+          "latency_ms"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/properties/counts"
+          },
+          "pass_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "pass / (pass + fail + error), 4 decimals; null when none ran."
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Summed over every run; null when a run could not be priced."
+          },
+          "latency_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean over every run; null when none ran."
+          }
+        }
+      }
+    },
+    "flakes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flaky",
+        "regressed"
+      ],
+      "description": "run --repeat N: failed cases classified. ok ignores flaky failures and fails on regressed ones.",
+      "properties": {
+        "flaky": {
+          "type": "integer"
+        },
+        "regressed": {
+          "type": "integer"
+        }
+      }
+    },
     "duration_ms": {
       "type": "number"
     }

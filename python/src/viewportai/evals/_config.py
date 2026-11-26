@@ -37,7 +37,11 @@ class ChatMessage:
 
 @dataclass(slots=True)
 class CaseInput:
-    """What a registered agent receives for one turn of a case."""
+    """What a registered agent receives for one turn of a case.
+
+    An agent gets a ``CaseInput`` unless its first parameter is annotated ``str`` (then it gets the prompt). An
+    unannotated one-argument callable gets a ``CaseInput``, as in TypeScript: the annotation is the explicit opt-in,
+    and ``str(case_input)`` is the prompt, so a prompt-only agent that formats its input still reads naturally."""
 
     prompt: str
     """The newest user message."""
@@ -53,10 +57,22 @@ class CaseInput:
     worlds: dict[str, WorldInstance] = field(default_factory=dict[str, WorldInstance])
     """The case's simulated worlds by their name under ``world:``: fresh instances per run, the same across turns.
     Give ``worlds["shop"].tools`` to the agent."""
+    event: dict[str, Any] | None = None
+    """What started this episode in an ``input.script`` case: ``{"type": "user", "content": ...}``, an approval
+    (``{"type": "approval", "status": ...}``) or the step's own typed event. ``None`` outside scripts."""
+    episode: int = 0
+    """0-based index of the ``input.script`` step this call runs (events carry ``episode_id: "ep_<episode>"``)."""
+    model: str | None = None
+    """The model this run qualifies (``run --model a,b`` / ``models:``): call it with this model. ``None`` outside a
+    model matrix, so the agent keeps its default."""
+
+    def __str__(self) -> str:
+        return self.prompt
 
 
 Agent: TypeAlias = Callable[..., "Any | Awaitable[Any]"]
-"""Runs one turn and returns the output. Takes a ``CaseInput``, or the prompt when its first parameter is ``str``."""
+"""Runs one turn and returns the output. Takes a ``CaseInput`` (also when unannotated), or the prompt when its first
+parameter is annotated ``str``."""
 
 
 @dataclass(slots=True)
@@ -86,6 +102,9 @@ class EvalsConfig:
     mode: Mode | None = None
     results_dir: str = ""
     """Absolute path of the results directory the viewer reads. Default ``<root>/.viewport/evals/runs``."""
+    models: list[str] = field(default_factory=list[str])
+    """The model qualification matrix (``run --model a,b``, ``VIEWPORT_EVALS_MODELS``): every case runs once per model,
+    with ``CaseInput.model`` set, one verdict per model. Empty: one run with no model."""
     worlds: Mapping[str, World] = field(default_factory=dict[str, World])
     """Worlds for YAML ``world: { <name>: { use: <key> } }``. The packs (crm, calendar, payments, inbox) resolve too."""
     root_dir: str = field(default_factory=os.getcwd)
@@ -117,6 +136,9 @@ def config_from_env(env: Mapping[str, str]) -> dict[str, Any]:
     cases = get("CASES")
     if cases is not None:
         out["cases"] = _env_list(cases)
+    models = get("MODELS")
+    if models is not None:
+        out["models"] = _env_list(models)
     rd = get("RESULTS_DIR")
     if rd is not None:
         out["results_dir"] = rd
@@ -172,7 +194,7 @@ def registered_agents() -> Mapping[str, Agent]:
 
 _FILE_KEYS = (
     "agent", "agents", "cases", "pricing", "assertions", "judges", "fixtures_dir", "concurrency", "replay",
-    "instrument", "accept_headroom", "mode", "worlds", "results_dir",
+    "instrument", "accept_headroom", "mode", "worlds", "results_dir", "models",
 )  # fmt: skip
 
 
@@ -192,6 +214,7 @@ def resolve_config(
     mode: Mode | None = None,
     worlds: Mapping[str, World | str] | None = None,
     results_dir: str | None = None,
+    models: Sequence[str] | None = None,
     root_dir: str | None = None,
     path: str | None = None,
     env: Mapping[str, str] | None = None,
@@ -236,6 +259,7 @@ def resolve_config(
         accept_headroom=0.2 if accept_headroom is None else accept_headroom,
         mode=from_env.get("mode", mode),
         worlds={k: load_world(k, v) for k, v in (worlds or {}).items()},
+        models=_models(from_env.get("models", models)),
         root_dir=root,
         path=path,
     )
@@ -248,6 +272,15 @@ def resolve_config(
     elif fixtures_dir is not None:
         cfg.fixtures_dir = os.path.join(root, fixtures_dir)
     return cfg
+
+
+def _models(models: Sequence[str] | None) -> list[str]:
+    if models is None:
+        return []
+    items: list[object] = [models] if isinstance(models, str) else list(models)
+    if isinstance(models, str) or not all(isinstance(m, str) and m.strip() for m in items):
+        raise ConfigError("evals.config_invalid", "models must be a list of model names")
+    return list(dict.fromkeys(cast("str", m).strip() for m in items))
 
 
 def find_pyproject(start: str | None = None) -> Path | None:

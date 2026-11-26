@@ -24,11 +24,13 @@ from ._case.files import load_cases
 from ._case.load import LoadedCase
 from ._config import MODES, EvalsConfig, Mode, load_config
 from ._conformance import emit_lines, run_conformance
+from ._diff import format_diff, imported_label, trajectory_diff, unchanged
 from ._fixture import FIXTURE_SCHEMA_URL, file_fixture_store, fixture_path_for, new_fixture, parse_fixture
 from ._generated import SCHEMAS, VERSION
+from ._import import ImportedTrace, import_traces, parse_source, parse_traces, prompt_of, sample_traces
 from ._messages import usd
 from ._pricing import PriceTable, call_cost, trajectory_cost
-from ._run.runner import RunOptions, arun_cases, default_mode, is_ci
+from ._run.runner import RunOptions, arun_cases, default_mode, imported_of, is_ci
 from ._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .reporters import Reporter, RunStartInfo, combine_reporters, pretty_reporter, reporter_for, stats_line
 from .results import ResultsReporter, results_enabled, results_reporter
@@ -52,7 +54,8 @@ Commands:
   show <fixture>       print a recorded run as a tree
   schema [name]        print a JSON Schema (case, verdict, run, world, ...); --project for your agents and plugins
   init                 create a config, an example case and a CI workflow
-  import <file>        turn a trajectory or OTLP JSON trace into a fixture (--case <id>)
+  import <source>      turn production traces into tests (langfuse:<id>, langsmith:<id>, braintrust:<id>, a file)
+  diff <a> <b>         compare two runs: tool steps, arguments, output, cost and latency
   migrate [globs...]   upgrade pre-v1 cases and fixtures
   ui [dir]             serve the results directory to the viewer on 127.0.0.1:7073
   results reindex      rebuild the results directory's indexes
@@ -118,6 +121,10 @@ Options:
                          langsmith, phoenix, otel (repeatable; keys from each platform's environment variables)
   --strict-export        fail the run when a score export fails (default: warn and keep the verdicts)
   --concurrency <n>      cases in parallel (default 4)
+  --model <a,b,...>      run every case once per model (CaseInput.model) and print a side-by-side table
+                         (repeatable; default: the config's `models`)
+  --repeat <n>           re-run each failed case n times: flaky (some re-run passed) or regressed (none did);
+                         flaky failures do not fail the run
   --accept               fill ~ placeholders in expect from this run's recordings
   --watch                re-run when cases, fixtures or code change
   --bail                 stop starting cases after the first failure
@@ -191,6 +198,11 @@ def _mode(ns: argparse.Namespace, cfg: EvalsConfig, io: CliIo) -> Mode:
     return cfg.mode or default_mode({k: v for k, v in io.env.items() if k != "VIEWPORT_EVALS_MODE"})
 
 
+def model_list(values: Sequence[str]) -> list[str]:
+    """``--model a,b --model c`` to ``["a", "b", "c"]``, first occurrence kept."""
+    return list(dict.fromkeys(m.strip() for v in values for m in v.split(",") if m.strip()))
+
+
 def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
     cfg = _load(io, ns.config)
     loaded = _cases(ns.globs, cfg, io)
@@ -220,6 +232,8 @@ def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
         mode=mode,
         ci=ci,
         concurrency=_positive_int("concurrency", ns.concurrency),
+        models=model_list(ns.model) if ns.model else None,
+        repeat=(_positive_int("repeat", ns.repeat) or 0) if ns.repeat is not None else 0,
         on_case_done=done,
         on_case_start=results.case_start if results is not None else None,
         observer=results,
@@ -299,6 +313,8 @@ def _run_command(args: Sequence[str], io: CliIo) -> int:
     p.add_argument("--grep")
     p.add_argument("--reporter", action="append")
     p.add_argument("--concurrency")
+    p.add_argument("--model", action="append")
+    p.add_argument("--repeat")
     p.add_argument("--accept", action="store_true")
     p.add_argument("--watch", action="store_true")
     p.add_argument("--bail", action="store_true")
@@ -696,101 +712,283 @@ def _init_command(args: Sequence[str], io: CliIo) -> int:
 
 # ---------------------------------------------------------------- import
 
-IMPORT_HELP = """Usage: viewport-evals import <file> --case <id> [--append] [--out <fixture.json>] [--config <path>]
+IMPORT_HELP = """Usage: viewport-evals import <source> --case <id> [options]
 
-Import a trajectory (JSON or JSONL) or OTLP JSON GenAI spans into a case's fixture, for --mode rescore.
+Turn production traces into regression tests: a fixture whose runs are the traces (source: imported), plus a case
+file with ~ placeholders when --case names a new case.
+
+Sources:
+  langfuse:<trace id>       LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL
+  langsmith:<trace id>      LANGSMITH_API_KEY, LANGSMITH_ENDPOINT, LANGSMITH_PROJECT_ID (optional)
+  braintrust:<root span id> BRAINTRUST_API_KEY, BRAINTRUST_PROJECT_ID, BRAINTRUST_API_URL
+  <file | directory>        trajectory JSON or JSONL segments, trajectory store records, OTLP JSON,
+                            or a Langfuse, LangSmith or Braintrust export
+
+Options:
+  --case <id>        the case to write (required)
+  --sample <n>       pick n traces and write one case each (<id>-1, <id>-2, ...)
+  --tag <tag>        add a tag to new cases (repeatable), e.g. --tag golden
+  --redact <keys>    extra comma-separated keys whose values are redacted
+  --dir <dir>        where new cases go (default: the first cases glob's directory)
+  --append           add runs to an existing fixture instead of replacing it
+  --out <file>       write the fixture here (one case only; no case file)
+  --config <path>    config file
 """
 
 
-def _is_trajectory(v: object) -> bool:
-    return isinstance(v, dict) and isinstance(v.get("events"), list)  # pyright: ignore[reportUnknownMemberType]
-
-
 def parse_trace(text: str, name: str) -> list[dict[str, Any]]:
-    """One trajectory per run: a trajectory, a list of them, OTLP JSON, or trajectory JSONL."""
-    trimmed = text.strip()
-    if not trimmed:
-        raise UsageError(f"{name}: empty file")
-    try:
-        whole: Any = json.loads(trimmed)
-    except ValueError:
-        whole = None
-    if whole is not None:
-        if _is_trajectory(whole):
-            return [whole]
-        items: list[Any] = whole if isinstance(whole, list) else []  # pyright: ignore[reportUnknownVariableType]
-        if items and all(_is_trajectory(x) for x in items):
-            return items
-        if isinstance(whole, dict) and isinstance(whole.get("resourceSpans"), list):  # pyright: ignore[reportUnknownMemberType]
-            try:
-                from .otel import import_otlp  # type: ignore[import-not-found, import-untyped, unused-ignore]  # noqa: PLC0415
-            except ImportError as err:
-                raise UsageError(
-                    f"{name}: OTLP import needs the otel adapter (pip install 'viewport-evals[otel]')"
-                ) from err
-            runs: list[dict[str, Any]] = import_otlp(whole)  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-            if not runs:
-                raise UsageError(
-                    f"{name}: no GenAI spans (gen_ai.operation.name chat, execute_tool, invoke_agent) found"
-                )
-            return runs  # pyright: ignore[reportUnknownVariableType]
-        raise UsageError(f"{name}: not a trajectory, a list of trajectories, or OTLP JSON")
-    parsed: list[Any] = []
-    for i, line in enumerate(x for x in trimmed.splitlines() if x.strip()):
-        try:
-            parsed.append(json.loads(line))
-        except ValueError as err:
-            raise UsageError(f"{name}:{i + 1}: invalid JSON") from err
-    head, *rest = parsed
-    if (
-        not isinstance(head, dict)
-        or "events" in head
-        or not all(isinstance(e, dict) and isinstance(cast("dict[str, Any]", e).get("type"), str) for e in rest)
-    ):
-        raise UsageError(f'{name}: JSONL must be a header line without "events", then one event per line')
-    return [{**head, "events": rest}]
+    """One trajectory per trace in a file's text (any format ``viewport-evals import`` reads)."""
+    return [t["trajectory"] for t in parse_traces(text, name)]
+
+
+def cases_dir_of(globs: Sequence[str]) -> str:
+    """The directory of the first cases glob before any wildcard: ``evals/**/*.yaml`` -> ``evals``."""
+    first = globs[0] if globs else "evals/**/*.yaml"
+    fixed: list[str] = []
+    for part in first.split("/"):
+        if re.search(r"[*?[{]", part) or part.endswith((".yaml", ".yml")):
+            break
+        fixed.append(part)
+    return "/".join(fixed) or "."
+
+
+def imported_input(trace: ImportedTrace) -> str:
+    """The ``input`` an imported case is written with: the prompt, else the input's JSON."""
+    raw = trace["trajectory"].get("input")
+    prompt = prompt_of(raw)
+    if prompt is not None:
+        return prompt
+    return "" if raw is None else json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+
+
+def _q(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def imported_case_yaml(case_id: str, trace: ImportedTrace, source: str, tags: Sequence[str]) -> str:
+    """A new case for an imported trace, with ``~`` placeholders for ``run --accept``. The same text as TypeScript's
+    ``importedCaseYaml``."""
+    tid = trace.get("id")
+    description = f"Imported {trace['format']} trace" + (f" {tid}" if tid else "") + "."
+    from_trace = f" (trace {tid})" if tid and not source.endswith(tid) else ""
+    lines = [
+        f"# Imported from {source}{from_trace} by viewport-evals import.",
+        "# Review it, run `viewport-evals run --accept` to fill the ~ placeholders, then commit the case and fixture.",
+        f"id: {_q(case_id)}",
+        f"description: {_q(description)}",
+        f"tags: [{', '.join(_q(t) for t in ['imported', *[t for t in tags if t != 'imported']])}]",
+    ]
+    if prompt_of(trace["trajectory"].get("input")) is None:
+        lines.append("# The trace input holds no plain prompt: this is its JSON. Edit it to what the agent receives.")
+    lines.append(f"input: {_q(imported_input(trace))}")
+    lines += [
+        "replay:",
+        "  tools: recorded",
+        "expect:",
+        "  tools:",
+        "    exactly: ~",
+        "  model_calls: ~",
+        "  budget:",
+        "    tokens: ~",
+        "    cost_usd: ~",
+        "  baseline:",
+        "    tools: same",
+        "    cost_usd:",
+        '      max_increase: "20%"',
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _write_import(io: CliIo, path: str, runs: list[dict[str, Any]], append: bool, fresh: dict[str, Any]) -> None:
+    """Write the imported runs: appended to the fixture at ``path`` with ``--append``, else ``fresh``."""
+    existing = file_fixture_store.read(path) if append else None
+    fixture = {**existing, "runs": [*existing["runs"], *runs]} if existing is not None else fresh
+    file_fixture_store.write(path, fixture)
+    io.stdout.write(
+        f"{'appended' if existing else 'wrote'} {_plural(len(runs), 'run')} to {os.path.relpath(path, io.cwd)}\n"
+    )
 
 
 def _import_command(args: Sequence[str], io: CliIo) -> int:
     p = _parser("import", IMPORT_HELP)
     _help(p)
     p.add_argument("paths", nargs="*")
-    p.add_argument("--case")
+    for flag in ("--case", "--sample", "--redact", "--dir", "--out", "--config"):
+        p.add_argument(flag)
+    p.add_argument("--tag", action="append", default=[])
     p.add_argument("--append", action="store_true")
-    p.add_argument("--out")
-    p.add_argument("--config")
     ns = p.parse_args(list(args))
     if ns.help:
         io.stdout.write(IMPORT_HELP)
         return EXIT_OK
     if len(ns.paths) != 1:
-        raise UsageError("import takes exactly one trace file")
+        raise UsageError("import takes exactly one source (a file, a directory, or langfuse:<id>)")
     if not ns.case:
         raise UsageError("import needs --case <id>")
-    src = ns.paths[0]
-    runs = [{"trajectory": t} for t in parse_trace(Path(io.cwd, src).read_text(encoding="utf-8"), src)]
+    sample = _positive_int("sample", ns.sample)
+    if sample is not None and ns.out:
+        raise UsageError("--out writes one fixture; it cannot be used with --sample")
+    source: str = ns.paths[0]
+    redact = [k.strip() for k in (ns.redact or "").split(",") if k.strip()]
+    traces = import_traces(source, cwd=io.cwd, env=io.env, redact=redact)
+    if sample is not None:
+        traces = sample_traces(traces, sample)
     cfg = _load(io, ns.config)
-    found = next((lc for lc in load_cases(cfg.cases, cwd=cfg.root_dir) if lc.case["id"] == ns.case), None)
-    if ns.out:
-        path = str(Path(io.cwd, ns.out))
-    elif found is not None:
-        path = fixture_path_for(found.case, found.file, cfg.fixtures_dir)
-    else:
-        raise UsageError(f'no case "{ns.case}" in {", ".join(cfg.cases)}; pass --out <fixture.json>')
     now = io.now().isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    existing = file_fixture_store.read(path) if ns.append else None
-    if existing is not None:
-        fixture = {**existing, "runs": [*existing["runs"], *runs]}
-    elif found is not None:
-        fixture = new_fixture(found.case, runs, now)
-    else:
-        fixture = {"$schema": FIXTURE_SCHEMA_URL, "id": ns.case, "recorded_at": now, "runs": runs}
-    file_fixture_store.write(path, fixture)
-    n = len(runs)
-    io.stdout.write(
-        f"{'appended' if existing else 'wrote'} {n} run{'' if n == 1 else 's'} to {os.path.relpath(path, io.cwd)}\n"
-    )
+    label = source if parse_source(source) else os.path.relpath(Path(io.cwd, source), io.cwd)
+
+    def show(path: str | Path) -> str:
+        return os.path.relpath(path, io.cwd)
+
+    def run_of(t: ImportedTrace) -> dict[str, Any]:
+        return {"source": "imported", "trajectory": t["trajectory"]}
+
+    if ns.out:
+        runs = [run_of(t) for t in traces]
+        fresh = {"$schema": FIXTURE_SCHEMA_URL, "id": ns.case, "recorded_at": now, "runs": runs}
+        _write_import(io, str(Path(io.cwd, ns.out)), runs, ns.append, fresh)
+        return EXIT_OK
+
+    known = {lc.case["id"]: lc for lc in load_cases(cfg.cases, cwd=cfg.root_dir)}
+    groups = [(ns.case, traces)] if sample is None else [(f"{ns.case}-{i + 1}", [t]) for i, t in enumerate(traces)]
+    cases_dir = Path(cfg.root_dir, ns.dir or cases_dir_of(cfg.cases))
+    for case_id, group in groups:
+        found = known.get(case_id)
+        runs = [run_of(t) for t in group]
+        if found is not None:
+            case_file, case = found.file, found.case
+        else:
+            target = cases_dir / f"{case_id}.yaml"
+            if target.exists():
+                raise UsageError(f'{show(target)} exists but holds no case "{case_id}"')
+            _write_atomic(target, imported_case_yaml(case_id, group[0], label, ns.tag))
+            io.stdout.write(f"wrote case {case_id} to {show(target)}\n")
+            case_file, case = str(target), {"id": case_id, "input": imported_input(group[0])}
+        _write_import(
+            io, fixture_path_for(case, case_file, cfg.fixtures_dir), runs, ns.append, new_fixture(case, runs, now)
+        )
+    if any(case_id not in known for case_id, _ in groups):
+        io.stdout.write("next: viewport-evals run --accept, then review and commit the diff\n")
     return EXIT_OK
+
+
+# ---------------------------------------------------------------- diff
+
+DIFF_HELP = """Usage: viewport-evals diff <baseline> <candidate> [options]
+       viewport-evals diff --against imported <candidate> [options]
+
+Compare two runs: tool steps aligned by LCS with argument diffs, the output, and model call, token, cost and
+latency deltas. Each side is a fixture, a report (--case), a trajectory JSON or JSONL file, or an import source.
+
+Options:
+  --against imported  baseline = the imported trace (the candidate fixture's, or the --case fixture's)
+  --case <id>         the case to read from a report, or whose fixture holds the imported baseline
+  --run <n>           which run (1-based, default 1)
+  --json              print the diff as JSON (evals/trajectory_diff/v1)
+  --out <file>        also write the JSON here
+  --fail-on-change    exit 1 when anything changed
+  --config <path>     config file
+"""
+
+
+def _diff_side(source: str, io: CliIo, case_id: str | None, run: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """One side of a diff: its trajectory, and the imported trajectory behind it when it is a fixture run."""
+    try:
+        loaded: object = json.loads(Path(io.cwd, source).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        loaded = None
+    doc: dict[str, Any] = cast("dict[str, Any]", loaded) if isinstance(loaded, dict) else {}
+    i = run - 1
+    if isinstance(doc.get("id"), str) and isinstance(doc.get("runs"), list):
+        runs: list[dict[str, Any]] = doc["runs"]
+        if i >= len(runs):
+            raise UsageError(f"{source}: no run {run} ({len(runs)} recorded)")
+        return runs[i]["trajectory"], imported_of(runs[i])
+    if isinstance(doc.get("verdicts"), list):
+        verdicts: list[dict[str, Any]] = doc["verdicts"]
+        picked = [v for v in verdicts if v.get("id") == case_id] if case_id else verdicts
+        if len(picked) != 1:
+            raise UsageError(
+                f'{source}: no case "{case_id}"'
+                if case_id
+                else f"{source} holds {len(verdicts)} cases; pass --case <id>"
+            )
+        vruns: list[dict[str, Any]] = picked[0].get("runs") or []
+        t = vruns[i].get("trajectory") if i < len(vruns) else None
+        if t is None:
+            raise UsageError(f"{source}: case {picked[0].get('id')} has no trajectory for run {run}")
+        return t, None
+    traces = import_traces(source, cwd=io.cwd, env=io.env)
+    if i >= len(traces):
+        raise UsageError(f"{source}: no trace {run} ({len(traces)} found)")
+    return traces[i]["trajectory"], None
+
+
+def _case_import(io: CliIo, case_id: str | None, config: str | None, run: int) -> dict[str, Any]:
+    """The imported trace in a case's fixture, for ``--against imported`` with a candidate that holds none."""
+    if not case_id:
+        raise UsageError("the candidate holds no imported trace; pass --case <id> to use its fixture")
+    cfg = _load(io, config)
+    lc = next((x for x in load_cases(cfg.cases, cwd=cfg.root_dir) if x.case["id"] == case_id), None)
+    if lc is None:
+        raise UsageError(f'no case "{case_id}" in {", ".join(cfg.cases)}')
+    fixture = file_fixture_store.read(fixture_path_for(lc.case, lc.file, cfg.fixtures_dir))
+    runs: list[dict[str, Any]] = (fixture or {}).get("runs") or []
+    imported = imported_of(runs[run - 1] if run - 1 < len(runs) else runs[0] if runs else None)
+    if imported is None:
+        raise UsageError(f'case "{case_id}" has no imported trace in its fixture')
+    return imported
+
+
+def _diff_command(args: Sequence[str], io: CliIo) -> int:
+    p = _parser("diff", DIFF_HELP)
+    _help(p)
+    p.add_argument("paths", nargs="*")
+    for flag in ("--against", "--case", "--run", "--out", "--config"):
+        p.add_argument(flag)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--fail-on-change", action="store_true")
+    ns = p.parse_args(list(args))
+    if ns.help:
+        io.stdout.write(DIFF_HELP)
+        return EXIT_OK
+    run = _positive_int("run", ns.run) or 1
+    if ns.against is not None:
+        if ns.against != "imported":
+            raise UsageError(f'--against takes "imported", got "{ns.against}"')
+        if len(ns.paths) != 1:
+            raise UsageError("diff --against imported takes one candidate")
+        candidate, imported = _diff_side(ns.paths[0], io, ns.case, run)
+        baseline = imported if imported is not None else _case_import(io, ns.case, ns.config, run)
+        source = imported_label(baseline) or "imported"
+    else:
+        if len(ns.paths) != 2:
+            raise UsageError("diff takes a baseline and a candidate")
+        baseline, _ = _diff_side(ns.paths[0], io, ns.case, run)
+        candidate, _ = _diff_side(ns.paths[1], io, ns.case, run)
+        source = ns.paths[0]
+    try:
+        prices: PriceTable | None = _load(io, ns.config).prices
+    except (ViewportError, OSError):
+        prices = None
+    d = trajectory_diff(baseline, candidate, prices=prices, source=source)
+    text = stable_json(d, indent=2) + "\n"
+    if ns.out:
+        Path(io.cwd, ns.out).write_text(text, encoding="utf-8")
+    io.stdout.write(text if ns.json else format_diff(d))
+    return 1 if ns.fail_on_change and not unchanged(d) else EXIT_OK
 
 
 # ---------------------------------------------------------------- migrate, conformance
@@ -837,6 +1035,7 @@ COMMANDS: Mapping[str, Callable[[Sequence[str], CliIo], int]] = {
     "schema": _schema_command,
     "init": _init_command,
     "import": _import_command,
+    "diff": _diff_command,
     "migrate": _migrate_command,
     "ui": _ui_command,
     "results": _results_command,

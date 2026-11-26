@@ -1,0 +1,326 @@
+description: TrajectoryDiff tool steps. LCS of tool names; on equal length, more aligned calls with equal arguments; then a match before a removal before an addition.
+vectors:
+  - name: identical runs are all same
+    baseline: { events: [ { type: tool_call, tool_name: lookup, args: { id: 1 } }, { type: tool_call, tool_name: refund, args: { id: 1, amount: 5 } } ] }
+    candidate: { events: [ { type: tool_call, tool_name: lookup, args: { id: 1 } }, { type: tool_call, tool_name: refund, args: { amount: 5, id: 1 } } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - baseline: 0
+          baseline_args:
+            id: 1
+          candidate: 0
+          op: same
+          tool: lookup
+        - baseline: 1
+          baseline_args:
+            amount: 5
+            id: 1
+          candidate: 1
+          op: same
+          tool: refund
+  - name: prefers aligning the call whose arguments are equal
+    baseline: { events: [ { type: tool_call, tool_name: search, args: { q: a } }, { type: tool_call, tool_name: search, args: { q: b } } ] }
+    candidate: { events: [ { type: tool_call, tool_name: search, args: { q: b } } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - baseline: 0
+          baseline_args:
+            q: a
+          op: removed
+          tool: search
+        - baseline: 1
+          baseline_args:
+            q: b
+          candidate: 0
+          op: same
+          tool: search
+  - name: a swap removes before it adds
+    baseline: { events: [ { type: tool_call, tool_name: a, args: {} }, { type: tool_call, tool_name: b, args: {} } ] }
+    candidate: { events: [ { type: tool_call, tool_name: b, args: {} }, { type: tool_call, tool_name: a, args: {} } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - baseline: 0
+          baseline_args: {}
+          op: removed
+          tool: a
+        - baseline: 1
+          baseline_args: {}
+          candidate: 0
+          op: same
+          tool: b
+        - candidate: 1
+          op: added
+          tool: a
+  - name: equal ties take the earliest match
+    baseline: { events: [ { type: tool_call, tool_name: x, args: { n: 1 } } ] }
+    candidate: { events: [ { type: tool_call, tool_name: x, args: { n: 2 } }, { type: tool_call, tool_name: x, args: { n: 3 } } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - args:
+            - after: 2
+              before: 1
+              op: replace
+              path: $.n
+          baseline: 0
+          baseline_args:
+            n: 1
+          candidate: 0
+          op: changed
+          tool: x
+        - candidate: 1
+          op: added
+          tool: x
+  - name: changed arguments list per-path diffs in structural order
+    baseline:
+      events:
+        - { type: model_call, model: m }
+        - { type: tool_call, tool_name: book, args: { slot: "09:00", items: [ a, b, c ], meta: { "odd key": 1, keep: true } } }
+    candidate:
+      events:
+        - { type: tool_call, tool_name: book, args: { slot: "10:00", items: [ a, c ], meta: { keep: true, note: hi }, extra: null } }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: null
+          candidate: 0
+          delta: null
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 1
+          candidate: 0
+          delta: -1
+        tokens:
+          baseline: null
+          candidate: 0
+          delta: null
+      output:
+        same: true
+      steps:
+        - args:
+            - after: null
+              op: add
+              path: $.extra
+            - after: c
+              before: b
+              op: replace
+              path: $.items[1]
+            - before: c
+              op: remove
+              path: $.items[2]
+            - after: hi
+              op: add
+              path: $.meta.note
+            - before: 1
+              op: remove
+              path: $.meta['odd key']
+            - after: 10:00
+              before: 09:00
+              op: replace
+              path: $.slot
+          baseline: 1
+          baseline_args:
+            items:
+              - a
+              - b
+              - c
+            meta:
+              keep: true
+              odd key: 1
+            slot: 09:00
+          candidate: 0
+          op: changed
+          tool: book
+  - name: added and removed calls around kept ones
+    baseline: { events: [ { type: tool_call, tool_name: lookup, args: {} }, { type: tool_call, tool_name: escalate, args: {} }, { type: tool_call, tool_name: close, args: {} } ] }
+    candidate: { events: [ { type: tool_call, tool_name: lookup, args: {} }, { type: tool_call, tool_name: refund, args: {} }, { type: tool_call, tool_name: close, args: {} }, { type: tool_call, tool_name: email, args: {} } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - baseline: 0
+          baseline_args: {}
+          candidate: 0
+          op: same
+          tool: lookup
+        - baseline: 1
+          baseline_args: {}
+          op: removed
+          tool: escalate
+        - candidate: 1
+          op: added
+          tool: refund
+        - baseline: 2
+          baseline_args: {}
+          candidate: 2
+          op: same
+          tool: close
+        - candidate: 3
+          op: added
+          tool: email
+  - name: non-object arguments replace at the root, missing args read as null
+    baseline: { events: [ { type: tool_call, tool_name: echo, args: "hello" }, { type: tool_call, tool_name: ping } ] }
+    candidate: { events: [ { type: tool_call, tool_name: echo, args: "hi" }, { type: tool_call, tool_name: ping, args: null } ] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps:
+        - args:
+            - after: hi
+              before: hello
+              op: replace
+              path: $
+          baseline: 0
+          baseline_args: hello
+          candidate: 0
+          op: changed
+          tool: echo
+        - baseline: 1
+          baseline_args: null
+          candidate: 1
+          op: same
+          tool: ping
+  - name: empty trajectories
+    baseline: { events: [] }
+    candidate: { events: [] }
+    expected:
+      $schema: https://getviewport.com/schemas/evals/trajectory_diff/v1.json
+      deltas:
+        cost_usd:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        latency_ms:
+          baseline: null
+          candidate: null
+          delta: null
+        model_calls:
+          baseline: 0
+          candidate: 0
+          delta: 0
+        tokens:
+          baseline: 0
+          candidate: 0
+          delta: 0
+      output:
+        same: true
+      steps: []

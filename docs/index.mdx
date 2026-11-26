@@ -6,11 +6,16 @@ description: Tests for agents that act. Assert which tools your agent called, wi
 **Status: In development.** Version 0.1.0 is built and tested in the repository; nothing is published to npm or
 PyPI yet.
 
-Viewport Evals checks what an agent **did**, not only what it said: which tools it called, in what order, with which
-arguments, how many model round trips it took, what it cost, whether it asked for approval, which skills it loaded,
-and whether the final answer holds up. You write the test in code with `trace()` or as a YAML case. The first local
-run records the model traffic; every run after, and every CI run, replays it. Your agent code runs for real, the
-model does not, so tests are offline, keyless and deterministic.
+**Tests for agents that act.** Record the model calls, fake the world, fast-forward the clock, and assert what the
+agent did to it, offline in pytest and vitest, in front of every pull request merge. Viewport Evals sits next to
+observability platforms such as Langfuse, Braintrust, LangSmith and Phoenix: production traces come in as tests,
+scores go out.
+
+It checks what an agent **did**, not only what it said: which tools it called, in what order, with which arguments,
+how many model round trips it took, what it cost, whether it asked for approval before acting, what it changed in
+the systems it touched, and whether the final answer holds up. You write the test in code with `trace()` or as a
+YAML case. The first local run records the model traffic; every run after, and every CI run, replays it. Your agent
+code runs for real, the model does not, so tests are offline, keyless and deterministic.
 
 ## Why trajectory tests
 
@@ -30,29 +35,40 @@ judges.
 
 ## 30-second example
 
-A support agent on the Anthropic Messages API, tested with a scripted model so it runs with no keys. In your
-project you pass your real client; the first run records it.
+A support agent refunds a cracked kettle from a tea order. Its tools act on a simulated payments world, and the model
+is a script, so the test runs with no keys. It checks what the agent did, what changed in the world, and what it
+said. In your project you pass your real client; the first run records it.
 
-<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../examples/python/matchers/main.py#called</include>
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../examples/python/support-refund/main.py#test</include>
 
-<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../examples/ts/matchers/main.ts#called</include>
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../examples/ts/support-refund/main.ts#test</include>
 
 The same expectations work as a YAML case, run by `viewport-evals run`, by pytest, or by `describeCases` in vitest:
 
-<include lang="yaml" meta='title="evals/refund-happy-path.yaml"'>../examples/ts/quickstart/evals/refund-happy-path.yaml</include>
+<include lang="yaml" meta='title="evals/refunds.yaml"'>../examples/ts/support-refund/evals/refunds.yaml</include>
 
 ## What ships in 0.1
 
-- `trace()` and its query helpers, and pytest and vitest integration.
-- YAML cases with a strict schema: tools, model calls, budgets, output, errors, approvals, skills, agents,
-  handoffs, any event type, and assertion plugins.
-- Record and replay at the HTTP boundary, with five [modes](concepts/modes-and-fixtures).
-- Pass thresholds over repeated runs, LLM judges with cached verdicts, a CLI in both languages, five reporters.
-- Capture adapters for the Anthropic and OpenAI SDKs, LangGraph, the OpenAI Agents SDK, the Vercel AI SDK, the
-  Claude Agent SDK and OpenTelemetry, in both languages (the AI SDK is TypeScript only).
+- `trace()` and its query helpers, pytest and vitest integration, and YAML cases with a strict schema: tools, model
+  calls, budgets, output, errors, approvals and gated actions, skills, agents, handoffs, any event type, and
+  assertion plugins.
+- Record and replay at the HTTP boundary, with five [modes](concepts/modes-and-fixtures), pass thresholds over
+  repeated runs, LLM judges with cached verdicts, and CI gates.
+- [Invariants](concepts/invariants): rules over a whole run, in the same `invariant/v1` format Viewport HITL
+  enforces.
+- [Worlds](concepts/worlds): simulated systems with end-state assertions, and crm, calendar, payments and inbox packs.
+- [Simulated time](concepts/simulated-time) and multi-episode cases, including DBOS durable workflows in Python.
+- [Simulated users](concepts/simulated-users) that write the next turn from the conversation.
+- [Production replay](concepts/production-replay): import a Langfuse, LangSmith or Braintrust trace as a test, serve
+  its tool responses, assert the behavior diff.
+- A [model matrix and flake detection](concepts/model-matrix) for qualifying a cheaper model.
+- [Score exporters](guides/exporters) to Langfuse, Braintrust, LangSmith, Phoenix and OpenTelemetry, and a
+  [results directory](concepts/results-and-viewer) served by `viewport-evals ui`.
+- Capture adapters for the Anthropic and OpenAI SDKs, LangGraph, the OpenAI Agents SDK, the Claude Agent SDK and
+  OpenTelemetry in both languages, and the Vercel AI SDK in TypeScript.
 - Identical verdicts in Python and TypeScript, pinned by a shared [conformance](concepts/conformance) suite.
 
-**In development, not in 0.1:** invariants over time (`expect.invariants`), world fakes with end-state assertions,
-a simulated clock, trace-to-test from observability platforms, score exporters, and a results viewer.
+**Not in 0.1:** the bundled interactive viewer app, a Temporal time-skipping bridge, and Pydantic AI and Mastra
+adapters.
 
 Next: the [quickstart](quickstart).

@@ -235,3 +235,63 @@ def test_an_explicit_sink_gets_events_and_the_trace_still_records_them() -> None
         emit({"type": "model_call", "model": "m"})
     assert len(seen) == 1
     assert len(t.model_calls) == 1
+
+
+def test_trace_replay_options_add_hosts_and_redact(
+    tmp_path: Path, upstream: FakeUpstream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from viewportai.evals import ReplayOptions
+    from viewportai.evals._replay import transport
+
+    store = MemoryFixtureStore()
+    path = str(tmp_path / "h.fixture.json")
+    transport.uninstall()
+    real_send = httpx.HTTPTransport.handle_request
+
+    def to_local(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=upstream.port)
+        return real_send(self, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", to_local)
+
+    def redact(exchange: Any) -> Any:
+        exchange["request"]["body"] = {"q": "[redacted]"}
+        return exchange
+
+    options = ReplayOptions(hosts=["crm.example.com"], redact=redact)
+
+    def call() -> Any:
+        with httpx.Client() as c:
+            return c.post("https://crm.example.com/v1/contacts", json={"q": "secret"}).json()
+
+    with trace_fixture(path, "h"), trace(mode="record", store=store, allow_empty=True, replay=options):
+        call()
+    [exchange] = store.files[path]["runs"][0]["exchanges"]
+    assert exchange["request"]["body"] == {"q": "[redacted]"}
+    with trace_fixture(path, "h"), trace(mode="replay", store=store, allow_empty=True, replay=options):
+        call()
+    assert len(upstream.requests) == 1  # the extra host replayed from the fixture
+    transport.uninstall()
+
+
+def test_meets_runs_registered_and_trace_plugins_and_names_python_for_a_missing_one() -> None:
+    from viewportai.evals import Outcome, assertion
+
+    @assertion("test-trace/short-output")
+    def short(t: Any, _options: object) -> Outcome:
+        return Outcome(len(str(t.output).split()) < 10, "short")
+
+    def has_refund(t: Any, _options: object) -> bool:
+        return "R-" in str(t.output)
+
+    with trace(fixture=False, assertions={"has-refund": has_refund}) as t:
+        t.output = "Refund R-1001 issued"
+        run_agent()
+    r = t.meets({"use": ["test-trace/short-output", "has-refund"]})
+    assert r.passed, r
+    with pytest.raises(ViewportEvalsError) as err:
+        t.meets({"use": ["nope"]})
+    assert err.value.code == "evals.plugin_not_found"
+    assert str(err.value.message) == (
+        'no assertion plugin named "nope" is registered (Python: register it with @assertion("name"))'
+    )

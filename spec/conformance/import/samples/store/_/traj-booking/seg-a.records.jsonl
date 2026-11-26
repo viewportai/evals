@@ -1,0 +1,4 @@
+{"kind":"segment","trajectory_id":"traj-booking","segment_id":"seg-a","seq":0,"started_at":"2026-11-24T10:00:00.000Z","episode_id":"ep-1","input":"Book me in"}
+{"kind":"start","trajectory_id":"traj-booking","segment_id":"seg-a","seq":1,"event":{"type":"tool_call","id":"evt_c1","started_at":"2026-11-24T10:00:00.100Z","tool_name":"charge_card","args":{"amount":50}}}
+{"kind":"event","trajectory_id":"traj-booking","segment_id":"seg-a","seq":2,"event":{"type":"model_call","id":"evt_m1","started_at":"2026-11-24T10:00:00.050Z","latency_ms":40,"model":"gpt-4.1-mini","usage":{"input_tokens":100,"output_tokens":10}}}
+{"kind":"event","trajectory_id":"traj-booking","seg

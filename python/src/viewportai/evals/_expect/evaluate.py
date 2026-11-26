@@ -55,9 +55,14 @@ from .._util import is_plain_object, join_path
 from .._world._expect import assert_worlds
 from .plugins import AssertionPlugin, Outcome
 from .result import MISSING, AssertionResult, result, sorted_entries
-from .sequence import assert_sequence
+from .sequence import assert_sequence, name_matches
 
 T = TypeVar("T")
+
+
+PLUGIN_REGISTRY = ['Python: register it with @assertion("name")']
+"""Where a missing ``use:`` plugin should be registered, named in ``evals.plugin_not_found`` (YAML cases are shared
+between languages, so the error says which one looked). The conformance harness swaps in a neutral label."""
 
 
 @dataclass(slots=True)
@@ -67,6 +72,8 @@ class EvalContext:
     """Judges for ``judge`` matchers (the runner wraps them with the fixture's judgment cache)."""
     plugins: Mapping[str, AssertionPlugin] = field(default_factory=dict[str, AssertionPlugin])
     case: Mapping[str, Any] | None = None
+    model: str | None = None
+    """The model this run qualifies (``run --model``, ``models:``); ``when`` blocks match it."""
     worlds: Mapping[str, Any] | None = None
     """The initial state of each world the case declares, keyed by its name under ``world:``. With it, every declared
     world reports faults and ``expect.world`` rebuilds end states from the recorded ``world_change`` events."""
@@ -194,7 +201,9 @@ async def _assert_call(m: Mapping[str, Any], i: int, t: Json, ctx: EvalContext) 
     candidates = [
         e
         for idx, e in enumerate(events(t))
-        if e.get("type") == "tool_call" and e.get("tool_name") == tool and (scope is None or idx in scope)
+        if e.get("type") == "tool_call"
+        and name_matches(tool, str(e.get("tool_name") or ""))
+        and (scope is None or idx in scope)
     ]
     total0 = len(candidates)
     count = m.get("count")
@@ -359,7 +368,7 @@ def _assert_approvals(spec: Mapping[str, Any], t: Json) -> list[AssertionResult]
     requests = approval_requests(t)
     out = assert_sequence("approvals", spec, [r.tool_name for r in requests])
     for tool, want in sorted_entries(spec.get("status") or {}):
-        got = [r.status for r in requests if r.tool_name == tool]
+        got = [r.status for r in requests if name_matches(tool, r.tool_name)]
         codes = ("approvals.status.none", "approvals.status.pass", "approvals.status.fail")
         _status_results(out, "approvals.status", "status", tool, want, got, codes)
     if spec.get("before_side_effect"):
@@ -388,7 +397,7 @@ def _gated_statuses(gated: list[Json], tool: str) -> list[str]:
     out: list[str] = []
     at: dict[str, int] = {}
     for e in gated:
-        if e.get("tool_name") != tool:
+        if not name_matches(tool, str(e.get("tool_name") or "")):
             continue
         aid = e.get("approval_id")
         if isinstance(aid, str) and aid in at:
@@ -408,7 +417,7 @@ def _assert_gated(spec: Mapping[str, Any], t: Json) -> list[AssertionResult]:
         codes = ("gated.none", "gated.status.pass", "gated.status.fail")
         _status_results(out, "gated.status", "status", tool, want, _gated_statuses(gated, tool), codes)
     for tool, want in sorted_entries(spec.get("decision") or {}):
-        got = [str(a.get("decision")) for a in gated if a["tool_name"] == tool]
+        got = [str(a.get("decision")) for a in gated if name_matches(tool, str(a.get("tool_name") or ""))]
         codes = ("gated.none", "gated.decision.pass", "gated.decision.fail")
         _status_results(out, "gated.decision", "decision", tool, want, got, codes)
     return out
@@ -600,8 +609,9 @@ async def aevaluate(expect: Mapping[str, Any] | None, t: Json, ctx: EvalContext)
         name = f"use:{plugin_name}"
         plugin = ctx.plugins.get(plugin_name)
         if plugin is None:
-            out.append(result(name, False, msg("use.not_found", {"name": plugin_name})))
-            continue
+            raise ViewportEvalsError(
+                "evals.plugin_not_found", msg("use.not_found", {"name": plugin_name, "registry": PLUGIN_REGISTRY[0]})
+            )
         try:
             raw: bool | Outcome = await _await(plugin(_as_core(t), options))
             o = Outcome(raw) if isinstance(raw, bool) else raw
@@ -617,7 +627,29 @@ async def aevaluate(expect: Mapping[str, Any] | None, t: Json, ctx: EvalContext)
             )
         except Exception as err:
             out.append(result(name, False, msg("use.threw", {"message": str(err)})))
+
+    whens: list[Mapping[str, Any]] = e.get("when") or []
+    model = run_model(t, ctx)
+    for i, w in enumerate(whens):
+        patterns: list[str] = [w["model"]] if isinstance(w["model"], str) else list(w["model"])
+        if model is None or not any(name_matches(p, model) for p in patterns):
+            continue
+        for r in await aevaluate(w["expect"], t, ctx):
+            out.append({**r, "name": f"when[{i}].{r['name']}"})
     return out
+
+
+MODEL_ATTRIBUTE = "viewport.evals.model"
+"""The trajectory attribute that names the model a run was qualified on (``run --model``, ``models:``)."""
+
+
+def run_model(t: Json, ctx: EvalContext) -> str | None:
+    """The run's model for ``when``: the context's (the runner's matrix), else the trajectory attribute."""
+    if ctx.model is not None:
+        return ctx.model
+    attrs: object = t.get("attributes")
+    v = cast("Mapping[str, object]", attrs).get(MODEL_ATTRIBUTE) if isinstance(attrs, Mapping) else None
+    return v if isinstance(v, str) else None
 
 
 def run_sync(coro: Coroutine[Any, Any, T]) -> T:

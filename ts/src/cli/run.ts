@@ -12,6 +12,16 @@ import { acceptPlaceholders } from "./accept.js";
 import { parse, positiveInt } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
 
+/** `--model a,b --model c` to `["a", "b", "c"]`, first occurrence kept. */
+export const modelList = (values: readonly string[]): string[] => [
+  ...new Set(
+    values
+      .flatMap((v) => v.split(","))
+      .map((m) => m.trim())
+      .filter((m) => m !== ""),
+  ),
+];
+
 export const RUN_HELP = `Usage: viewport-evals run [globs...] [options]
 
 Run YAML cases (default: the config's \`cases\`, else evals/**/*.yaml).
@@ -26,6 +36,10 @@ Options:
                          langsmith, phoenix, otel (repeatable; keys from each platform's environment variables)
   --strict-export        fail the run when a score export fails (default: warn and keep the verdicts)
   --concurrency <n>      cases in parallel (default 4)
+  --model <a,b,...>      run every case once per model (CaseInput.model) and print a side-by-side table
+                         (repeatable; default: the config's \`models\`)
+  --repeat <n>           re-run each failed case n times: flaky (some re-run passed) or regressed (none did);
+                         flaky failures do not fail the run
   --accept               fill ~ placeholders in expect from this run's recordings
   --watch                re-run when cases, fixtures or code change
   --bail                 stop starting cases after the first failure
@@ -43,6 +57,8 @@ const OPTIONS = {
   grep: { type: "string" },
   reporter: { type: "string", multiple: true },
   concurrency: { type: "string" },
+  model: { type: "string", multiple: true },
+  repeat: { type: "string" },
   accept: { type: "boolean" },
   watch: { type: "boolean" },
   bail: { type: "boolean" },
@@ -166,6 +182,8 @@ async function runOnce(
       config,
       ci,
       concurrency: positiveInt("concurrency", values.concurrency) ?? config.concurrency,
+      ...(values.model?.length ? { models: modelList(values.model) } : {}),
+      ...(values.repeat !== undefined ? { repeat: positiveInt("repeat", values.repeat) ?? 0 } : {}),
       onCaseStart: reporter.onCaseStart,
       observer: { attemptStart: reporter.onAttemptStart, event: reporter.onEvent, worlds: reporter.onWorlds },
       onCaseDone: (v) => {

@@ -10,19 +10,23 @@ import asyncio
 import contextlib
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from viewportai.core import JudgeVerdict, SpecError, SpecIssue, emit, stable_json
+from viewportai.core import JudgeVerdict, SpecError, SpecIssue, emit, parse_duration, stable_json
 from viewportai.core.yaml import load_yaml
 
 from ._case.load import LoadedCase, parse_case_file
 from ._config import CaseInput, resolve_config
+from ._diff import run_diff_vector
+from ._expect.evaluate import PLUGIN_REGISTRY
 from ._expect.plugins import AssertionPlugin, Outcome
 from ._fixture import MemoryFixtureStore, case_hash, format_fixture, judgment_key, parse_fixture
+from ._import._conformance import run_import_vector
 from ._run.runner import RunOptions, Verdict, arun_case, named_error
 from ._world._conformance import CONFORMANCE_WORLDS, run_world_vector
+from .clock import current_simulated_clock
 from .judges import fake_judge
 
 
@@ -98,16 +102,45 @@ async def _verdict_vector(file: Mapping[str, Any], v: Mapping[str, Any]) -> obje
     return normalize_verdict(verdict)
 
 
+CONFORMANCE_REGISTRY = "conformance: plugins come from the harness"
+
+
+def _stamped(e: Mapping[str, Any]) -> Mapping[str, Any]:
+    """On a case clock, a scripted event without ``started_at`` gets the simulated now."""
+    clock = current_simulated_clock()
+    return e if clock is None or "started_at" in e else {**e, "started_at": clock.iso()}
+
+
 @dataclass
 class _Script:
     steps: list[Mapping[str, Any]]
     calls: int = 0
+    inputs: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    background: set[asyncio.Task[None]] = field(default_factory=set[asyncio.Task[None]])
 
     async def __call__(self, case_input: CaseInput) -> object:
         self.calls += 1
+        self.inputs.append(
+            {"episode": case_input.episode, "turn": case_input.turn, "prompt": case_input.prompt,
+             "event": case_input.event}
+        )  # fmt: skip
         if not self.steps:
             raise named_error("ScriptExhausted", "script exhausted")
         step = self.steps.pop(0)
+        later: Mapping[str, Any] | None = step.get("later")
+        if later is not None:
+
+            async def run_later(spec: Mapping[str, Any] = later) -> None:
+                await asyncio.sleep(parse_duration(spec["after"]) / 1000)
+                later_events: list[Mapping[str, Any]] = spec.get("events") or []
+                for e in later_events:
+                    emit(_stamped(e))
+
+            task = asyncio.ensure_future(run_later())
+            self.background.add(task)
+            task.add_done_callback(self.background.discard)
+        if step.get("wait") is not None:
+            await asyncio.sleep(parse_duration(step["wait"]) / 1000)
         calls: list[Mapping[str, Any]] = step.get("calls") or []
         for call in calls:
             # A framework hands tool errors to the model; the script swallows them the same way.
@@ -115,10 +148,13 @@ class _Script:
                 await case_input.worlds[call["world"]].tool(call["tool"]).execute(call.get("args") or {})
         evs: list[Mapping[str, Any]] = step.get("events") or []
         for e in evs:
-            emit(e)
+            emit(_stamped(e))
         if step.get("crash"):
             raise named_error(step["crash"]["type"], step["crash"]["message"])
         return step.get("output")
+
+
+_TIMELINE_KEYS = ("type", "tool_name", "episode_id", "turn", "started_at", "wait_id", "wait_for", "until", "waited_ms")
 
 
 def _fixture_view(f: Mapping[str, Any]) -> dict[str, Any]:
@@ -130,6 +166,8 @@ def _fixture_view(f: Mapping[str, Any]) -> dict[str, Any]:
                 "output": r["trajectory"].get("output"),
                 "events": [e["type"] for e in r["trajectory"]["events"]],
                 "error": r["trajectory"].get("error"),
+                **({"source": r["source"]} if "source" in r else {}),
+                **({"baseline": [e["type"] for e in r["baseline"]["events"]]} if "baseline" in r else {}),
             }
             for r in f["runs"]
         ],
@@ -175,6 +213,16 @@ async def _runner_vector(v: Mapping[str, Any]) -> object:
         "calls": agent.calls,
         "fixture_written": after is not before,
     }
+    if v.get("trace"):
+        out["inputs"] = agent.inputs
+        runs: list[dict[str, Any]] = cast("list[dict[str, Any]]", verdict.get("runs") or [])
+        out["timeline"] = [
+            [
+                {k: e[k] for k in _TIMELINE_KEYS if k in e}
+                for e in cast("list[dict[str, Any]]", r["trajectory"]["events"])
+            ]
+            for r in runs
+        ]
     if after is not before and after is not None:
         out["fixture"] = _fixture_view(after)
     return out
@@ -215,20 +263,34 @@ def _rel(root: Path, p: Path) -> str:
 async def run_conformance(root: str | Path) -> list[dict[str, Any]]:
     """Every vector under ``root`` (spec/conformance), in the order TypeScript emits them."""
     base = Path(root)
+    registry = PLUGIN_REGISTRY[0]
+    PLUGIN_REGISTRY[0] = CONFORMANCE_REGISTRY  # the same evals.plugin_not_found text in both languages
+    try:
+        return await _run_conformance(base)
+    finally:
+        PLUGIN_REGISTRY[0] = registry
+
+
+async def _run_conformance(base: Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for kind in ("verdicts", "runner", "worlds"):
+    for kind in ("verdicts", "runner", "worlds", "diff", "import"):
         for path in sorted(_files(base / kind, ".yaml"), key=lambda p: _rel(base, p)):
             rel = _rel(base, path)
             file: Mapping[str, Any] = load_yaml(path.read_text(encoding="utf-8"), file=rel).value
             vectors: list[Mapping[str, Any]] = file.get("vectors") or []
             for v in vectors:
-                output = await (
-                    _verdict_vector(file, v)
-                    if kind == "verdicts"
-                    else _runner_vector(v)
-                    if kind == "runner"
-                    else run_world_vector(v)
-                )
+                if kind == "diff":
+                    output: object = run_diff_vector(v)
+                elif kind == "import":
+                    output = run_import_vector(path, v)
+                else:
+                    output = await (
+                        _verdict_vector(file, v)
+                        if kind == "verdicts"
+                        else _runner_vector(v)
+                        if kind == "runner"
+                        else run_world_vector(v)
+                    )
                 out.append({"id": f"{rel}#{v['name']}", "output": output})
     for path in sorted(_files(base / "fixtures", ".fixture.json", recursive=False), key=lambda p: _rel(base, p)):
         rel = _rel(base, path)

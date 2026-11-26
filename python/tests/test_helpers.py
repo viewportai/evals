@@ -137,8 +137,11 @@ def test_assertion_plugins_with_options() -> None:
     plugins = registered_assertions()
     ctx = ev.EvalContext(plugins=plugins)
     traj: dict[str, Any] = {"events": [], "output": "one two three"}
-    r = evaluate({"use": [{"max-words-test": {"max": 2}}, "async-ok-test", "missing"]}, traj, ctx)
-    assert [(a["passed"], a["message"]) for a in r] == [(False, "3 words"), (True, "passed"), (False, r[2]["message"])]
+    r = evaluate({"use": [{"max-words-test": {"max": 2}}, "async-ok-test"]}, traj, ctx)
+    assert [(a["passed"], a["message"]) for a in r] == [(False, "3 words"), (True, "passed")]
+    with pytest.raises(ev.ViewportEvalsError) as err:
+        evaluate({"use": ["missing"]}, traj, ctx)
+    assert err.value.code == "evals.plugin_not_found"
     bad = evaluate({"use": [{"max-words-test": {"max": "x"}}]}, traj, ctx)
     assert "invalid options" in bad[0]["message"]
 

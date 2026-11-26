@@ -75,6 +75,7 @@ export class SimulatedClock implements Clock {
   private seq = 0;
   private sleepers: Sleeper[] = [];
   private busyCount = 0;
+  private driving = 0;
 
   constructor(start?: number | string | Date, options: SimulatedClockOptions = {}) {
     this.ms = start === undefined ? DEFAULT_START : toMs(start);
@@ -143,7 +144,8 @@ export class SimulatedClock implements Clock {
     }
   }
 
-  private nextDue(): number | undefined {
+  /** When the next timer on this clock is due, in epoch milliseconds; undefined when nothing waits. */
+  nextDue(): number | undefined {
     this.sleepers = this.sleepers.filter((s) => !s.done);
     let due: number | undefined;
     for (const s of this.sleepers) if (due === undefined || s.due < due) due = s.due;
@@ -162,10 +164,16 @@ export class SimulatedClock implements Clock {
 
   /**
    * Move time forward by `by` (`"2d"` or milliseconds), waking each due time in order and letting work run between
-   * wakes. A timer set inside the window by a woken task fires too, if it is due in the window.
+   * wakes. A timer set inside the window by a woken task fires too, if it is due in the window. `settle`, when given,
+   * is awaited after each wake too (to wait for work the clock cannot see).
    */
-  async advance(by: number | string): Promise<void> {
-    await this.runTo(this.ms + duration(by));
+  async advance(by: number | string, options: { settle?: () => Promise<void> } = {}): Promise<void> {
+    await this.runTo(this.ms + duration(by), options.settle);
+  }
+
+  /** Let every pending promise chain run until nothing is left to do right now. */
+  async settle(): Promise<void> {
+    await settle();
   }
 
   /** `advance` to an instant (ISO 8601, epoch milliseconds or a Date). An instant in the past does nothing. */
@@ -174,13 +182,25 @@ export class SimulatedClock implements Clock {
     if (target > this.ms) await this.runTo(target);
   }
 
-  private async runTo(target: number): Promise<void> {
+  private async runTo(target: number, between?: () => Promise<void>): Promise<void> {
+    // Time is driven explicitly here: auto-advance (runOnClock) must not wake timers meanwhile, or a timer it woke
+    // could still be waiting to run when this moves past it.
+    this.driving++;
+    try {
+      await this.runToTarget(target, between);
+    } finally {
+      this.driving--;
+    }
+  }
+
+  private async runToTarget(target: number, between?: () => Promise<void>): Promise<void> {
     await settle();
     for (;;) {
       const due = this.nextDue();
       if (due === undefined || due > target) break;
       this.wake(due);
       await settle();
+      if (between) await between();
     }
     this.ms = Math.max(this.ms, target);
     await settle();
@@ -193,8 +213,9 @@ export class SimulatedClock implements Clock {
   async idle(): Promise<void> {
     for (;;) {
       await settle();
-      if (this.busyCount > 0) {
-        await new Promise<void>((r) => realSetTimeout(r, 1)); // real work in flight: wait on real time
+      if (this.busyCount > 0 || this.driving > 0) {
+        // Real work in flight, or advance() / runUntil() moving time: wait on real time.
+        await new Promise<void>((r) => realSetTimeout(r, 1));
         continue;
       }
       const due = this.nextDue();
@@ -337,9 +358,12 @@ export async function runOnClock<T>(
   clock: SimulatedClock,
   fn: () => T | Promise<T>,
   patch: ClockPatch = "wall",
+  options: { auto?: boolean } = {},
 ): Promise<T> {
   const patched = patch === false ? undefined : clock.patch({ timers: patch === "timers" });
   try {
+    // auto: false: the clock is in scope and patched, but time moves only through advance / runUntil (script cases).
+    if (options.auto === false) return await scope.run(clock, async () => await fn());
     return await scope.run(clock, async () => {
       let settled = false;
       const work = Promise.resolve()
@@ -361,6 +385,26 @@ export async function runOnClock<T>(
     patched?.restore();
   }
 }
+
+/**
+ * Sleep `ms` milliseconds of real time, whatever the patched timers say. A deadline in a simulated run uses this.
+ * Rejects with `signal.reason` when the signal aborts.
+ */
+export function wallSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  return new Promise<void>((resolve, reject) => {
+    const t = realSetTimeout(() => resolve(), ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearRealTimeout(t);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
+const clearRealTimeout = globalThis.clearTimeout;
 
 /** A sink that holds the clock still while a core tool call runs (span start to span end). */
 export function toolBusySink(clock: SimulatedClock): {

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 from claude_agent_sdk import query as sdk_query
@@ -34,7 +34,7 @@ from ._replay import current_session, start_replay_proxy
 from .anthropic import anthropic_usage
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterable, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
 
     from viewportai.core import SinkLike
 
@@ -197,7 +197,9 @@ async def query(
     sink: SinkLike | None = None,
 ) -> AsyncIterator[Any]:
     """The SDK's ``query()``, captured: hooks merged, the message stream observed, and the child process pointed at
-    the replay proxy inside a recording or replaying ``trace()``."""
+    the replay proxy inside a recording or replaying ``trace()``. With a string prompt the child process is closed as
+    soon as the result arrives; with a streaming prompt, wrap the loop in ``contextlib.aclosing(query(...))`` to close
+    it deterministically when you stop early."""
     cap = _Capture(sink)
     observer = _Observer(cap)
     merged = cap.merge(options)
@@ -208,10 +210,19 @@ async def query(
         proxy = start_replay_proxy(session, upstream=env.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
         proxy.start()
         merged = dataclasses.replace(merged, env={**merged.env, "ANTHROPIC_BASE_URL": proxy.url})
+    inner = cast("AsyncGenerator[Any, None]", sdk_query(prompt=prompt, options=merged, transport=transport))
+    single = isinstance(prompt, str)
     try:
-        async for message in sdk_query(prompt=prompt, options=merged, transport=transport):
+        async for message in inner:
             observer.observe(message)
+            if single and type(message).__name__ == "ResultMessage":
+                # A string prompt has exactly one result: end the child process now, so a caller that returns on
+                # the result does not leave it to exit after the event loop closes (with a warning).
+                await inner.aclose()
+                yield message
+                return
             yield message
     finally:
+        await inner.aclose()
         if proxy is not None:
             proxy.close()

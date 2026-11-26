@@ -1310,20 +1310,26 @@ Python (`python/`)
 - [x] Conformance green (121 vectors identical TS + Python)
 
 Shared
-- [~] Examples per 20.9 (six end-to-end, both languages); interim TS examples exist. Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
+- [~] Examples per 20.9: support-refund, marketing-send, booking, coding-agent, langgraph-replay done in both languages; model-swap building. Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
 - [x] docs/ MDX (20 pages, include-only, `make docs` green); README rewritten. docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
 - [x] README quickstarts match the shipped API
-- [~] v1 standout features (20.0 order; 20.10 binding): invariants DONE (core invariant/v1, CR-EVALS-2, Harrison POC 8/8 with marker patch); simulated clock DONE (DBOS async + sync sleep verified; Temporal deferred); worlds DONE (packs crm, calendar, payments, inbox); exporters DONE; CR-EVALS-4 multi-episode scripts building; trace-to-test and turn-producer hook not started
+- [x] v1 standout features (20.0 order; 20.10 binding): invariants, simulated clock (DBOS async + sync verified; Temporal deferred), worlds + packs, CR-EVALS-4 multi-episode, trace-to-test (importers, diff, baseline, replay.tools), exporters, results dir + ui, glob names, expect.when, model matrix + flake detection (85f8640), simulated users hook + openevals bridge (6a58c08)
 - [x] Score export reporters (langfuse, braintrust, langsmith, phoenix, otel; byte-identical goldens in spec/exporters); results viewer (static results-dir contract agreed with Console, 20.10; Console lead builds `viewer/` on a `viewer/*` branch); additions in 20.8
 - [ ] Adversarial review clean
 - [ ] `make check` green, merged to main locally
 
 Follow-ups (found by the docs pass and Harrison, not yet done):
-- [ ] Python `trace()` lacks TS's `replay` (hosts/ignore/redact) option.
-- [ ] `t.meets` ignores assertion plugins (`use:`) in both languages.
-- [ ] `evals.plugin_not_found`, `evals.invalid_tool_call`, `evals.timeout` are declared but never raised: raise or remove.
-- [ ] Python agent as an unannotated one-arg callable receives `CaseInput`; document or accept the prompt string.
-- [ ] CR-EVALS-2 approvals/gated (queued with the invariants builder); CR-EVALS-3 instrument() warning + attach-by-id.
-- [ ] `make wheel-check` (CR-EVALS-1) and `make pack-check` are in `make build`.
+- [x] Python `trace()` lacks TS's `replay` (hosts/ignore/redact) option.
+- [x] `t.meets` ignores assertion plugins (`use:`) in both languages.
+- [x] `evals.plugin_not_found`, `evals.invalid_tool_call`, `evals.timeout` are declared but never raised: raise or remove.
+- [x] Python agent as an unannotated one-arg callable receives `CaseInput`; document or accept the prompt string.
+- [x] CR-EVALS-2 approvals/gated (queued with the invariants builder); CR-EVALS-3 instrument() warning + attach-by-id.
+- [x] `make wheel-check` (CR-EVALS-1) and `make pack-check` are in `make build`.
+- [x] Re-export core's `defineTool`, `emit`, `Tool` from `@viewportai/evals` and `viewportai.evals` (examples import core directly today).
+- [x] Invariant violation messages show `events[i]` without turn/step when events lack them; include them when present.
+- [x] Python claude_agent_sdk: returning early from `query` leaves the child to exit after loop close (warning).
+- [x] Pack extend naming: TS `extend({ name })` vs Python `extend("shop")`; make Python `extend(name=...)`.
+- [x] Owner examples 1, 2, 4 (support-refund, marketing-send, coding-agent) in both languages.
+- [ ] Final gates also run the Python suite on the 3.11 floor (`cd python && uv run --python 3.11 pytest -q`).
 - [ ] Re-run Harrison's POC tests (`~/projects/harrison-platform/pocs/agent`) against HEAD; do not edit their code.
 

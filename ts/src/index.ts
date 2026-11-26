@@ -11,6 +11,8 @@
  * ```
  */
 
+// Core's tool and event primitives, so agents under test need one import (the same objects as @viewportai/core).
+export { defineTool, emit, type Tool } from "@viewportai/core";
 // Cases
 export { DEFAULT_CASES, type LoadCasesOptions, loadCases, loadCasesSync } from "./case/files.js";
 export { CaseLoadError, type LoadedCase, parseCaseFile } from "./case/load.js";
@@ -18,9 +20,11 @@ export type {
   AgentsExpect,
   ApprovalStatus,
   ApprovalsExpect,
+  BaselineExpect,
   BudgetExpect,
   BudgetKey,
   Case,
+  CaseClock,
   CaseDefaults,
   CaseDocument,
   CaseInputSpec,
@@ -29,6 +33,8 @@ export type {
   ErrorExpect,
   EventExpect,
   Expect,
+  ReplayToolsSpec,
+  ScriptStep,
   SequenceExpect,
   SkillsExpect,
   SuiteDocument,
@@ -60,6 +66,16 @@ export {
   type ViewportConfig,
   validateConfig,
 } from "./config.js";
+// Behavior diffs (evals/trajectory_diff/v1)
+export {
+  type ArgChange,
+  type Delta,
+  type DiffStep,
+  formatDiff,
+  type TrajectoryDiff,
+  type TrajectoryDiffOptions,
+  trajectoryDiff,
+} from "./diff/index.js";
 // Errors
 export { ConfigError, type EvalsErrorCode, FixtureError, ViewportEvalsError } from "./errors.js";
 // Evaluation
@@ -115,6 +131,19 @@ export {
   memoryFixtureStore,
   parseFixture,
 } from "./fixture.js";
+// Production traces to tests (`viewport-evals import`)
+export {
+  braintrustTraces,
+  type ImportedTrace,
+  type ImportOptions,
+  importTraces,
+  langfuseTraces,
+  langsmithTraces,
+  parseTraces,
+  redactTrajectory,
+  sampleTraces,
+  type TraceFormat,
+} from "./import/index.js";
 // Invariants (invariant/v1, core's document, shared with Viewport HITL)
 export {
   type ApprovalSelector,
@@ -143,6 +172,8 @@ export {
   type LlmJudgeOptions,
   llmJudge,
 } from "./judge/index.js";
+// The model qualification matrix (run --model / models:): the summary and the side-by-side table.
+export { type Flake, type ModelRow, modelSummary, modelsMarkdown, modelsTable } from "./matrix.js";
 export { DEFAULT_PRICES, type ModelPrice, mergePrices, type PriceTable, trajectoryCost } from "./pricing.js";
 export {
   type Exchange,
@@ -154,6 +185,7 @@ export {
   type SseEvent,
   withReplay,
 } from "./replay/index.js";
+export { type OnMiss, stubTool, stubTools, type ToolMiss, ToolServer, withToolServer } from "./replay/tools.js";
 // Reporters
 export * from "./report/index.js";
 // Running
@@ -173,6 +205,17 @@ export {
   type Status,
   type Verdict,
 } from "./run/runner.js";
+// Simulated users (DESIGN 20.5): turn producers for the case runner (`user:`) and `converse` in code.
+export {
+  type Conversation,
+  type ConversationMessage,
+  converse,
+  DEFAULT_MAX_TURNS,
+  type OpenevalsUser,
+  openevalsUser,
+  simulatedMessage,
+  type UserTurn,
+} from "./simulate.js";
 // Capture
 export {
   AUTO_INSTRUMENT,

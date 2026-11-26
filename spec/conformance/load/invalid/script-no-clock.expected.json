@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "code": "requires",
+      "column": 16,
+      "line": 6,
+      "message": "advance moves the case clock: add clock: { start: 2026-01-01T00:00:00Z } to the case",
+      "path": "input.script[1].advance"
+    }
+  ]
+}

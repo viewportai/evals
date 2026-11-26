@@ -60,10 +60,11 @@ imports; in TypeScript list them under `assertions` in `viewport.config.ts`.
 
 Each plugin produces an assertion named `use:<name>`. A plugin that throws is a failed assertion with the exception
 message, never a crashed run. Invalid options fail with `evals.plugin_options_invalid`. A name that is not
-registered in the running language fails the `use:<name>` assertion with "no assertion plugin named ... is
-registered", so a case that uses a plugin needs it registered in every language that runs the case.
+registered in the running language raises `evals.plugin_not_found`, naming where to register it, so a case that uses
+a plugin needs it registered in every language that runs the case.
 
-Plugins run where cases run: the CLI, the pytest plugin, `describeCases` and `run_cases` / `runCases`. `t.meets` in
-code does not see registered plugins in 0.1; call your function directly in a code test.
+Plugins run wherever expectations are evaluated: the CLI, the pytest plugin, `describeCases`, `run_cases` /
+`runCases`, and `t.meets` in code, which sees the registered plugins (Python's decorator registry) or those passed
+as `trace(assertions=...)` / `trace(fn, { assertions })`.
 
 Next: [conformance](conformance).

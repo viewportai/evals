@@ -1,6 +1,7 @@
 /**
  * The static server behind `viewport-evals ui` (DESIGN 20.7, 20.10). The results directory is the API; this serves
- * it read-only under `/results/` and the viewer bundle (or a placeholder page) everywhere else.
+ * it read-only under `/results/`, the viewer bundle's files under `/_viewer/`, and the viewer's `index.html` (or a
+ * placeholder page without a bundle) for every other path, so client-side routes load the app.
  *
  * Serving rules (shared with Console and the Python server):
  * - Binds 127.0.0.1 only and checks the Host header (`127.0.0.1:<port>` or `localhost:<port>`), so a DNS
@@ -20,6 +21,9 @@ import { isResultsPath, resultsContentType } from "./layout.js";
 
 export const DEFAULT_UI_PORT = 7073;
 export const RESULTS_PREFIX = "/results/";
+/** The viewer bundle's files are served under `/_viewer/`; its `index.html` references them there. */
+export const VIEWER_PREFIX = "/_viewer/";
+const VIEWER_SEGMENT = "_viewer";
 
 export interface ResultsServerOptions {
   /** The results directory. It may not exist yet. */
@@ -257,34 +261,40 @@ async function handle(
     });
   }
 
-  if (options.bundle === undefined) {
-    if (segments.length === 1 && (segments[0] === "" || segments[0] === "index.html")) {
-      const body = placeholderPage(options.dir);
-      return send(
-        res,
-        200,
-        {
-          "Content-Type": "text/html; charset=utf-8",
-          "Content-Length": Buffer.byteLength(body),
-          "Cache-Control": "no-store",
-          "Content-Security-Policy": PAGE_CSP,
-        },
-        body,
-      );
-    }
-    return fail(res, 404, "not_found");
+  if (segments[0] === VIEWER_SEGMENT) {
+    // The viewer's own files: only a bundle's, only known types, never a dotfile or a symlink out.
+    const rel = segments.slice(1).join("/");
+    const type = BUNDLE_TYPES[extname(rel).toLowerCase()];
+    const safe = rel !== "" && !segments.slice(1).some((s) => s === "" || s.startsWith("."));
+    const file = options.bundle !== undefined && safe && type ? await containedFile(options.bundle, rel) : undefined;
+    if (!file || !type) return fail(res, 404, "not_found");
+    return sendFile(req, res, file, {
+      "Content-Type": type,
+      "Cache-Control": "public, max-age=3600",
+      "Content-Security-Policy": BUNDLE_CSP,
+    });
   }
 
-  if (segments.some((s) => s.startsWith("."))) return fail(res, 404, "not_found");
-  const last = segments[segments.length - 1] ?? "";
-  // Client-side routes (no extension) get the app shell.
-  const rel = last === "" || !last.includes(".") ? "index.html" : segments.join("/");
-  const type = BUNDLE_TYPES[extname(rel).toLowerCase()];
-  const file = type ? await containedFile(options.bundle, rel) : undefined;
-  if (!file || !type) return fail(res, 404, "not_found");
-  return sendFile(req, res, file, {
-    "Content-Type": type,
-    "Cache-Control": rel === "index.html" ? "no-cache" : "public, max-age=3600",
+  // Every other path is the app shell: the viewer routes on the client.
+  if (options.bundle === undefined) {
+    const body = placeholderPage(options.dir);
+    return send(
+      res,
+      200,
+      {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": PAGE_CSP,
+      },
+      body,
+    );
+  }
+  const index = await containedFile(options.bundle, "index.html");
+  if (!index) return fail(res, 404, "not_found");
+  return sendFile(req, res, index, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-cache",
     "Content-Security-Policy": BUNDLE_CSP,
   });
 }

@@ -12,6 +12,7 @@
  *
  * Color only when the output is a TTY and `NO_COLOR` is unset (or `FORCE_COLOR` is set).
  */
+import { flakeLine, modelsTable } from "../matrix.js";
 import type { Report, Status, Verdict } from "../run/runner.js";
 import { countsText, failedRuns, LABELS, millis, recordedText, runsText, seconds, statsLine } from "./format.js";
 import type { Reporter, ReporterOptions, Writer } from "./types.js";
@@ -46,8 +47,11 @@ export function verdictLines(v: Verdict, paint: (s: string, style: Style) => str
   if (v.status === "error" && v.error) extra.push(`${v.error.code}: ${v.error.message}`);
   else if (v.status === "xpass") extra.push(`passed, but marked xfail${v.reason ? `: ${v.reason}` : ""}`);
   else if ((v.status === "skip" || v.status === "xfail") && v.reason) extra.push(v.reason);
+  const flake = flakeLine(v);
+  if (flake) extra.push(paint(flake, v.flake?.status === "flaky" ? "yellow" : "red"));
+  const name = v.model !== undefined ? `${v.id} [${v.model}]` : v.id;
   const lines = [
-    [`${label} ${v.id}`, ...extra.filter((x) => x !== ""), paint(millis(v.duration_ms), "dim")].join("  "),
+    [`${label} ${name}`, ...extra.filter((x) => x !== ""), paint(millis(v.duration_ms), "dim")].join("  "),
   ];
   if (v.status === "fail" || v.status === "xpass") {
     const runs = failedRuns(v);
@@ -66,6 +70,8 @@ export function verdictLines(v: Verdict, paint: (s: string, style: Style) => str
 /** The closing lines: the recorded notice and the summary. */
 export function summaryLines(report: Report, paint: (s: string, style: Style) => string = (s) => s): string[] {
   const out: string[] = [""];
+  if (report.models?.length) out.push(...modelsTable(report.models), "");
+  if (report.flakes) out.push(`flaky: ${report.flakes.flaky}, regressed: ${report.flakes.regressed}`);
   const rec = recordedText(report);
   if (rec) out.push(paint(rec, "yellow"));
   out.push(

@@ -21,15 +21,16 @@ export type EvalsErrorCode =
   | "evals.judge_invalid"
   | "evals.plugin_options_invalid"
   | "evals.script_exhausted"
-  | "evals.invalid_tool_call"
-  | "evals.timeout"
   | "evals.run_failed"
   | "evals.export_failed"
   | "evals.simulated_time_exceeded"
   | "evals.clock_unsupported"
   | "evals.world_invalid"
   | "evals.world_not_found"
-  | "evals.world_fault";
+  | "evals.world_fault"
+  | "evals.import_invalid"
+  | "evals.import_failed"
+  | "evals.replay_tool_miss";
 
 export class ViewportEvalsError extends ViewportError {
   declare readonly code: EvalsErrorCode;

@@ -1,0 +1,78 @@
+---
+title: Invariants
+description: Rules over a whole run, such as approval before any send or one charge per booking, checked over every event and shared with Viewport HITL.
+---
+
+A tool-sequence assertion checks one run's shape. An **invariant** states a rule that must hold at every step, in
+every run: "every `send_campaign` has an approval before it", "at most one charge per booking", "never call
+`delete_account`". The document format is `invariant/v1` from Viewport Core, the same one Viewport HITL enforces
+before each action at runtime. One policy file, both places: HITL blocks the violation in production, Evals proves
+in CI that the agent never needed blocking.
+
+## A policy file
+
+<include lang="yaml" meta='title="policies/campaigns.yaml"'>../../examples/ts/marketing-send/policies/campaigns.yaml</include>
+
+HITL reads the whole file; Evals reads its `invariants:` list. Load it in code, or reference it from a case with
+`expect: { invariants: { file: policies/campaigns.yaml } }` (relative to the case file).
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/marketing-send/main.py#policy</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/marketing-send/main.ts#policy</include>
+
+## Operators
+
+Each invariant has a unique `name` and exactly one operator.
+
+| Operator | Holds when |
+|---|---|
+| `after` | every event matching `each` has an earlier event matching `after` |
+| `not_after` | no event matching `each` has an earlier event matching `not_after` |
+| `followed_by` | every event matching `each` has a later matching event; `within: 24h` bounds the gap (Evals only) |
+| `limit` | at most `max` events matching `each` per partition `by` a path, optionally `per` a time window; `sum` limits the total of a numeric path instead of the count |
+| `never` | no event matches (no `each`) |
+
+A **selector** picks events:
+
+- `{ tool: send_campaign, args: <matcher>, ok: true }`: tool calls. `tool` takes a name, a glob (`mcp__crm__*`)
+  or a list; `ok: true` keeps successful calls, `ok: false` failed ones.
+- `{ approval: { tool: send_campaign, status: [approved] } }`: approval events, with HITL's statuses `allowed`,
+  `approved`, `denied`, `expired` and `cancelled`.
+- `{ event: <type>, where: <matcher> }`: any other event type.
+
+`same` correlates the two events of `after`, `not_after` and `followed_by`: a path (`$.call_id`), a list of paths,
+or a map `{ "$.args.customer_id": "$.args.id" }`. Between a tool call and its approval, `$.call_id` falls back to the
+approval's `tool_call_id` when a side has no call id. Without `same`, correlation is by order only, and
+`viewport-evals validate` warns.
+
+The rules fail closed: a path that does not resolve, a non-numeric `sum`, or a missing timestamp under `per` or
+`within` is a violation, never a pass.
+
+## In code and in YAML
+
+`t.upholds(invariants)` returns a `Check` (truthy in Python); `t.violations(invariants)` lists each violation with
+its invariant, event index and message; vitest has `expect(t).toUphold(invariants)`. A passing run and a failing
+one:
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/marketing-send/main.py#pass</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/marketing-send/main.ts#pass</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/marketing-send/main.py#fail</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/marketing-send/main.ts#fail</include>
+
+In a case, `expect.invariants` takes a list of invariants, `{ file }` references, or both. Each invariant is one
+assertion, `invariants.<name>`. Invariants in suite defaults and those shipped by [world](worlds) packs are added to
+a case's own, never replaced. The booking example writes its rules inline:
+
+<include lang="yaml" meta='title="evals/booking.yaml"'>../../examples/ts/booking/evals/booking.yaml</include>
+
+## Approvals and gated actions
+
+Two streams read `approval` events. `approvals` holds human approvals (`decision: ask`), once per approval id.
+`gated` holds every policy outcome for a gated action, including automatic `allow` and `deny`, with `status` and
+`decision` maps. A policy that simply allowed a read never counts as an approval. Both take the usual
+[sequence keys](cases-and-expectations#sequences).
+
+Next: [worlds](worlds).

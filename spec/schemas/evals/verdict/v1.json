@@ -25,6 +25,10 @@
     "description": {
       "type": "string"
     },
+    "model": {
+      "type": "string",
+      "description": "The model this verdict qualifies (run --model / models: in config); one verdict per case and model."
+    },
     "tags": {
       "type": "array",
       "items": {
@@ -80,6 +84,33 @@
     },
     "reason": {
       "type": "string"
+    },
+    "flake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "passes",
+        "reruns"
+      ],
+      "description": "run --repeat N: a failed case re-run N times. flaky when any re-run passed (a real but unstable failure), regressed when none did.",
+      "properties": {
+        "status": {
+          "enum": [
+            "flaky",
+            "regressed"
+          ]
+        },
+        "passes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Re-runs that passed."
+        },
+        "reruns": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     },
     "runs": {
       "type": "array",

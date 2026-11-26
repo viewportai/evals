@@ -1,0 +1,522 @@
+description: "viewport-evals import: each source file (samples/) maps to trajectories v1 with every tool call's real arguments and result, redacted. Output per trace: { id, format, trajectory }."
+vectors:
+  - name: langfuse v2 observations page
+    source: samples/langfuse-v2-observations.json
+    expected:
+      - format: langfuse
+        id: lf-trace-1
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            viewport.evals.import.source: langfuse
+            viewport.evals.import.trace_id: lf-trace-1
+          events:
+            - id: obs-gen-1
+              latency_ms: 1200
+              model: gpt-4.1-mini
+              parent_id: obs-root
+              started_at: 2026-11-20T10:00:00.100Z
+              type: model_call
+              usage:
+                cache_read_tokens: 1024
+                cost_usd: 0.0001488
+                input_tokens: 1110
+                output_tokens: 18
+            - args:
+                order_id: A-1001
+              id: obs-tool-1
+              latency_ms: 100
+              parent_id: obs-root
+              result:
+                status: delivered
+                total: 42.5
+              started_at: 2026-11-20T10:00:01.310Z
+              tool_name: lookup_order
+              type: tool_call
+            - id: obs-gen-2
+              latency_ms: 1480
+              model: gpt-4.1-mini
+              parent_id: obs-root
+              started_at: 2026-11-20T10:00:01.420Z
+              type: model_call
+              usage:
+                cost_usd: 0.0000912
+                input_tokens: 140
+                output_tokens: 22
+                reasoning_tokens: 4
+            - args:
+                amount: 42.5
+                headers:
+                  Authorization: "[REDACTED]"
+                order_id: A-1001
+              id: obs-tool-2
+              latency_ms: 100
+              parent_id: obs-root
+              result:
+                refund_id: R-1001
+              started_at: 2026-11-20T10:00:02.910Z
+              tool_name: issue_refund
+              type: tool_call
+            - args:
+                subject: Your refund
+                to: dana@example.com
+              error:
+                message: "SMTP 550: mailbox unavailable"
+                type: Error
+              id: obs-tool-3
+              latency_ms: 100
+              parent_id: obs-root
+              started_at: 2026-11-20T10:00:03.020Z
+              tool_name: send_email
+              type: tool_call
+            - id: obs-gen-3
+              latency_ms: 1070
+              model: gpt-4.1-mini
+              parent_id: obs-root
+              started_at: 2026-11-20T10:00:03.130Z
+              type: model_call
+              usage:
+                cache_read_tokens: 200
+                cache_write_tokens: 40
+                input_tokens: 300
+                output_tokens: 30
+            - id: obs-root
+              latency_ms: 4250
+              name: support
+              started_at: 2026-11-20T10:00:00.000Z
+              type: agent
+          id: lf-trace-1
+          input:
+            messages:
+              - content: You are a support agent.
+                role: system
+              - content: My order A-1001 arrived damaged.
+                role: user
+          latency_ms: 4250
+          output: I refunded $42.50 for order A-1001.
+          started_at: 2026-11-20T10:00:00.000Z
+  - name: langfuse trace export with observations
+    source: samples/langfuse-trace-export.json
+    expected:
+      - format: langfuse
+        id: lf-trace-2
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            viewport.evals.import.source: langfuse
+            viewport.evals.import.trace_id: lf-trace-2
+          events:
+            - id: o-gen
+              latency_ms: 900
+              model: claude-sonnet-4-5
+              started_at: 2026-11-21T08:30:00.050Z
+              type: model_call
+              usage:
+                input_tokens: 512
+                output_tokens: 40
+            - args:
+                service: full detail
+                slot: 2026-11-28T09:00
+              id: o-tool
+              latency_ms: 250
+              result:
+                booking_id: B-77
+                deposit_usd: 50
+              started_at: 2026-11-21T08:30:01.000Z
+              tool_name: create_booking
+              type: tool_call
+          id: lf-trace-2
+          input:
+            question: Book a detail for Saturday at 9am
+          latency_ms: 2000
+          output: Booked for Saturday 09:00.
+          started_at: 2026-11-21T08:30:00.000Z
+  - name: langsmith v2 trace runs
+    source: samples/langsmith-v2-trace-runs.json
+    expected:
+      - format: langsmith
+        id: 018e4c7e-0000-7000-8000-000000000001
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            viewport.evals.import.source: langsmith
+            viewport.evals.import.trace_id: 018e4c7e-0000-7000-8000-000000000001
+          events:
+            - id: 018e4c7e-0000-7000-8000-000000000002
+              latency_ms: 1000
+              model: claude-haiku-4-5
+              provider: anthropic
+              started_at: 2026-11-22T14:00:00.100Z
+              type: model_call
+              usage:
+                cache_read_tokens: 1000
+                cost_usd: 0.00152
+                input_tokens: 1200
+                output_tokens: 64
+            - args: "{'event_id': 'ev-15'}"
+              id: 018e4c7e-0000-7000-8000-000000000003
+              latency_ms: 200
+              result:
+                cancelled: true
+              started_at: 2026-11-22T14:00:01.200Z
+              tool_name: cancel_event
+              type: tool_call
+            - args:
+                text: Your 3pm is cancelled.
+                to: sam
+              call_id: toolu_02
+              id: 018e4c7e-0000-7000-8000-000000000004
+              latency_ms: 200
+              result:
+                sent: true
+              started_at: 2026-11-22T14:00:01.500Z
+              tool_name: send_message
+              type: tool_call
+            - id: 018e4c7e-0000-7000-8000-000000000005
+              latency_ms: 1600
+              model: claude-haiku-4-5
+              provider: anthropic
+              started_at: 2026-11-22T14:00:01.800Z
+              type: model_call
+              usage:
+                cost_usd: 0.00071
+                input_tokens: 1300
+                output_tokens: 20
+          id: 018e4c7e-0000-7000-8000-000000000001
+          input:
+            messages:
+              - content: Cancel my 3pm and tell Sam.
+                type: human
+          latency_ms: 3500
+          output:
+            content:
+              - text: Cancelled the 3pm and messaged Sam.
+                type: text
+            type: ai
+          started_at: 2026-11-22T14:00:00.000Z
+  - name: langsmith run tree with child_runs
+    source: samples/langsmith-run-tree.json
+    expected:
+      - format: langsmith
+        id: 6a1f0000-0000-4000-8000-0000000000a1
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            viewport.evals.import.source: langsmith
+            viewport.evals.import.trace_id: 6a1f0000-0000-4000-8000-0000000000a1
+          events:
+            - id: 6a1f0000-0000-4000-8000-0000000000a2
+              latency_ms: 700.25
+              model: gpt-4.1
+              started_at: 2026-11-23T09:15:00.200Z
+              type: model_call
+              usage:
+                input_tokens: 300
+                output_tokens: 25
+            - args:
+                order_id: A-2002
+              error:
+                message: "KeyError: 'A-2002'"
+                type: Error
+              id: 6a1f0000-0000-4000-8000-0000000000a3
+              latency_ms: 100
+              started_at: 2026-11-23T09:15:01.000Z
+              tool_name: lookup_order
+              type: tool_call
+          id: 6a1f0000-0000-4000-8000-0000000000a1
+          input:
+            input: Refund order A-2002
+          latency_ms: 1877
+          output: "Refund failed: order not found."
+          started_at: 2026-11-23T09:15:00.123Z
+  - name: braintrust btql rows
+    source: samples/braintrust-btql.json
+    expected:
+      - format: braintrust
+        id: bt-root
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            viewport.evals.import.source: braintrust
+            viewport.evals.import.trace_id: bt-root
+          events:
+            - id: bt-llm-1
+              latency_ms: 1000
+              model: gpt-4.1-mini
+              provider: openai
+              started_at: 2026-11-25T16:00:00.250Z
+              type: model_call
+              usage:
+                cache_read_tokens: 600
+                input_tokens: 900
+                output_tokens: 40
+            - args:
+                service: ceramic
+                vehicle:
+                  make: Tesla
+                  model: Model Y
+                  year: 2022
+              id: bt-tool-1
+              latency_ms: 375
+              result:
+                api_key: "[REDACTED]"
+                usd: 1150
+              started_at: 2026-11-25T16:00:01.500Z
+              tool_name: price_lookup
+              type: tool_call
+            - args:
+                date: 2026-11-29
+              error:
+                message: calendar API timeout
+                type: Error
+              id: bt-tool-2
+              latency_ms: 500
+              started_at: 2026-11-25T16:00:02.000Z
+              tool_name: check_calendar
+              type: tool_call
+            - id: bt-llm-2
+              latency_ms: 800
+              model: gpt-4.1-mini
+              started_at: 2026-11-25T16:00:02.600Z
+              type: model_call
+              usage:
+                cache_write_tokens: 100
+                input_tokens: 1000
+                output_tokens: 30
+                reasoning_tokens: 8
+          id: bt-root
+          input: Quote a ceramic coating for a 2022 Model Y
+          latency_ms: 3500
+          output: A ceramic coating for a 2022 Model Y is $1,150.
+          started_at: 2026-11-25T16:00:00.000Z
+  - name: trajectory jsonl segments stitched by episode
+    source: samples/segments
+    expected:
+      - format: segments
+        id: traj-inquiry
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            active_ms: 3500
+            episodes:
+              - active_ms: 1500
+                id: ep-inquiry
+                segments:
+                  - id: episode-1.trajectory.jsonl
+                    started_at: 2026-11-24T09:00:00.000Z
+                    status: open
+                started_at: 2026-11-24T09:00:00.000Z
+                status: running
+              - active_ms: 2000
+                ended_at: 2026-11-24T15:00:02.000Z
+                id: ep-reply
+                segments:
+                  - ended_at: 2026-11-24T15:00:02.000Z
+                    id: episode-2.trajectory.jsonl
+                    started_at: 2026-11-24T15:00:00.000Z
+                    status: ended
+                started_at: 2026-11-24T15:00:00.000Z
+                status: completed
+            last_at: 2026-11-24T15:00:02.000Z
+            status: completed
+          events:
+            - episode_id: ep-inquiry
+              id: evt_m1
+              latency_ms: 800
+              model: claude-haiku-4-5
+              started_at: 2026-11-24T09:00:00.100Z
+              type: model_call
+              usage:
+                input_tokens: 400
+                output_tokens: 30
+            - args:
+                day: 2026-11-28
+              episode_id: ep-inquiry
+              id: evt_t1
+              latency_ms: 120
+              result:
+                slots:
+                  - 09:00
+                  - 13:00
+              started_at: 2026-11-24T09:00:01.000Z
+              tool_name: list_slots
+              type: tool_call
+            - episode_id: ep-inquiry
+              id: evt_s1
+              reason: waiting for the customer
+              started_at: 2026-11-24T09:00:01.500Z
+              type: suspend
+              wait_id: w1
+            - episode_id: ep-reply
+              id: evt_r1
+              started_at: 2026-11-24T15:00:00.000Z
+              type: resume
+              wait_id: w1
+              waited_ms: 21598500
+            - args:
+                password: "[REDACTED]"
+                slot: 2026-11-28T09:00
+              episode_id: ep-reply
+              id: evt_t2
+              latency_ms: 200
+              result:
+                booking_id: B-9
+              started_at: 2026-11-24T15:00:00.500Z
+              tool_name: create_booking
+              type: tool_call
+          id: traj-inquiry
+          input: Do you have Saturday slots?
+          latency_ms: 21602000
+          output: Booked Saturday 09:00.
+          started_at: 2026-11-24T09:00:00.000Z
+  - name: trajectory store records with a torn final line
+    source: samples/store
+    expected:
+      - format: records
+        id: traj-booking
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            active_ms: 1100
+            episodes:
+              - active_ms: 1100
+                ended_at: 2026-11-24T10:05:01.000Z
+                id: ep-1
+                segments:
+                  - id: seg-a
+                    started_at: 2026-11-24T10:00:00.000Z
+                    status: interrupted
+                  - ended_at: 2026-11-24T10:05:01.000Z
+                    id: seg-b
+                    recovery_of: seg-a
+                    started_at: 2026-11-24T10:05:00.000Z
+                    status: ended
+                started_at: 2026-11-24T10:00:00.000Z
+                status: completed
+            last_at: 2026-11-24T10:05:01.000Z
+            status: completed
+          events:
+            - episode_id: ep-1
+              id: evt_m1
+              latency_ms: 40
+              model: gpt-4.1-mini
+              started_at: 2026-11-24T10:00:00.050Z
+              type: model_call
+              usage:
+                input_tokens: 100
+                output_tokens: 10
+            - args:
+                amount: 50
+              episode_id: ep-1
+              id: evt_c1
+              latency_ms: 300
+              result:
+                charge_id: ch_1
+              started_at: 2026-11-24T10:05:00.100Z
+              tool_name: charge_card
+              type: tool_call
+          id: traj-booking
+          input: Book me in
+          latency_ms: 301000
+          output: Booked and charged.
+          started_at: 2026-11-24T10:00:00.000Z
+  - name: extra redact keys
+    source: samples/langfuse-trace-export.json
+    redact: [ slot, Service ]
+    expected:
+      - format: langfuse
+        id: lf-trace-2
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          attributes:
+            viewport.evals.import.source: langfuse
+            viewport.evals.import.trace_id: lf-trace-2
+          events:
+            - id: o-gen
+              latency_ms: 900
+              model: claude-sonnet-4-5
+              started_at: 2026-11-21T08:30:00.050Z
+              type: model_call
+              usage:
+                input_tokens: 512
+                output_tokens: 40
+            - args:
+                service: "[REDACTED]"
+                slot: "[REDACTED]"
+              id: o-tool
+              latency_ms: 250
+              result:
+                booking_id: B-77
+                deposit_usd: 50
+              started_at: 2026-11-21T08:30:01.000Z
+              tool_name: create_booking
+              type: tool_call
+          id: lf-trace-2
+          input:
+            question: Book a detail for Saturday at 9am
+          latency_ms: 2000
+          output: Booked for Saturday 09:00.
+          started_at: 2026-11-21T08:30:00.000Z
+  - name: sample picks by hash of the trace id
+    source: samples/multi-trace.json
+    sample: 2
+    expected:
+      - format: trajectory
+        id: trace-b
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          events:
+            - args:
+                n: 2
+              tool_name: t
+              type: tool_call
+          id: trace-b
+          input: b
+      - format: trajectory
+        id: trace-c
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          events:
+            - args:
+                n: 3
+              tool_name: t
+              type: tool_call
+          id: trace-c
+          input: c
+  - name: otlp json reuses the otel mapping
+    source: samples/otlp.json
+    expected:
+      - format: otlp
+        id: 0af7651916cd43dd8448eb211c80319c
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          events:
+            - id: c7ad6b7169203331
+              latency_ms: 800
+              model: gpt-4.1
+              parent_id: b7ad6b7169203331
+              started_at: 2026-11-25T16:00:00.100Z
+              type: model_call
+              usage:
+                input_tokens: 500
+                output_tokens: 20
+            - args:
+                api_key: "[REDACTED]"
+                order_id: A-1001
+              call_id: call_9
+              id: d7ad6b7169203331
+              latency_ms: 200
+              parent_id: b7ad6b7169203331
+              result:
+                status: delivered
+              started_at: 2026-11-25T16:00:01.000Z
+              tool_name: lookup_order
+              type: tool_call
+            - id: b7ad6b7169203331
+              latency_ms: 2000
+              name: support
+              started_at: 2026-11-25T16:00:00.000Z
+              type: agent
+          id: 0af7651916cd43dd8448eb211c80319c
+          latency_ms: 2000
+          started_at: 2026-11-25T16:00:00.000Z

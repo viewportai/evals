@@ -47,8 +47,11 @@ from viewportai.core._sink import InScope, current_scope  # pyright: ignore[repo
 
 from ._case.validate import expect_issues
 from ._dedupe import dedupe_events
+from ._diff import TrajectoryDiff, trajectory_diff
 from ._errors import FixtureError, ViewportEvalsError
 from ._expect.evaluate import EvalContext, aevaluate, run_sync
+from ._expect.plugins import AssertionPlugin, registered_assertions
+from ._expect.sequence import name_matches
 from ._fixture import FIXTURE_SCHEMA_URL, Fixture, FixtureStore, file_fixture_store
 from ._generated import VERSION
 from ._instrument import InstrumentOption, instrument
@@ -65,7 +68,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from types import TracebackType
 
-    from ._config import Mode
+    from ._config import Mode, ReplayOptions
     from ._expect.result import AssertionResult
     from ._replay._types import ReplayMode
 
@@ -187,6 +190,8 @@ class Trace:
         store: FixtureStore | None = None,
         trajectory: Mapping[str, Any] | Trajectory | None = None,
         patch: ClockPatch = "wall",
+        replay: ReplayOptions | None = None,
+        assertions: Mapping[str, AssertionPlugin] | None = None,
     ) -> None:
         self._sink = sink
         self._fixture_opt = fixture
@@ -194,10 +199,12 @@ class Trace:
         self._instrument = instrument
         self._prices = merge_prices(pricing)
         self._judge = judge
+        self._assertions = assertions
         self._allow_empty = allow_empty
         self._input = input
         self._clock = clock
         self._patch: ClockPatch = patch
+        self._replay = replay
         self._driver: Driver | None = None
         self._wall: list[float] = []
         self._wall_start = 0.0
@@ -242,7 +249,14 @@ class Trace:
             run = runs[self._index] if self._index < len(runs) else None
             # A missing fixture only matters if the scope calls a model: scripted or fake models need none.
             self._missing_fixture = session_mode == "replay" and (run is None or "exchanges" not in run)
-            self._session = ReplaySession(mode=session_mode, exchanges=(run or {}).get("exchanges") or [])
+            r = self._replay
+            self._session = ReplaySession(
+                mode=session_mode,
+                exchanges=(run or {}).get("exchanges") or [],
+                hosts=r.hosts if r else (),
+                ignore=r.ignore if r else (),
+                redact=r.redact if r else None,
+            )
         self._recorder = (
             TrajectoryRecorder(clock=self._clock, ids=self._ids)
             if self._input is _MISSING
@@ -431,8 +445,8 @@ class Trace:
         return TraceUsage(tt.tokens, tt.input_tokens, tt.output_tokens, d, self._prices)
 
     def calls(self, tool: str, /) -> list[ToolCallEvent]:
-        """Calls to one tool."""
-        return [c for c in self.tool_calls if c.tool_name == tool]
+        """Calls to one tool, or to every tool a glob names (``"mcp__crm__*"``)."""
+        return [c for c in self.tool_calls if name_matches(tool, c.tool_name)]
 
     # ---------------------------------------------------------------- assertions
 
@@ -482,15 +496,26 @@ class Trace:
         """Every violation of ``invariants``, in invariant order then event order. Empty when all hold."""
         return find_violations(invariant_list(invariants), self._data())
 
+    def diff(self, baseline: Trace | Mapping[str, Any] | Trajectory, /, *, source: str | None = None) -> TrajectoryDiff:
+        """What changed against a baseline run (a production trace from ``import_traces``, a fixture run, another
+        Trace): tool steps aligned by LCS with argument diffs, the output, and model call, token, cost and latency
+        deltas."""
+        b = baseline._data() if isinstance(baseline, Trace) else baseline
+        return trajectory_diff(b, self._data(), prices=self._prices, source=source)
+
+    def _eval_context(self) -> EvalContext:
+        plugins = {**registered_assertions(), **(self._assertions or {})}
+        return EvalContext(prices=self._prices, judge=self._judge, plugins=plugins)
+
     def meets(self, expect: Mapping[str, Any]) -> Check:
         """Evaluate a full Expect block (the YAML ``expect:`` shape). Judges need ``await t.ameets(...)``."""
         e = self._checked(expect)
-        return Check(run_sync(aevaluate(e, self._data(), EvalContext(prices=self._prices, judge=self._judge))))
+        return Check(run_sync(aevaluate(e, self._data(), self._eval_context())))
 
     async def ameets(self, expect: Mapping[str, Any]) -> Check:
         """``meets`` that can call judges."""
         e = self._checked(expect)
-        return Check(await aevaluate(e, self._data(), EvalContext(prices=self._prices, judge=self._judge)))
+        return Check(await aevaluate(e, self._data(), self._eval_context()))
 
     def within(self, name: str, /) -> Trace:
         """The part of the trace produced under agent ``name`` (descendant events, its last output and error)."""
@@ -520,10 +545,14 @@ def trace(
     ids: IdGenerator | None = None,
     store: FixtureStore | None = None,
     patch: ClockPatch = "wall",
+    replay: ReplayOptions | None = None,
+    assertions: Mapping[str, AssertionPlugin] | None = None,
 ) -> Trace:
     """Capture everything inside ``with trace() as t:`` (or ``async with``). ``fixture`` overrides the test's fixture
     file (``False`` disables record and replay); ``mode`` defaults to ``VIEWPORT_EVALS_MODE``, else ``replay`` in CI,
-    else ``auto``."""
+    else ``auto``. ``replay`` adds hosts to record and replay, request-body paths to ignore when matching, and a
+    redactor for every exchange before it is written (``ReplayOptions``, as in config). ``meets`` runs ``use:`` plugins
+    registered with ``@assertion`` plus ``assertions``."""
     return Trace(
         sink=sink,
         fixture=fixture,
@@ -537,4 +566,6 @@ def trace(
         ids=ids,
         store=store,
         patch=patch,
+        replay=replay,
+        assertions=assertions,
     )

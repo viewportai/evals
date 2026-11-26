@@ -38,6 +38,8 @@ export interface AttributeMap {
   toolResult: string[];
   agentName: string[];
   errorType: string[];
+  /** USD cost of a model call. No GenAI convention exists yet; trace importers set `viewport.usage.cost_usd`. */
+  costUsd: string[];
 }
 
 export const DEFAULT_ATTRIBUTE_MAP: Readonly<AttributeMap> = Object.freeze({
@@ -70,6 +72,7 @@ export const DEFAULT_ATTRIBUTE_MAP: Readonly<AttributeMap> = Object.freeze({
   toolResult: ["gen_ai.tool.call.result", "ai.toolCall.result", "output.value"],
   agentName: ["gen_ai.agent.name", "agent.name"],
   errorType: ["error.type"],
+  costUsd: ["viewport.usage.cost_usd"],
 });
 
 /** A span in a shape both the live processor and the OTLP importer produce. */
@@ -141,6 +144,7 @@ export function spanToEvent(s: SpanRecord, attributes?: Partial<AttributeMap>): 
       cacheRead: first(a, map.cacheReadTokens),
       cacheWrite: first(a, map.cacheWriteTokens),
       reasoning: first(a, map.reasoningTokens),
+      costUsd: first(a, map.costUsd),
     });
     return compact({
       type: "model_call",
@@ -310,11 +314,14 @@ export function otlpSpans(doc: unknown): SpanRecord[] {
 }
 
 /**
- * Map OTLP JSON GenAI spans to trajectories, one per trace id (in first-seen order), events in completion order.
- * Each event is parented to its nearest ancestor span that is also an event.
+ * Map spans to trajectories, one per trace id (in first-seen order), events in completion order (stable for ties).
+ * Each event is parented to its nearest ancestor span that is also an event. Shared by the OTLP importer and the
+ * Langfuse, LangSmith and Braintrust importers, which map their records to spans first.
  */
-export function importOtlp(doc: unknown, options: { attributes?: Partial<AttributeMap> } = {}): Trajectory[] {
-  const spans = otlpSpans(doc);
+export function trajectoriesFromSpans(
+  spans: readonly SpanRecord[],
+  options: { attributes?: Partial<AttributeMap> } = {},
+): Array<{ traceId: string; trajectory: Trajectory }> {
   const byId = new Map(spans.map((s) => [s.spanId, s]));
   const byTrace = new Map<string, Array<{ span: SpanRecord; event: Event }>>();
   for (const span of spans) {
@@ -322,7 +329,7 @@ export function importOtlp(doc: unknown, options: { attributes?: Partial<Attribu
     if (!event) continue;
     byTrace.set(span.traceId, [...(byTrace.get(span.traceId) ?? []), { span, event }]);
   }
-  return [...byTrace.values()].map((items) => {
+  return [...byTrace].map(([traceId, items]) => {
     const emitted = new Set(items.map((i) => i.span.spanId));
     const events = [...items]
       .sort((x, y) => x.span.endMs - y.span.endMs)
@@ -334,10 +341,21 @@ export function importOtlp(doc: unknown, options: { attributes?: Partial<Attribu
     const start = Math.min(...items.map((i) => i.span.startMs));
     const end = Math.max(...items.map((i) => i.span.endMs));
     return {
-      $schema: TRAJECTORY_SCHEMA_URL,
-      started_at: isoTimestamp(start),
-      latency_ms: Math.round(end - start),
-      events,
+      traceId,
+      trajectory: {
+        $schema: TRAJECTORY_SCHEMA_URL,
+        started_at: isoTimestamp(start),
+        latency_ms: Math.round(end - start),
+        events,
+      },
     };
   });
+}
+
+/**
+ * Map OTLP JSON GenAI spans to trajectories, one per trace id (in first-seen order), events in completion order.
+ * Each event is parented to its nearest ancestor span that is also an event.
+ */
+export function importOtlp(doc: unknown, options: { attributes?: Partial<AttributeMap> } = {}): Trajectory[] {
+  return trajectoriesFromSpans(otlpSpans(doc), options).map((t) => t.trajectory);
 }

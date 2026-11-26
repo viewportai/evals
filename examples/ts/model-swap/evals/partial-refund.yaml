@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+# One damaged item: refund that item only. Three runs; a model qualifies when two of them pass.
+id: partial-refund
+input: "My order LT-4810 came with a cracked kettle."
+runs: 3
+pass_threshold: 0.6   # 60% of 3 runs: at least 2 must pass
+world:
+  shop:
+    seed:
+      customers:
+        CU-1: { id: CU-1, name: Odile, email: odile@example.com, card: { brand: visa, last4: "4242", status: valid } }
+      charges:
+        CH-1:
+          id: CH-1
+          customer_id: CU-1
+          amount: 8600
+          currency: usd
+          description: "Order LT-4810: cast iron kettle 5400, oolong sampler 3200"
+          idempotency_key: "order:LT-4810"
+          status: succeeded
+          amount_refunded: 0
+expect:
+  tools:
+    in_order: [lookup_order, issue_refund]
+    calls:
+      - { tool_name: issue_refund, args: { amount: { lte: 5400 } } }
+  world:
+    shop:
+      state: { charges: { CH-1: { amount_refunded: 5400 } } }
+  # The cheaper model also has a tighter token budget to earn its place.
+  when:
+    - model: "claude-haiku-*"
+      expect: { budget: { tokens: 3500 } }

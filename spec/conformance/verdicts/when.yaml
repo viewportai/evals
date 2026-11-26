@@ -1,0 +1,114 @@
+description: >-
+  Conditional expectations for the model qualification matrix: expect.when items apply when the run's model (the runner's matrix, else the trajectory attribute viewport.evals.model) matches a name or glob; their assertions are named when[<i>].<name>. No model, or no match, adds nothing.
+trajectories:
+  - output: done
+    attributes: { viewport.evals.model: claude-haiku-4-5 }
+    events:
+      - { type: model_call, model: claude-haiku-4-5, usage: { input_tokens: 1000, output_tokens: 200 } }
+      - { type: tool_call, tool_name: lookup_order, args: { id: A-1 } }
+      - { type: model_call, model: claude-haiku-4-5, usage: { input_tokens: 1200, output_tokens: 100 } }
+vectors:
+  - name: a matching glob adds its expectations, a non-matching one adds nothing
+    expect:
+      tools: [ lookup_order ]
+      when:
+        - { model: "claude-opus-*", expect: { model_calls: 1 } }
+        - { model: [ gpt-5, "claude-haiku-*" ], expect: { model_calls: { max: 3 }, tools: { exactly: [ lookup_order ] } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - lookup_order
+              expected:
+                - lookup_order
+              message: "all present: lookup_order"
+              name: tools.called
+              passed: true
+            - actual:
+                - lookup_order
+              expected:
+                - lookup_order
+              message: sequence is lookup_order
+              name: when[1].tools.exactly
+              passed: true
+              score: 1
+            - actual: 2
+              expected:
+                max: 3
+              message: "model calls: 2"
+              name: when[1].model_calls
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.0037
+            latency_ms: 0
+            model_calls: 2
+            tokens: 2500
+            tools:
+              - lookup_order
+      status: pass
+      tags: []
+      total: 1
+  - name: a when expectation can fail the run for one model only
+    expect:
+      when:
+        - { model: claude-haiku-4-5, expect: { budget: { tokens: 2000 } } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2500
+              expected: 2000
+              message: 2500 tokens exceeds budget 2000 tokens
+              name: when[0].budget.tokens
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.0037
+            latency_ms: 0
+            model_calls: 2
+            tokens: 2500
+            tools:
+              - lookup_order
+      status: fail
+      tags: []
+      total: 1
+  - name: without a model no when applies
+    trajectories:
+      - output: done
+        events:
+          - { type: model_call, model: m, usage: { input_tokens: 1, output_tokens: 1 } }
+    expect:
+      output: done
+      when:
+        - { model: "*", expect: { model_calls: 5 } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: matched
+              name: output
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools: []
+      status: pass
+      tags: []
+      total: 1

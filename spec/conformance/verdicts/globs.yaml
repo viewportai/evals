@@ -1,0 +1,326 @@
+description: >-
+  Glob names (core's glob operator) wherever an expectation names a tool, agent, skill or approval: an expected name with *, ?, [ or \ matches whole names (mcp__crm__* matches every CRM tool), anything else must be equal. Covers every SequenceExpect key, tools.calls tool_name, approvals.status keys and gated keys; unordered pairs each glob with its own call.
+trajectories:
+  - output: done
+    events:
+      - { type: model_call, model: m, usage: { input_tokens: 10, output_tokens: 5 } }
+      - { type: tool_call, tool_name: mcp__crm__find_contact, args: { email: a@b.co } }
+      - { type: approval, tool_name: mcp__crm__update_contact, approval_id: ap1, decision: ask, status: approved }
+      - { type: tool_call, tool_name: mcp__crm__update_contact, args: { id: c1, tier: gold } }
+      - { type: tool_call, tool_name: send_email, args: { to: a@b.co } }
+      - { type: tool_call, tool_name: "lit*eral", args: {} }
+vectors:
+  - name: called, not_called, in_order, first and last take globs
+    expect:
+      tools:
+        called: [ "mcp__crm__*", send_email ]
+        not_called: [ "mcp__billing__*", "send_s?s" ]
+        in_order: [ "mcp__crm__find_*", "mcp__crm__update_*", "send_*" ]
+        first: "mcp__crm__*"
+        last: "lit\\*eral"
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__crm__*
+                - send_email
+              message: "all present: mcp__crm__*, send_email"
+              name: tools.called
+              passed: true
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__billing__*
+                - send_s?s
+              message: "none present: mcp__billing__*, send_s?s"
+              name: tools.not_called
+              passed: true
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__crm__find_*
+                - mcp__crm__update_*
+                - send_*
+              message: found mcp__crm__find_*, mcp__crm__update_*, send_* in order
+              name: tools.in_order
+              passed: true
+              score: 1
+            - actual: mcp__crm__find_contact
+              expected: mcp__crm__*
+              message: first is mcp__crm__*
+              name: tools.first
+              passed: true
+            - actual: lit*eral
+              expected: lit\*eral
+              message: last is lit\*eral
+              name: tools.last
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - mcp__crm__find_contact
+              - mcp__crm__update_contact
+              - send_email
+              - lit*eral
+      status: pass
+      tags: []
+      total: 1
+  - name: a glob that matches nothing fails called and in_order
+    expect: { tools: { called: [ "mcp__billing__*" ], in_order: [ "send_*", "mcp__crm__*" ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__billing__*
+              message: missing mcp__billing__*; sequence was mcp__crm__find_contact > mcp__crm__update_contact > send_email > lit*eral
+              name: tools.called
+              passed: false
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - send_*
+                - mcp__crm__*
+              message: expected send_*, mcp__crm__* in order; matched the first 1; sequence was mcp__crm__find_contact > mcp__crm__update_contact > send_email > lit*eral
+              name: tools.in_order
+              passed: false
+              score: 0.5
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - mcp__crm__find_contact
+              - mcp__crm__update_contact
+              - send_email
+              - lit*eral
+      status: fail
+      tags: []
+      total: 1
+  - name: exactly, unordered and only take globs position by position or paired
+    expect:
+      tools:
+        exactly: [ "mcp__crm__*", "mcp__crm__*", "send_[a-z]mail", "lit*" ]
+        unordered: [ "lit*", "*", "mcp__crm__find_contact", "mcp__crm__*" ]
+        only: [ "mcp__crm__*", "send_email", "lit*" ]
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__crm__*
+                - mcp__crm__*
+                - send_[a-z]mail
+                - lit*
+              message: sequence is mcp__crm__find_contact > mcp__crm__update_contact > send_email > lit*eral
+              name: tools.exactly
+              passed: true
+              score: 1
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - lit*
+                - "*"
+                - mcp__crm__find_contact
+                - mcp__crm__*
+              message: sequence is lit*, *, mcp__crm__find_contact, mcp__crm__* in some order
+              name: tools.unordered
+              passed: true
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__crm__*
+                - send_email
+                - lit*
+              message: all within mcp__crm__*, send_email, lit*
+              name: tools.only
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - mcp__crm__find_contact
+              - mcp__crm__update_contact
+              - send_email
+              - lit*eral
+      status: pass
+      tags: []
+      total: 1
+  - name: unordered fails when one call is left without its own glob
+    expect: { tools: { unordered: [ "mcp__crm__*", "mcp__crm__*", "mcp__crm__*", "lit*" ] } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - mcp__crm__find_contact
+                - mcp__crm__update_contact
+                - send_email
+                - lit*eral
+              expected:
+                - mcp__crm__*
+                - mcp__crm__*
+                - mcp__crm__*
+                - lit*
+              message: expected mcp__crm__*, mcp__crm__*, mcp__crm__*, lit* in any order; got mcp__crm__find_contact > mcp__crm__update_contact > send_email > lit*eral
+              name: tools.unordered
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - mcp__crm__find_contact
+              - mcp__crm__update_contact
+              - send_email
+              - lit*eral
+      status: fail
+      tags: []
+      total: 1
+  - name: counts and tools.calls count every call a glob names
+    expect:
+      tools:
+        counts: { "mcp__crm__*": 2, "send_*": 1, "nope_*": 0 }
+        calls:
+          - { tool_name: "mcp__crm__*", args: { id: c1 } }
+          - { tool_name: "mcp__crm__*", count: 2 }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2
+              expected: 2
+              message: "mcp__crm__*: 2"
+              name: tools.counts.mcp__crm__*
+              passed: true
+            - actual: 0
+              expected: 0
+              message: "nope_*: 0"
+              name: tools.counts.nope_*
+              passed: true
+            - actual: 1
+              expected: 1
+              message: "send_*: 1"
+              name: tools.counts.send_*
+              passed: true
+            - message: matched 1 of 2 calls
+              name: tools.calls[0](mcp__crm__*)
+              passed: true
+            - actual: 2
+              expected: 2
+              message: "matching calls: 2"
+              name: tools.calls[1](mcp__crm__*)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - mcp__crm__find_contact
+              - mcp__crm__update_contact
+              - send_email
+              - lit*eral
+      status: pass
+      tags: []
+      total: 1
+  - name: approvals status keyed by a glob
+    expect: { approvals: { called: [ "mcp__crm__*" ], status: { "mcp__crm__*": approved } } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - mcp__crm__update_contact
+              expected:
+                - mcp__crm__*
+              message: "all present: mcp__crm__*"
+              name: approvals.called
+              passed: true
+            - actual:
+                - approved
+              expected: approved
+              message: "mcp__crm__*: approved"
+              name: approvals.status.mcp__crm__*
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - mcp__crm__find_contact
+              - mcp__crm__update_contact
+              - send_email
+              - lit*eral
+      status: pass
+      tags: []
+      total: 1

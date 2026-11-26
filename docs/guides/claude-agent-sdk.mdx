@@ -29,13 +29,21 @@ Inside a recording or replaying `trace()`, the adapter points the child at a loc
 ## Test an agent
 
 `script(...).claudeAgentSdk()` / `.claude_agent_sdk()` serves the script over HTTP on 127.0.0.1; spread its `env`
-into the query's options and close it when done. The real Claude Code binary runs, tool calls included.
+into the query's options and close it when done. Everything except the model is real: in this example the Claude
+Code child process reads a file, edits it and runs the repo's tests in a temp workspace.
 
-<include lang="ts" meta='title="main.ts"'>../../examples/ts/claude-agent-sdk/main.ts#agent</include>
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/coding-agent/main.py#agent</include>
 
-<include lang="ts" meta='title="main.ts"'>../../examples/ts/claude-agent-sdk/main.ts#test</include>
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/coding-agent/main.ts#agent</include>
 
-The Python adapter has the same shape: `from viewportai.evals.claude_agent_sdk import query`, then
-`async for message in query(prompt=..., options=options)`. A runnable Python example is not in the repository yet.
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/coding-agent/main.py#workspace</include>
 
-The Claude Code binary is an optional platform dependency of the SDK. Without it, the example says so and exits.
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/coding-agent/main.ts#workspace</include>
+
+<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/coding-agent/main.py#test</include>
+
+<include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/coding-agent/main.ts#test</include>
+
+The test checks the tool sequence, the arguments of the edit and the test command, the round trips and budget, the
+file on disk and the real test output. The Claude Code binary is an optional platform dependency of the SDK; the
+examples need it installed.

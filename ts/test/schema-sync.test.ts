@@ -38,7 +38,8 @@ const invalid: Array<[string, unknown]> = [
   // Duplicates and unreadable files are beyond a JSON Schema.
   ...yamlIn("spec/conformance/load/invalid").filter(
     ([f]) =>
-      !["suite-duplicate-id.yaml", "invariants-duplicate.yaml", "invariants-file-missing.yaml"].some((x) =>
+      // Glob validity (RE2) is beyond a JSON Schema too.
+      !["suite-duplicate-id.yaml", "invariants-duplicate.yaml", "invariants-file-missing.yaml", "glob.yaml"].some((x) =>
         f.endsWith(x),
       ),
   ),

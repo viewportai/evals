@@ -100,6 +100,12 @@ export const MESSAGES = {
   "world.undeclared": "world \"{name}\" is not declared in this case; add it under world:",
   "world.fault": "{faults}; the call was rolled back. Raise WorldError for errors the model should see",
   "world.mismatch": "the recorded world_change at {path} does not apply to the declared initial state; did the seed or the world change after recording?",
+  "baseline.missing": "no baseline: the fixture has no imported trace for this run (viewport-evals import writes one)",
+  "baseline.tools.pass": "same {n} tool calls as the baseline",
+  "baseline.tools.fail": "differs from the baseline: {changes}",
+  "baseline.cost_usd.pass": "{actual} <= {limit} (baseline {baseline} + {allowance})",
+  "baseline.cost_usd.fail": "{actual} exceeds {limit} (baseline {baseline} + {allowance})",
+  "baseline.cost_usd.unknown": "cannot compare cost: the {side} has a model call with no price and no usage.cost_usd",
   "world.state.pass": "end state matches",
   "world.state.fail": "end state: {failures}",
   "world.changed.pass": "changed exactly {paths}",
@@ -108,7 +114,7 @@ export const MESSAGES = {
   "world.only_changed.fail": "{paths} changed outside {allowed}",
   "world.not_changed.pass": "nothing changed under {paths}",
   "world.not_changed.fail": "{paths} changed under {guarded}",
-  "use.not_found": "no assertion plugin named \"{name}\" is registered",
+  "use.not_found": "no assertion plugin named \"{name}\" is registered ({registry})",
   "use.threw": "plugin threw: {message}",
   "use.pass": "passed",
   "use.fail": "failed",
@@ -404,7 +410,43 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
       "$ref": "#/$defs/Suite"
     },
     "else": {
-      "$ref": "#/$defs/Case"
+      "allOf": [
+        {
+          "$ref": "#/$defs/Case"
+        },
+        {
+          "description": "A single case's advance steps need its clock (a suite case may inherit one from defaults).",
+          "if": {
+            "required": [
+              "input"
+            ],
+            "properties": {
+              "input": {
+                "type": "object",
+                "required": [
+                  "script"
+                ],
+                "properties": {
+                  "script": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "advance"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "clock"
+            ]
+          }
+        }
+      ]
     },
     "$defs": {
       "Case": {
@@ -480,9 +522,35 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
             "type": "integer",
             "minimum": 1
           },
+          "clock": {
+            "$ref": "#/$defs/Clock"
+          },
           "allow_empty": {
             "type": "boolean",
             "description": "Allow runs that capture no model call."
+          },
+          "replay": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tools"
+            ],
+            "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools.",
+            "properties": {
+              "tools": {
+                "const": "recorded",
+                "description": "Serve tool results from the fixture's imported trajectory."
+              },
+              "on_miss": {
+                "enum": [
+                  "error",
+                  "world",
+                  "live"
+                ],
+                "default": "error",
+                "description": "A call the recording never made: fail it with evals.replay_tool_miss (error), run the same-named tool of a declared world (world), or run the real tool (live)."
+              }
+            }
           },
           "input": {
             "type": [
@@ -584,6 +652,9 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 "type": "integer",
                 "minimum": 1
               },
+              "clock": {
+                "$ref": "#/$defs/Clock"
+              },
               "allow_empty": {
                 "type": "boolean",
                 "description": "Allow runs that capture no model call."
@@ -679,9 +750,35 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
             "type": "integer",
             "minimum": 1
           },
+          "clock": {
+            "$ref": "#/$defs/Clock"
+          },
           "allow_empty": {
             "type": "boolean",
             "description": "Allow runs that capture no model call."
+          },
+          "replay": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tools"
+            ],
+            "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools.",
+            "properties": {
+              "tools": {
+                "const": "recorded",
+                "description": "Serve tool results from the fixture's imported trajectory."
+              },
+              "on_miss": {
+                "enum": [
+                  "error",
+                  "world",
+                  "live"
+                ],
+                "default": "error",
+                "description": "A call the recording never made: fail it with evals.replay_tool_miss (error), run the same-named tool of a declared world (world), or run the real tool (live)."
+              }
+            }
           },
           "expect": {
             "$ref": "#/$defs/Expect"
@@ -1561,6 +1658,73 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
               }
             },
             "description": "Assertion plugins: a name, or { name: options }."
+          },
+          "when": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/When"
+            },
+            "description": "Expectations that apply only when the run's model matches (the model qualification matrix): the model comes from run --model / models: in config, else the trajectory attribute viewport.evals.model. Assertions are named when[<i>].<name>."
+          },
+          "baseline": {
+            "$ref": "#/$defs/BaselineExpect"
+          }
+        }
+      },
+      "When": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "expect"
+        ],
+        "properties": {
+          "model": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            ],
+            "description": "A model name or glob (claude-haiku-*), or a list of them."
+          },
+          "expect": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/Expect"
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "when"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "world"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "description": "Expectations added for matching models (no error, world or nested when)."
           }
         }
       },
@@ -1570,7 +1734,7 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
         "properties": {
           "prompt": {
             "type": "string",
-            "description": "One user prompt. Mutually exclusive with turns."
+            "description": "One user prompt. Mutually exclusive with turns and script."
           },
           "turns": {
             "type": "array",
@@ -1578,7 +1742,15 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
             "items": {
               "type": "string"
             },
-            "description": "Scripted user turns; the agent runs once per turn."
+            "description": "Scripted user turns; the agent runs once per turn. Mutually exclusive with prompt and script."
+          },
+          "script": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/ScriptStep"
+            },
+            "description": "Episodes in order: a user message, an approval decision or an external event runs the agent once; advance moves the case clock. Mutually exclusive with prompt and turns."
           },
           "messages": {
             "type": "array",
@@ -1610,10 +1782,110 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           }
         },
         "not": {
-          "required": [
-            "prompt",
-            "turns"
+          "anyOf": [
+            {
+              "required": [
+                "prompt",
+                "turns"
+              ]
+            },
+            {
+              "required": [
+                "prompt",
+                "script"
+              ]
+            },
+            {
+              "required": [
+                "turns",
+                "script"
+              ]
+            }
           ]
+        }
+      },
+      "ScriptStep": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "description": "One episode: exactly one of user, approval, event or advance.",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "A user message; the agent runs with it as the prompt."
+          },
+          "approval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status"
+            ],
+            "description": "A human's decision arrives; the agent runs with it as CaseInput.event ({type: approval, ...}).",
+            "properties": {
+              "status": {
+                "enum": [
+                  "approved",
+                  "denied",
+                  "expired",
+                  "cancelled"
+                ]
+              },
+              "approval_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tool_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "by": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          "event": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "description": "An external typed event (a webhook, a payment); the agent runs with it as CaseInput.event."
+          },
+          "advance": {
+            "type": "string",
+            "pattern": "^[0-9]+(ms|s|m|h|d)$",
+            "description": "Move the case clock forward, waking due timers in order (needs clock). The agent is not called."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Clock": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start"
+        ],
+        "description": "Run on simulated time: each run gets its own clock, starting at start. Inside an episode time stands still; input.script advance steps move it, waking due timers. timeout_ms stays on wall time.",
+        "properties": {
+          "start": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,3})?)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+            "description": "ISO 8601 instant the run starts at, such as 2026-11-25T09:00:00Z."
+          },
+          "max_simulated": {
+            "type": "string",
+            "pattern": "^[0-9]+(ms|s|m|h|d)$",
+            "description": "Most simulated time a run may pass (default 30d); evals.simulated_time_exceeded past it."
+          }
         }
       },
       "ToolCallExpect": {
@@ -1787,6 +2059,45 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 "description": "A world path in core's JSONPath subset, e.g. $.refunds['R-1001']; no negative indexes."
               },
               "description": "Nothing changed at, under or above these path patterns. Unions across suite defaults."
+            }
+          }
+        }
+      },
+      "BaselineExpect": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "Compare the run with its baseline, the fixture's imported trajectory (DESIGN 20.3): a TrajectoryDiff.",
+        "properties": {
+          "tools": {
+            "const": "same",
+            "description": "The tool sequence and every call's arguments equal the baseline's."
+          },
+          "output": {
+            "$ref": "https://getviewport.com/schemas/matcher/v1.json",
+            "description": "A Matcher over this run's output, reported next to the baseline's output (a judge to check the meaning still holds)."
+          },
+          "cost_usd": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "max_increase"
+            ],
+            "properties": {
+              "max_increase": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "US dollars."
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?%$",
+                    "description": "A percentage of the baseline's cost, like \"20%\"."
+                  }
+                ]
+              }
             }
           }
         }
@@ -1995,6 +2306,10 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
       "description": {
         "type": "string"
       },
+      "model": {
+        "type": "string",
+        "description": "The model this verdict qualifies (run --model / models: in config); one verdict per case and model."
+      },
       "tags": {
         "type": "array",
         "items": {
@@ -2050,6 +2365,33 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
       },
       "reason": {
         "type": "string"
+      },
+      "flake": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "passes",
+          "reruns"
+        ],
+        "description": "run --repeat N: a failed case re-run N times. flaky when any re-run passed (a real but unstable failure), regressed when none did.",
+        "properties": {
+          "status": {
+            "enum": [
+              "flaky",
+              "regressed"
+            ]
+          },
+          "passes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Re-runs that passed."
+          },
+          "reruns": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
       },
       "runs": {
         "type": "array",
@@ -2213,6 +2555,67 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
         "type": "array",
         "items": {
           "$ref": "https://getviewport.com/schemas/evals/verdict/v1.json"
+        }
+      },
+      "models": {
+        "type": "array",
+        "description": "The model qualification matrix, one row per model in run order: verdict counts, pass rate, total cost and mean run latency.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "counts",
+            "pass_rate",
+            "cost_usd",
+            "latency_ms"
+          ],
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "counts": {
+              "$ref": "#/properties/counts"
+            },
+            "pass_rate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "pass / (pass + fail + error), 4 decimals; null when none ran."
+            },
+            "cost_usd": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Summed over every run; null when a run could not be priced."
+            },
+            "latency_ms": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Mean over every run; null when none ran."
+            }
+          }
+        }
+      },
+      "flakes": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "flaky",
+          "regressed"
+        ],
+        "description": "run --repeat N: failed cases classified. ok ignores flaky failures and fails on regressed ones.",
+        "properties": {
+          "flaky": {
+            "type": "integer"
+          },
+          "regressed": {
+            "type": "integer"
+          }
         }
       },
       "duration_ms": {
@@ -2975,7 +3378,7 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
         "properties": {
           "source": {
             "type": "string",
-            "description": "fixture, report, imported, or a path relative to this file."
+            "description": "Where the baseline came from: imported:<vendor>:<trace id> for an imported trace, else a fixture or file path relative to where the diff ran, or fixture, report, imported."
           },
           "trajectory": {
             "type": "string",
@@ -3012,6 +3415,9 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
               "type": "integer",
               "minimum": 0,
               "description": "This attempt's tool_call event; absent for removed."
+            },
+            "baseline_args": {
+              "description": "same, changed and removed: the baseline call's arguments (null when it had none), so a viewer shows them without the baseline trajectory."
             },
             "args": {
               "type": "array",

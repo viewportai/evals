@@ -1,0 +1,37 @@
+---
+title: DBOS
+description: Test DBOS durable workflows on a simulated clock in Python. A 24-hour durable sleep runs in milliseconds, and its events land in the trajectory.
+---
+
+**Status:** verified with DBOS 3.7 in Python, on DBOS's default SQLite system database, offline. There is no
+TypeScript DBOS bridge in 0.1.
+
+DBOS workflows sleep durably: `DBOS.sleep_async(24 * 3600)` stores its wake-up time and waits. Under
+`trace(clock=clock, patch="timers")` both halves follow the [simulated clock](../concepts/simulated-time): the
+wake-up time is read through `time.time()` (patched by `time-machine`, the `viewport-evals[clock]` extra) and the
+wait runs on the event loop's patched time. A day passes in milliseconds, and the step that runs after it carries
+the simulated timestamp.
+
+<include lang="python" meta='title="main.py"'>../../examples/python/dbos/main.py#workflow</include>
+
+<include lang="python" meta='title="main.py"'>../../examples/python/dbos/main.py#sleep</include>
+
+The sync `DBOS.sleep` works too: with `patch="timers"`, `time.sleep` called from a worker thread waits on the
+simulated clock, so a sync workflow run with `asyncio.to_thread` follows it. On the event loop's own thread
+`time.sleep` stays real.
+
+## Workflows across episodes
+
+In a [multi-episode case](../concepts/simulated-time#multi-episode-cases), an agent can start a workflow in one
+episode and the case sees it finish in a later one. Within an episode simulated time stands still, so a durable
+sleep started there completes on the next `advance` step (or `clock.idle()` in code), not inside the episode that
+started it.
+
+<include lang="python" meta='title="main.py"'>../../examples/python/dbos/main.py#episodes</include>
+
+**Start workflows with `DBOS.start_workflow_async`.** The sync `DBOS.start_workflow` runs the workflow on DBOS's
+thread pool, which does not inherit the trace's context: its sleeps run in real time and its events are not
+captured.
+
+Record events from your steps with Viewport Core's `span` or `emit`, or call tools that record themselves (core
+`tool`, world tools, framework adapters), so the trajectory holds what the workflow did.

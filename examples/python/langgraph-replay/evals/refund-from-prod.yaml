@@ -1,0 +1,19 @@
+# Imported from langfuse-export.json (trace 6f1c2a9e-4b7d-4e21-9a0c-3d5e8f7a1b42) by viewport-evals import.
+# Review it, run `viewport-evals run --accept` to fill the ~ placeholders, then commit the case and fixture.
+id: "refund-from-prod"
+description: "Imported langfuse trace 6f1c2a9e-4b7d-4e21-9a0c-3d5e8f7a1b42."
+tags: ["imported", "golden"]
+input: "Order LT-4810 came with a cracked kettle. Can you refund it?"
+replay:
+  tools: recorded
+expect:
+  tools:
+    exactly: [lookup_order, issue_refund]
+  model_calls: 3
+  budget:
+    tokens: 5541
+    cost_usd: 0.0093
+  baseline:
+    tools: same
+    cost_usd:
+      max_increase: "20%"

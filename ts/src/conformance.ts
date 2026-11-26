@@ -10,6 +10,7 @@ import {
   type Event,
   emit,
   type Judge,
+  parseDuration,
   type SpecIssue,
   stableJson,
   systemClock,
@@ -18,8 +19,10 @@ import {
 import { loadYaml } from "@viewportai/core/yaml";
 import { CaseLoadError, parseCaseFile } from "./case/load.js";
 import type { Case, Expect } from "./case/types.js";
+import { currentSimulatedClock } from "./clock/index.js";
 import { type Agent, resolveConfig } from "./config.js";
-import type { AssertionPlugin } from "./expect/evaluate.js";
+import { type DiffVector, runDiffVector } from "./diff/conformance.js";
+import { type AssertionPlugin, PLUGIN_REGISTRY } from "./expect/evaluate.js";
 import {
   caseHash,
   type Fixture,
@@ -29,6 +32,7 @@ import {
   memoryFixtureStore,
   parseFixture,
 } from "./fixture.js";
+import { type ImportVector, runImportVector } from "./import/conformance.js";
 import { fakeJudge } from "./judge/index.js";
 import { type Mode, runCase, type Verdict } from "./run/runner.js";
 import { CONFORMANCE_WORLDS, runWorldVector, type WorldVector } from "./world/conformance.js";
@@ -102,7 +106,29 @@ interface ScriptStep {
   output?: unknown;
   events?: Event[];
   crash?: { type: string; message: string };
+  /** Await this much simulated time (a patched setTimeout) before the events. */
+  wait?: string;
+  /** Background work: emit `events` after `after` of simulated time. */
+  later?: { after: string; events?: Event[] };
 }
+
+/** On a case clock, a scripted event without `started_at` gets the simulated now. */
+const stamped = (e: Event): Event => {
+  const clock = currentSimulatedClock();
+  return clock === undefined || e.started_at !== undefined ? e : { ...e, started_at: clock.iso() };
+};
+
+const TIMELINE_KEYS = [
+  "type",
+  "tool_name",
+  "episode_id",
+  "turn",
+  "started_at",
+  "wait_id",
+  "wait_for",
+  "until",
+  "waited_ms",
+] as const;
 
 interface CachedJudgment extends Judgment {
   rubric: string;
@@ -119,6 +145,8 @@ interface RunnerVector {
   fixture?: Partial<Fixture> & { hash_from_case?: boolean; cached_judgments?: CachedJudgment[] };
   agent?: ScriptStep[];
   judge?: JudgeScript;
+  /** Add `inputs` (per agent call) and `timeline` (per run) to the output. */
+  trace?: boolean;
   expected?: unknown;
 }
 
@@ -126,10 +154,22 @@ async function runRunnerVector(v: RunnerVector): Promise<unknown> {
   const c = validated(v.case, "v");
   const steps = [...(v.agent ?? [])];
   let calls = 0;
+  const inputs: unknown[] = [];
   const agent: Agent = async (input) => {
     calls++;
+    inputs.push({ episode: input.episode, turn: input.turn, prompt: input.prompt, event: input.event });
     const step = steps.shift();
     if (!step) throw Object.assign(new Error("script exhausted"), { name: "ScriptExhausted" });
+    if (step.later) {
+      const later = step.later;
+      setTimeout(() => {
+        for (const e of later.events ?? []) emit(stamped(e));
+      }, parseDuration(later.after));
+    }
+    if (step.wait !== undefined) {
+      const ms = parseDuration(step.wait);
+      await new Promise<void>((r) => setTimeout(r, ms));
+    }
     for (const c of step.calls ?? []) {
       try {
         await input.worlds[c.world]?.tool(c.tool).execute(c.args ?? {});
@@ -137,7 +177,7 @@ async function runRunnerVector(v: RunnerVector): Promise<unknown> {
         // A framework hands tool errors to the model; the script swallows them the same way.
       }
     }
-    for (const e of step.events ?? []) emit(e);
+    for (const e of step.events ?? []) emit(stamped(e));
     if (step.crash) throw Object.assign(new Error(step.crash.message), { name: step.crash.type });
     return step.output;
   };
@@ -172,6 +212,17 @@ async function runRunnerVector(v: RunnerVector): Promise<unknown> {
   const after = store.files.get(FIXTURE_PATH);
   const out: Record<string, unknown> = { verdict: normalizeVerdict(verdict), calls, fixture_written: after !== before };
   if (after !== before && after !== undefined) out.fixture = fixtureView(after);
+  if (v.trace) {
+    out.inputs = inputs;
+    out.timeline = verdict.runs.map((r) =>
+      (r.trajectory?.events ?? []).map((ev) => {
+        const e = ev as unknown as Record<string, unknown>;
+        const view: Record<string, unknown> = {};
+        for (const k of TIMELINE_KEYS) if (e[k] !== undefined) view[k] = e[k];
+        return view;
+      }),
+    );
+  }
   return out;
 }
 
@@ -184,6 +235,8 @@ function fixtureView(f: Fixture): Record<string, unknown> {
       output: r.trajectory.output ?? null,
       events: r.trajectory.events.map((e) => e.type),
       error: r.trajectory.error ?? null,
+      ...(r.source !== undefined ? { source: r.source } : {}),
+      ...(r.baseline !== undefined ? { baseline: r.baseline.events.map((e) => e.type) } : {}),
     })),
   };
   if (f.judgments) out.judgments = f.judgments;
@@ -237,18 +290,33 @@ async function jsonFiles(dir: string): Promise<string[]> {
 
 /** Run every vector under `root` (spec/conformance) and return outputs in a stable order. */
 export async function runConformance(root: string): Promise<VectorOutput[]> {
+  const registry = PLUGIN_REGISTRY.label;
+  PLUGIN_REGISTRY.label = "conformance: plugins come from the harness"; // the same evals.plugin_not_found text in both
+  try {
+    return await runAll(root);
+  } finally {
+    PLUGIN_REGISTRY.label = registry;
+  }
+}
+
+async function runAll(root: string): Promise<VectorOutput[]> {
   const out: VectorOutput[] = [];
-  for (const kind of ["verdicts", "runner", "worlds"] as const) {
+  for (const kind of ["verdicts", "runner", "worlds", "diff", "import"] as const) {
     for (const path of await yamlFiles(join(root, kind)).catch(() => [])) {
       const rel = relative(root, path).split("\\").join("/");
       const file = loadYaml(await readFile(path, "utf8"), { file: rel }).value as Record<string, unknown>;
-      for (const v of (file.vectors as Array<VerdictVector & RunnerVector & WorldVector>) ?? []) {
+      for (const v of (file.vectors as Array<VerdictVector & RunnerVector & WorldVector & DiffVector & ImportVector>) ??
+        []) {
         const output =
           kind === "verdicts"
             ? await runVerdictVector(file, v)
             : kind === "runner"
               ? await runRunnerVector(v)
-              : await runWorldVector(v);
+              : kind === "diff"
+                ? runDiffVector(v)
+                : kind === "import"
+                  ? await runImportVector(path, v)
+                  : await runWorldVector(v);
         out.push({ id: `${rel}#${v.name}`, output, ...(v.expected !== undefined ? { expected: v.expected } : {}) });
       }
     }

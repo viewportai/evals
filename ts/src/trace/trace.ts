@@ -24,7 +24,7 @@ import {
 import { type ClockPatch, isSimulatedClock, runOnClock, toolBusySink } from "../clock/index.js";
 import type { ReplayOptions } from "../config.js";
 import { FixtureError, ViewportEvalsError } from "../errors.js";
-import type { EvalContext } from "../expect/evaluate.js";
+import type { AssertionPlugin, EvalContext } from "../expect/evaluate.js";
 import { FIXTURE_SCHEMA_URL, type Fixture, type FixtureStore, fileFixtureStore } from "../fixture.js";
 import { VERSION } from "../generated/spec.js";
 import { msg } from "../messages.js";
@@ -50,6 +50,8 @@ export interface TraceOptions {
   pricing?: Record<string, ModelPrice>;
   /** Judge for `judge` matchers in `meets`. */
   judge?: EvalContext["judge"];
+  /** Assertion plugins for `use:` in `meets` (the same shape as config `assertions`). */
+  assertions?: Readonly<Record<string, AssertionPlugin>>;
   replay?: ReplayOptions;
   /** Allow `called()` on a trace that captured nothing. */
   allowEmpty?: boolean;
@@ -173,6 +175,7 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
     {
       prices: mergePrices(options.pricing),
       ...(options.judge ? { judge: options.judge } : {}),
+      ...(options.assertions ? { assertions: options.assertions } : {}),
       ...(options.allowEmpty ? { allowEmpty: true } : {}),
     },
     traced.result as Awaited<T>,

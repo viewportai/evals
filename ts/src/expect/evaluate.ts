@@ -29,6 +29,7 @@ import type {
   ToolCallExpect,
   ToolsExpect,
 } from "../case/types.js";
+import { ViewportEvalsError } from "../errors.js";
 import { assertInvariants } from "../invariants/evaluate.js";
 import type { Invariant } from "../invariants/types.js";
 import { errorText, failures, msg, usd } from "../messages.js";
@@ -52,7 +53,7 @@ import {
 import { isPlainObject, joinPath } from "../util.js";
 import { assertWorlds } from "../world/expect.js";
 import { type AssertionResult, result, sortedEntries } from "./result.js";
-import { assertSequence } from "./sequence.js";
+import { assertSequence, nameMatches } from "./sequence.js";
 
 export type { AssertionResult } from "./result.js";
 
@@ -80,6 +81,8 @@ export interface EvalContext {
    * world reports faults and `expect.world` rebuilds end states from the recorded `world_change` events.
    */
   worlds?: Readonly<Record<string, unknown>>;
+  /** The model this run qualifies (`run --model`, `models:`); `when` blocks match it. */
+  model?: string;
 }
 
 // ---------------------------------------------------------------- matcher compilation (memoized per spec object)
@@ -193,7 +196,7 @@ async function assertCall(m: ToolCallExpect, i: number, t: Trajectory, ctx: Eval
     .filter(
       ([e, idx]) =>
         e.type === "tool_call" &&
-        (e as ToolCallEvent).tool_name === m.tool_name &&
+        nameMatches(m.tool_name, String((e as ToolCallEvent).tool_name ?? "")) &&
         (scope === undefined || scope.has(idx)),
     )
     .map(([e]) => e as ToolCallEvent);
@@ -348,7 +351,7 @@ function assertApprovals(spec: ApprovalsExpect, t: Trajectory): AssertionResult[
   );
   for (const [tool, want] of sortedEntries(spec.status ?? {})) {
     const name = `approvals.status.${tool}`;
-    const statuses = requests.filter((r) => r.tool_name === tool).map((r) => r.status);
+    const statuses = requests.filter((r) => nameMatches(tool, r.tool_name)).map((r) => r.status);
     if (!statuses.length) {
       out.push(result(name, false, msg("approvals.status.none", { tool }), want));
       continue;
@@ -392,7 +395,7 @@ function gatedStatuses(events: readonly ApprovalEvent[], tool: string): string[]
   const out: string[] = [];
   const at = new Map<string, number>();
   for (const e of events) {
-    if (e.tool_name !== tool) continue;
+    if (!nameMatches(tool, String(e.tool_name ?? ""))) continue;
     const id = typeof e.approval_id === "string" ? e.approval_id : undefined;
     const prev = id === undefined ? undefined : at.get(id);
     if (prev !== undefined) out[prev] = approvalStatus(e);
@@ -427,7 +430,7 @@ function assertGated(spec: GatedExpect, t: Trajectory): AssertionResult[] {
         "decision",
         tool,
         want,
-        gated.filter((a) => a.tool_name === tool).map((a) => a.decision),
+        gated.filter((a) => nameMatches(tool, String(a.tool_name ?? ""))).map((a) => a.decision),
       ),
     );
   }
@@ -449,6 +452,12 @@ const TRAJECTORY_GROUPS = [
   "events",
   "invariants",
 ] as const;
+
+/**
+ * Where a missing `use:` plugin should be registered, named in `evals.plugin_not_found` (YAML cases are shared between
+ * languages, so the error says which one looked). The conformance harness swaps in a neutral label.
+ */
+export const PLUGIN_REGISTRY = { label: "TypeScript: add it to assertions in viewport.config.ts" };
 
 /** True when `expect` asserts on captured events (not only on output, error or plugins). */
 export const readsTrajectory = (expect: Expect | undefined): boolean =>
@@ -604,8 +613,10 @@ export async function evaluate(
     const name = `use:${pluginName}`;
     const plugin = ctx.plugins?.[pluginName];
     if (!plugin) {
-      out.push(result(name, false, msg("use.not_found", { name: pluginName })));
-      continue;
+      throw new ViewportEvalsError(
+        "evals.plugin_not_found",
+        msg("use.not_found", { name: pluginName, registry: PLUGIN_REGISTRY.label }),
+      );
     }
     try {
       const args: PluginArgs = { trajectory: t, options };
@@ -619,5 +630,22 @@ export async function evaluate(
       out.push(result(name, false, msg("use.threw", { message: err instanceof Error ? err.message : String(err) })));
     }
   }
+
+  const model = runModel(t, ctx);
+  for (const [i, w] of (e.when ?? []).entries()) {
+    const patterns = typeof w.model === "string" ? [w.model] : w.model;
+    if (model === undefined || !patterns.some((p) => nameMatches(p, model))) continue;
+    for (const r of await evaluate(w.expect, t, ctx)) out.push({ ...r, name: `when[${i}].${r.name}` });
+  }
   return out;
+}
+
+/** The trajectory attribute that names the model a run was qualified on (`run --model`, `models:`). */
+export const MODEL_ATTRIBUTE = "viewport.evals.model";
+
+/** The run's model for `when`: the context's (the runner's matrix), else the trajectory attribute. */
+export function runModel(t: Trajectory, ctx: EvalContext): string | undefined {
+  if (ctx.model !== undefined) return ctx.model;
+  const v = (t.attributes as Record<string, unknown> | undefined)?.[MODEL_ATTRIBUTE];
+  return typeof v === "string" ? v : undefined;
 }

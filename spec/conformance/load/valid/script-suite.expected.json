@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "clock": {
+        "start": "2026-11-25T09:00:00Z"
+      },
+      "expect": {
+        "tools": [
+          "send_quote",
+          "send_reminder"
+        ]
+      },
+      "id": "inquiry-to-reminder",
+      "input": {
+        "messages": [
+          {
+            "content": "You book detailing jobs.",
+            "role": "system"
+          }
+        ],
+        "script": [
+          {
+            "user": "Can you do a full detail Saturday?"
+          },
+          {
+            "approval": {
+              "approval_id": "ap_1",
+              "by": "owner",
+              "reason": "fine",
+              "status": "approved",
+              "tool_name": "send_quote"
+            }
+          },
+          {
+            "event": {
+              "amount_cents": 15000,
+              "booking": "B-1",
+              "type": "payment.succeeded"
+            }
+          },
+          {
+            "advance": "24h"
+          }
+        ]
+      }
+    },
+    {
+      "clock": {
+        "max_simulated": "2d",
+        "start": "2026-12-01T08:30:00+01:00"
+      },
+      "id": "own-clock",
+      "input": "hello"
+    }
+  ]
+}

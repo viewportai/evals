@@ -17,11 +17,12 @@ maps an OTLP JSON export (``{"resourceSpans": [...]}``) to trajectories, one per
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from viewportai.core import TRAJECTORY_SCHEMA_URL, iso_timestamp
+from viewportai.core import TRAJECTORY_SCHEMA_URL, iso_timestamp, round_ms
 
 from ._capture import Json, arr, emit_captured, obj, parse_args, usage_of
 
@@ -38,6 +39,7 @@ __all__ = [
     "otlp_spans",
     "span_processor",
     "span_to_event",
+    "trajectories_from_spans",
 ]
 
 DEFAULT_ATTRIBUTE_MAP: Mapping[str, tuple[str, ...]] = {
@@ -75,6 +77,7 @@ DEFAULT_ATTRIBUTE_MAP: Mapping[str, tuple[str, ...]] = {
     "tool_result": ("gen_ai.tool.call.result", "ai.toolCall.result", "output.value"),
     "agent_name": ("gen_ai.agent.name", "agent.name"),
     "error_type": ("error.type",),
+    "cost_usd": ("viewport.usage.cost_usd",),
 }
 """Attribute keys tried in order for each field."""
 
@@ -145,7 +148,7 @@ def span_to_event(s: SpanRecord, attributes: Mapping[str, Sequence[str]] | None 
     base: Json = {
         "id": s.span_id,
         "started_at": iso_timestamp(s.start_ms),
-        "latency_ms": max(0, round((s.end_ms - s.start_ms) * 1000) / 1000),
+        "latency_ms": max(0, round_ms(s.end_ms - s.start_ms)),
     }
     if kind == "model_call":
         reasons: Any = _first(a, m["finish_reasons"])
@@ -165,6 +168,7 @@ def span_to_event(s: SpanRecord, attributes: Mapping[str, Sequence[str]] | None 
                 cache_read=_first(a, m["cache_read_tokens"]),
                 cache_write=_first(a, m["cache_write_tokens"]),
                 reasoning=_first(a, m["reasoning_tokens"]),
+                cost_usd=_first(a, m["cost_usd"]),
             ),
             "error": error,
         }
@@ -182,7 +186,7 @@ def span_to_event(s: SpanRecord, attributes: Mapping[str, Sequence[str]] | None 
             e["result"] = parse_args(_first(a, m["tool_result"]))
     else:
         e = {"type": "agent", **base, "name": _str(_first(a, m["agent_name"])) or s.name, "error": error}
-    return {k: v for k, v in e.items() if v is not None or k == "result"}
+    return {k: v for k, v in e.items() if v is not None}
 
 
 # ---------------------------------------------------------------- live: a SpanProcessor
@@ -313,18 +317,20 @@ def otlp_spans(doc: object) -> list[SpanRecord]:
     return out
 
 
-def import_otlp(doc: object, *, attributes: Mapping[str, Sequence[str]] | None = None) -> list[dict[str, Any]]:
-    """OTLP JSON GenAI spans to trajectories, one per trace id (first-seen order), events in completion order, each
-    parented to its nearest ancestor span that is also an event."""
-    spans = otlp_spans(doc)
+def trajectories_from_spans(
+    spans: Sequence[SpanRecord], *, attributes: Mapping[str, Sequence[str]] | None = None
+) -> list[tuple[str, dict[str, Any]]]:
+    """Spans to ``(trace id, trajectory)`` pairs, one per trace id (first-seen order), events in completion order
+    (stable for ties), each parented to its nearest ancestor span that is also an event. Shared by the OTLP importer
+    and the Langfuse, LangSmith and Braintrust importers, which map their records to spans first."""
     by_id = {s.span_id: s for s in spans}
     by_trace: dict[str, list[tuple[SpanRecord, Json]]] = {}
     for s in spans:
         e = span_to_event(s, attributes)
         if e is not None:
             by_trace.setdefault(s.trace_id, []).append((s, e))
-    out: list[dict[str, Any]] = []
-    for items in by_trace.values():
+    out: list[tuple[str, dict[str, Any]]] = []
+    for trace_id, items in by_trace.items():
         emitted = {s.span_id for s, _ in items}
         events: list[Json] = []
         for s, e in sorted(items, key=lambda x: x[0].end_ms):
@@ -336,11 +342,20 @@ def import_otlp(doc: object, *, attributes: Mapping[str, Sequence[str]] | None =
         start = min(s.start_ms for s, _ in items)
         end = max(s.end_ms for s, _ in items)
         out.append(
-            {
-                "$schema": TRAJECTORY_SCHEMA_URL,
-                "started_at": iso_timestamp(start),
-                "latency_ms": round(end - start),
-                "events": events,
-            }
+            (
+                trace_id,
+                {
+                    "$schema": TRAJECTORY_SCHEMA_URL,
+                    "started_at": iso_timestamp(start),
+                    "latency_ms": math.floor(end - start + 0.5),
+                    "events": events,
+                },
+            )
         )
     return out
+
+
+def import_otlp(doc: object, *, attributes: Mapping[str, Sequence[str]] | None = None) -> list[dict[str, Any]]:
+    """OTLP JSON GenAI spans to trajectories, one per trace id (first-seen order), events in completion order, each
+    parented to its nearest ancestor span that is also an event."""
+    return [t for _, t in trajectories_from_spans(otlp_spans(doc), attributes=attributes)]

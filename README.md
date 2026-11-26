@@ -1,8 +1,10 @@
 # Viewport Evals
 
-**Tests for agents that act.** Viewport Evals checks what your agent did, not only what it said: which tools it
-called, in what order, with which arguments, how many model round trips it took, what it cost, whether it asked for
-approval, and whether the final answer holds up. Write the test in code with `trace()` or as a YAML case. The first
+**Tests for agents that act.** Record the model calls, fake the world, fast-forward the clock, and assert what the
+agent did to it, offline in pytest and vitest, in front of every PR merge. Viewport Evals checks what your agent did,
+not only what it said: which tools it called, in what order, with which arguments, how many model round trips it
+took, what it cost, whether it asked for approval before acting, what it changed in the systems it touched, and
+whether the final answer holds up. Write the test in code with `trace()` or as a YAML case. The first
 local run records the model calls; every run after, and every CI run, replays them, so your agent code runs for real
 while the model does not. Tests run offline in pytest and vitest, with no API keys, in front of every PR merge. It
 works alongside observability platforms such as Langfuse, Braintrust, LangSmith and Phoenix: they show you
@@ -185,11 +187,30 @@ See [modes and fixtures](docs/concepts/modes-and-fixtures.mdx).
 ## What you can assert
 
 `tools` (called, not_called, in_order, exactly, unordered, only, first, last, counts, per-call `args` and `result`
-matchers, `no_errors`), `model_calls`, `budget` (tokens, input and output tokens, cost in USD, latency), `output`,
-`error`, `approvals`, `skills`, `agents` with expectations `within` one agent, `handoffs`, any `events`, and your own
-assertion plugins under `use`. Matchers include `lte`, `regex`, `contains`, `jsonpath`, `json_schema`, `len`,
-`any_of`, `not` and `judge` for LLM-graded output. Repeated runs pass on a threshold (`runs: 5`,
-`pass_threshold: 0.8`). Every key is in the [case schema reference](docs/reference/case-schema.mdx).
+matchers, `no_errors`, glob names such as `mcp__crm__*`), `model_calls`, `budget` (tokens, input and output tokens,
+cost in USD, latency), `output`, `error`, `approvals` and `gated` actions, `skills`, `agents` with expectations
+`within` one agent, `handoffs`, any `events`, and your own assertion plugins under `use`. Matchers include `lte`,
+`regex`, `contains`, `jsonpath`, `json_schema`, `len`, `any_of`, `not` and `judge` for LLM-graded output. Repeated
+runs pass on a threshold (`runs: 5`, `pass_threshold: 0.8`). Every key is in the
+[case schema reference](docs/reference/case-schema.mdx).
+
+Beyond single runs:
+
+- **Invariants** (`expect.invariants`): rules over the whole run, such as "approval before any send" or "one charge
+  per booking", in the same `invariant/v1` file Viewport HITL enforces at runtime. [Docs](docs/concepts/invariants.mdx)
+- **Worlds** (`world:`, `expect.world`): simulated systems your agent's tools act on, with end-state assertions, and
+  crm, calendar, payments and inbox packs. [Docs](docs/concepts/worlds.mdx)
+- **Simulated time** (`simulated_clock`, `clock:`, multi-episode `input.script`): a week of reminders and webhooks in
+  milliseconds, including DBOS durable workflows in Python. [Docs](docs/concepts/simulated-time.mdx)
+- **Simulated users**: a turn producer writes each next user message from the conversation; an openevals bridge
+  for LLM personas. [Docs](docs/concepts/simulated-users.mdx)
+- **Trace-to-test**: `viewport-evals import langfuse:<id>` (also LangSmith, Braintrust and files) turns a production
+  trace into a case, `replay: { tools: recorded }` serves its tool responses, and `expect.baseline` and
+  `viewport-evals diff` assert the behavior change. [Docs](docs/concepts/production-replay.mdx)
+- **Model matrix and flakes**: `run --model a,b` qualifies a cheaper model side by side, with `expect.when` per
+  model; `run --repeat N` separates flaky failures from regressions. [Docs](docs/concepts/model-matrix.mdx)
+- **Score exporters** to Langfuse, Braintrust, LangSmith, Phoenix and OpenTelemetry (`--reporter langfuse`), and a
+  results directory served by `viewport-evals ui`. [Docs](docs/guides/exporters.mdx)
 
 ## Adapters
 
@@ -211,16 +232,11 @@ adapters install themselves on the first `trace()`; the others take one line.
 Scripted model fakes (`script(...)`) ship for the same stacks, so tests of your own agent need no keys. See the
 [guides](docs/guides/langgraph.mdx).
 
-## In development
+## Not in 0.1
 
-Designed, not built. Nothing below ships in 0.1:
-
-- Invariants over time (`expect.invariants`): the same `invariant/v1` document Viewport HITL enforces at runtime.
-- World fakes: stateful fakes for the systems your agent acts on, with end-state assertions.
-- A simulated clock for long-running and durable agent runs.
-- Trace-to-test: turn Langfuse, LangSmith and Braintrust traces into cases.
-- Score exporters to observability platforms.
-- A results viewer.
+- The interactive results viewer app (`viewport-evals ui` serves the results directory and a run list today).
+- A Temporal time-skipping bridge (DBOS is supported in Python).
+- Pydantic AI and Mastra adapters.
 
 ## Documentation
 
@@ -228,10 +244,14 @@ Designed, not built. Nothing below ships in 0.1:
 - Concepts: [trajectories and traces](docs/concepts/trajectories-and-traces.mdx),
   [cases and expectations](docs/concepts/cases-and-expectations.mdx),
   [modes and fixtures](docs/concepts/modes-and-fixtures.mdx), [matchers](docs/concepts/matchers.mdx),
-  [judges and plugins](docs/concepts/judges-and-plugins.mdx), [conformance](docs/concepts/conformance.mdx)
+  [judges and plugins](docs/concepts/judges-and-plugins.mdx), [invariants](docs/concepts/invariants.mdx),
+  [worlds](docs/concepts/worlds.mdx), [simulated time](docs/concepts/simulated-time.mdx),
+  [simulated users](docs/concepts/simulated-users.mdx), [production replay](docs/concepts/production-replay.mdx),
+  [model matrix and flakes](docs/concepts/model-matrix.mdx),
+  [results and the viewer](docs/concepts/results-and-viewer.mdx), [conformance](docs/concepts/conformance.mdx)
 - Guides: [LangGraph](docs/guides/langgraph.mdx), [OpenAI Agents SDK](docs/guides/openai-agents.mdx),
-  [AI SDK](docs/guides/ai-sdk.mdx), [Claude Agent SDK](docs/guides/claude-agent-sdk.mdx),
-  [Pydantic AI](docs/guides/pydantic-ai.mdx), [CI](docs/guides/ci.mdx)
+  [AI SDK](docs/guides/ai-sdk.mdx), [Claude Agent SDK](docs/guides/claude-agent-sdk.mdx), [DBOS](docs/guides/dbos.mdx),
+  [Pydantic AI](docs/guides/pydantic-ai.mdx), [CI](docs/guides/ci.mdx), [score exporters](docs/guides/exporters.mdx)
 - Reference: [CLI](docs/reference/cli.mdx), [API](docs/reference/api.mdx),
   [case schema](docs/reference/case-schema.mdx), [errors](docs/reference/errors.mdx),
   [reporters](docs/reference/reporters.mdx)

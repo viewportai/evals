@@ -1,0 +1,91 @@
+{
+  "issues": [
+    {
+      "code": "pattern",
+      "column": 17,
+      "line": 3,
+      "message": "expected an ISO 8601 instant like 2026-11-25T09:00:00Z",
+      "path": "clock.start"
+    },
+    {
+      "code": "duration_invalid",
+      "column": 56,
+      "line": 3,
+      "message": "expected a duration like 500ms, 30s, 5m, 4h or 7d, got \"3 weeks\"",
+      "path": "clock.max_simulated"
+    },
+    {
+      "code": "unknown_key",
+      "column": 65,
+      "line": 3,
+      "message": "unknown key",
+      "path": "clock.at",
+      "suggestion": "start"
+    },
+    {
+      "code": "exclusive",
+      "column": 5,
+      "line": 7,
+      "message": "turns and script cannot be used together",
+      "path": "input.script"
+    },
+    {
+      "code": "min_properties",
+      "column": 7,
+      "line": 7,
+      "message": "expected one of user, approval, event or advance",
+      "path": "input.script[0]"
+    },
+    {
+      "code": "exclusive",
+      "column": 28,
+      "line": 8,
+      "message": "user and advance cannot be used together",
+      "path": "input.script[1].advance"
+    },
+    {
+      "code": "required",
+      "column": 17,
+      "line": 9,
+      "message": "missing required key \"status\"",
+      "path": "input.script[2].approval.status"
+    },
+    {
+      "code": "unknown_key",
+      "column": 19,
+      "line": 9,
+      "message": "unknown key",
+      "path": "input.script[2].approval.decision",
+      "suggestion": "status"
+    },
+    {
+      "code": "required",
+      "column": 14,
+      "line": 10,
+      "message": "missing required key \"type\"",
+      "path": "input.script[3].event.type"
+    },
+    {
+      "code": "unknown_key",
+      "column": 7,
+      "line": 11,
+      "message": "unknown key",
+      "path": "input.script[4].sleep",
+      "suggestion": "advance"
+    },
+    {
+      "code": "type",
+      "column": 16,
+      "line": 12,
+      "message": "expected string, got number",
+      "path": "input.script[5].advance"
+    },
+    {
+      "code": "type",
+      "column": 7,
+      "line": 13,
+      "message": "expected object, got string",
+      "path": "input.script[6]"
+    }
+  ]
+}

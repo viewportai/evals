@@ -1,0 +1,18 @@
+{
+  "resourceSpans": [
+    {
+      "scopeSpans": [
+        {
+          "spans": [
+            { "traceId": "0af7651916cd43dd8448eb211c80319c", "spanId": "b7ad6b7169203331", "name": "invoke_agent support", "startTimeUnixNano": "1795622400000000000", "endTimeUnixNano": "1795622402000000000",
+              "attributes": [ { "key": "gen_ai.operation.name", "value": { "stringValue": "invoke_agent" } }, { "key": "gen_ai.agent.name", "value": { "stringValue": "support" } } ] },
+            { "traceId": "0af7651916cd43dd8448eb211c80319c", "spanId": "c7ad6b7169203331", "parentSpanId": "b7ad6b7169203331", "name": "chat gpt-4.1", "startTimeUnixNano": "1795622400100000000", "endTimeUnixNano": "1795622400900000000",
+              "attributes": [ { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } }, { "key": "gen_ai.request.model", "value": { "stringValue": "gpt-4.1" } }, { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "500" } }, { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "20" } } ] },
+            { "traceId": "0af7651916cd43dd8448eb211c80319c", "spanId": "d7ad6b7169203331", "parentSpanId": "b7ad6b7169203331", "name": "execute_tool lookup_order", "startTimeUnixNano": "1795622401000000000", "endTimeUnixNano": "1795622401200000000",
+              "attributes": [ { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } }, { "key": "gen_ai.tool.name", "value": { "stringValue": "lookup_order" } }, { "key": "gen_ai.tool.call.id", "value": { "stringValue": "call_9" } }, { "key": "gen_ai.tool.call.arguments", "value": { "stringValue": "{\"order_id\":\"A-1001\",\"api_key\":\"x\"}" } }, { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"status\":\"delivered\"}" } } ] }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -15,6 +15,10 @@ import { isPlainObject, sha256Hex } from "./util.js";
 export const FIXTURE_SCHEMA_URL = "https://getviewport.com/schemas/evals/fixture/v1.json";
 
 export interface FixtureRun {
+  /** `imported`: a production trace (`viewport-evals import`); its tool results are served on replay. */
+  source?: "imported";
+  /** The imported trajectory, kept once a run of an imported case recorded its own: the baseline it is diffed against. */
+  baseline?: Trajectory;
   exchanges?: Exchange[];
   trajectory: Trajectory;
   tool_results?: Array<{ tool_name: string; key: string; result?: unknown; error?: { type: string; message: string } }>;
@@ -36,6 +40,12 @@ export interface Fixture {
   runs: FixtureRun[];
   judgments?: Record<string, Judgment>;
   [extra: string]: unknown;
+}
+
+/** The imported trajectory a fixture run stands for: kept as `baseline` once recorded, else the run itself. */
+export function importedOf(r: FixtureRun | undefined): Trajectory | undefined {
+  if (!r) return undefined;
+  return r.baseline ?? (r.source === "imported" ? r.trajectory : undefined);
 }
 
 /** `sha256:<hex>` of canonical `{ input, agent, runs }`: what invalidates a recording. */

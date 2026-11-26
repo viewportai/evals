@@ -92,7 +92,17 @@ export interface WorldExpect {
 /** A plugin name, or `{ name: options }`. */
 export type UseItem = string | Record<string, unknown>;
 
+/** `when:` expectations that apply only for matching models (the model qualification matrix). */
+export interface WhenExpect {
+  /** A model name or glob (`claude-haiku-*`), or a list of them. */
+  model: string | string[];
+  /** Added for matching models (no `error`, `world` or nested `when`). Assertions are named `when[<i>].<name>`. */
+  expect: Omit<Expect, "error" | "world" | "when">;
+}
+
 export interface Expect {
+  /** Expectations for matching models: the run's model (`run --model`, `models:`), else `viewport.evals.model`. */
+  when?: WhenExpect[];
   tools?: Names | ToolsExpect;
   model_calls?: Range | null;
   budget?: BudgetExpect;
@@ -110,7 +120,26 @@ export interface Expect {
   invariants?: InvariantsExpect;
   /** End-state assertions per declared world, keyed by the name under `world:`. */
   world?: Record<string, WorldExpect>;
+  /** Compare with the baseline (the fixture's imported trajectory) through a TrajectoryDiff. */
+  baseline?: BaselineExpect;
   use?: UseItem[];
+}
+
+/** `expect.baseline`: assertions on the TrajectoryDiff against the imported trajectory (DESIGN 20.3). */
+export interface BaselineExpect {
+  /** The tool sequence and every call's arguments equal the baseline's. */
+  tools?: "same";
+  /** A Matcher over this run's output. */
+  output?: Matcher;
+  /** At most this much more than the baseline: a percentage (`"20%"`) or US dollars. */
+  cost_usd?: { max_increase: number | `${number}%` };
+}
+
+/** `replay:` serve tool calls from the recorded (imported) trajectory. */
+export interface ReplayToolsSpec {
+  tools: "recorded";
+  /** A call the recording never made. Default `error` (`evals.replay_tool_miss`). */
+  on_miss?: "error" | "world" | "live";
 }
 
 export interface ChatMessage {
@@ -118,9 +147,39 @@ export interface ChatMessage {
   content: string;
 }
 
+/** One episode of `input.script`: exactly one key. */
+export type ScriptStep =
+  | { user: string }
+  | {
+      approval: {
+        status: "approved" | "denied" | "expired" | "cancelled";
+        approval_id?: string;
+        tool_name?: string;
+        by?: string;
+        reason?: string;
+      };
+    }
+  | { event: { type: string; [key: string]: unknown } }
+  | { advance: string };
+
 export type CaseInputSpec =
   | string
-  | { prompt?: string; turns?: string[]; messages?: ChatMessage[]; context?: Record<string, unknown> };
+  | {
+      prompt?: string;
+      turns?: string[];
+      /** Episodes in order; mutually exclusive with prompt and turns. */
+      script?: ScriptStep[];
+      messages?: ChatMessage[];
+      context?: Record<string, unknown>;
+    };
+
+/** `clock:` run on simulated time, a fresh clock per run. */
+export interface CaseClock {
+  /** ISO 8601 instant, such as 2026-11-25T09:00:00Z. */
+  start: string;
+  /** Default 30d. */
+  max_simulated?: string;
+}
 
 /** `world.<name>`: a fresh instance of a registered world for every run. */
 export interface WorldDecl {
@@ -141,7 +200,11 @@ export interface CaseOptions {
   parallel_runs?: boolean;
   retries?: number;
   timeout_ms?: number;
+  /** Run on simulated time: a fresh clock per run; `advance` steps move it. timeout_ms stays on wall time. */
+  clock?: CaseClock;
   allow_empty?: boolean;
+  /** Serve tool calls from the fixture's imported trajectory. */
+  replay?: ReplayToolsSpec;
 }
 
 export interface Case extends CaseOptions {

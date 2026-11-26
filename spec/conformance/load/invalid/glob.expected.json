@@ -1,0 +1,25 @@
+{
+  "issues": [
+    {
+      "code": "glob_invalid",
+      "column": 15,
+      "line": 6,
+      "message": "invalid glob: unclosed \"[\" at position 10",
+      "path": "expect.tools.called[0]"
+    },
+    {
+      "code": "glob_invalid",
+      "column": 26,
+      "line": 7,
+      "message": "invalid glob: trailing backslash",
+      "path": "expect.tools.counts[\"send_\\\\\"]"
+    },
+    {
+      "code": "glob_invalid",
+      "column": 27,
+      "line": 8,
+      "message": "invalid glob: unclosed \"[\" at position 5",
+      "path": "expect.tools.calls[0].tool_name"
+    }
+  ]
+}

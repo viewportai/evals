@@ -127,3 +127,33 @@ async def test_capture_merges_hooks_and_maps_inputs() -> None:
     assert [e["type"] for e in events] == ["tool_call", "agent"]
     assert events[0]["parent_id"] == "cas_s1" and events[0]["error"]["message"] == "nope"
     assert events[1]["name"] == "researcher" and events[1]["output"] == "done"
+
+
+async def test_returning_on_the_result_closes_the_child_before_the_loop_ends(monkeypatch: Any) -> None:
+    import viewportai.evals.claude_agent_sdk as cas
+
+    class ResultMessage:
+        subtype = "success"
+        result = "done"
+        usage = None
+        total_cost_usd = None
+
+    closed: list[str] = []
+
+    async def fake_sdk_query(**_kw: Any) -> Any:
+        try:
+            yield ResultMessage()
+            yield ResultMessage()  # never reached
+        finally:
+            closed.append("child")
+
+    monkeypatch.setattr(cas, "sdk_query", fake_sdk_query)
+
+    async def first_result() -> Any:
+        async for m in query(prompt="hi"):
+            return m  # an early return: nothing closes the generator until the loop shuts down
+        return None
+
+    m = await first_result()
+    assert m.result == "done"
+    assert closed == ["child"]  # closed already, inside the running loop

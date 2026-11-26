@@ -13,6 +13,7 @@
  * | `VIEWPORT_EVALS_FIXTURES_DIR`  | `fixturesDir` | directory, relative to the working dir  |
  * | `VIEWPORT_EVALS_INSTRUMENT`    | `instrument`  | true, false, or comma-separated slugs   |
  * | `VIEWPORT_EVALS_RESULTS_DIR`   | `resultsDir`  | directory, relative to the working dir  |
+ * | `VIEWPORT_EVALS_MODELS`        | `models`      | comma-separated model names             |
  */
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -51,6 +52,18 @@ export interface CaseInput {
    * the turns of one run. Give `input.worlds.shop.tools` to the agent. Empty when the case declares none.
    */
   worlds: Readonly<Record<string, WorldInstance<object>>>;
+  /**
+   * What started this episode in an `input.script` case: `{ type: "user", content }`, an approval (`{ type:
+   * "approval", status, ... }`) or the step's own typed event. `null` outside scripts.
+   */
+  event: Readonly<Record<string, unknown>> | null;
+  /** 0-based index of the `input.script` step this call runs (events carry `episode_id: "ep_<episode>"`). */
+  episode: number;
+  /**
+   * The model this run qualifies (`run --model a,b` / `models:`): call it with this model. `undefined` outside a model
+   * matrix, so the agent keeps its default.
+   */
+  model?: string;
 }
 
 /** An agent for YAML cases: run one turn, return the output. Capture happens around it. */
@@ -93,6 +106,11 @@ export interface EvalsConfig {
   resultsDir?: string;
   /** Worlds for YAML `world: { <name>: { use: <key> } }`. The packs (crm, calendar, payments, inbox) resolve too. */
   worlds?: Record<string, AnyWorld>;
+  /**
+   * The model qualification matrix (`run --model a,b`): every case runs once per model with `CaseInput.model` set,
+   * one verdict per model. Default: one run with no model.
+   */
+  models?: string[];
 }
 
 /** The whole `viewport.config.ts`. Each Viewport package reads only its own key. */
@@ -123,6 +141,8 @@ export interface ResolvedConfig {
   /** Absolute path of the results directory. */
   resultsDir: string;
   worlds: Readonly<Record<string, AnyWorld>>;
+  /** The model matrix; empty for one run with no model. */
+  models: string[];
   /** Directory of the config file, or the working directory. */
   rootDir: string;
   path?: string;
@@ -145,6 +165,7 @@ const KEYS: Readonly<Record<keyof EvalsConfig, string>> = {
   acceptHeadroom: "a number >= 0",
   resultsDir: "a directory path",
   worlds: "an object of worlds (defineWorld)",
+  models: "a list of model names",
 };
 
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -172,6 +193,7 @@ const CHECKS: Readonly<Record<keyof EvalsConfig, (v: unknown) => boolean>> = {
   acceptHeadroom: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
   resultsDir: (v) => typeof v === "string" && v !== "",
   worlds: (v) => isPlainObject(v) && Object.values(v).every((w) => w instanceof World),
+  models: (v) => isStringList(v) && v.every((m) => m.trim() !== ""),
 };
 
 /** Check the shape of an `evals` config object. Throws ConfigError naming the key, what it expects, and a did-you-mean. */
@@ -222,6 +244,8 @@ export function configFromEnv(env: Env): Partial<EvalsConfig> {
   if (fixturesDir !== undefined) out.fixturesDir = fixturesDir;
   const resultsDir = get("RESULTS_DIR");
   if (resultsDir !== undefined) out.resultsDir = resultsDir;
+  const models = get("MODELS");
+  if (models !== undefined) out.models = list(models);
   const instrument = get("INSTRUMENT");
   if (instrument !== undefined) {
     const v = instrument.toLowerCase();
@@ -259,6 +283,7 @@ export function resolveConfig(
         ? resolve(cwd, fromEnv.resultsDir)
         : resolve(rootDir, config.resultsDir ?? DEFAULT_RESULTS_DIR),
     worlds: config.worlds ?? {},
+    models: [...new Set((fromEnv.models ?? config.models ?? []).map((m) => m.trim()))],
     rootDir,
   };
   const mode = fromEnv.mode ?? config.mode;

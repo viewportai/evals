@@ -585,7 +585,8 @@ def test_placeholder_page_escapes_run_data(served: dict[str, Path]) -> None:
         assert "default-src 'none'" in headers["content-security-policy"]
         assert 'href="/results/evr_A/run.json"' in body and "2 pass, 1 fail" in body
         assert "<img" not in body and "<script" not in body
-        assert get(s.port, "/app.js")[0] == 404
+        assert "Viewport Evals results" in get(s.port, "/runs/evr_A")[2]  # every path is the shell
+        assert get(s.port, "/_viewer/app.js")[0] == 404  # no bundle, no viewer files
 
 
 def test_bundle_from_its_own_path(served: dict[str, Path]) -> None:
@@ -594,9 +595,19 @@ def test_bundle_from_its_own_path(served: dict[str, Path]) -> None:
         assert (status, body) == (200, "<!doctype html><title>viewer</title>")
         assert "script-src 'self'" in headers["content-security-policy"]
         assert "<title>viewer</title>" in get(s.port, "/runs/evr_A/cases/c1")[2]
-        assert get(s.port, "/assets/app.js")[1]["content-type"] == "text/javascript; charset=utf-8"
-        for path in ("/.env", "/assets/leak.json", "/assets/../../secret/run.json"):
+        assert "<title>viewer</title>" in get(s.port, "/assets/app.js")[2]  # not a viewer path
+        _, headers, _ = get(s.port, "/_viewer/assets/app.js")
+        assert headers["content-type"] == "text/javascript; charset=utf-8"
+        assert headers["cache-control"] == "public, max-age=3600"
+        for path in (
+            "/_viewer/.env",
+            "/_viewer/assets/leak.json",
+            "/_viewer/assets/../../secret/run.json",
+            "/_viewer/",
+        ):
             assert get(s.port, path)[0] == 404, path
+        assert "<title>viewer</title>" in get(s.port, "/_viewer/index.html")[2]
+        assert "<title>viewer</title>" in get(s.port, "/.env")[2]  # the shell, never the file
         assert get(s.port, "/results/index.json")[1]["content-type"] == "application/json"
 
 

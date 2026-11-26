@@ -72,6 +72,7 @@ const ERROR_CODES = [
   "evals.nothing_captured",
   "evals.judgment_missing",
   "evals.agent_not_found",
+  "evals.plugin_not_found",
 ];
 
 /** Messages no verdict renders: rendered by repeat()/reporters, used only as slots, or needing live HTTP. */

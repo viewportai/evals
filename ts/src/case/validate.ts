@@ -6,7 +6,8 @@
  *
  * Issue paths use core's notation (`expect.tools.calls[0].args`). Checks run in document order, depth first.
  */
-import { compileMatcher, jsonType, SpecError, type SpecIssue } from "@viewportai/core";
+import { compileMatcher, globToRegex, jsonType, parseDuration, SpecError, type SpecIssue } from "@viewportai/core";
+import { GLOB_CHARS } from "../expect/sequence.js";
 import { expectInvariantsIssues } from "../invariants/validate.js";
 import { didYouMean, isPlainObject, joinPath, rangeIssues } from "../util.js";
 import { parseWorldPath } from "../world/paths.js";
@@ -134,17 +135,33 @@ const listOr =
 
 // ---------------------------------------------------------------- expect
 
+/** A sequence name: exact, or a glob (`mcp__crm__*`) when it has `*`, `?`, `[` or `\`, which must compile. */
+const globIssue = (text: string, at: string, out: SpecIssue[]) => {
+  if (!GLOB_CHARS.test(text)) return;
+  const r = globToRegex(text);
+  if (typeof r === "string") issue(out, at, "glob_invalid", r);
+};
+const seqName: Check = (v, at, out) => {
+  str(1)(v, at, out);
+  if (typeof v === "string") globIssue(v, at, out);
+};
+const seqNames = arrayOf(seqName);
+const seqCounts: Check = (v, at, out) => {
+  mapOf(range)(v, at, out);
+  if (isPlainObject(v)) for (const k of Object.keys(v)) globIssue(k, key(at, k), out);
+};
+
 const sequenceProps = (): Record<string, Check> => ({
-  called: names,
-  not_called: names,
-  in_order: names,
-  exactly: orPlaceholder(names),
-  unordered: names,
-  only: names,
-  first: str(1),
-  last: str(1),
+  called: seqNames,
+  not_called: seqNames,
+  in_order: seqNames,
+  exactly: orPlaceholder(seqNames),
+  unordered: seqNames,
+  only: seqNames,
+  first: seqName,
+  last: seqName,
   count: range,
-  counts: mapOf(range),
+  counts: seqCounts,
 });
 const SEQUENCE_HINTS = { calls: "called", call: "called", not_call: "not_called" };
 
@@ -160,7 +177,7 @@ const which: Check = (v, at, out) => {
 };
 
 const toolCall = object({
-  props: { tool_name: str(1), args: matcher, result: matcher, error: errorExpect, which, count: range, agent: str(1) },
+  props: { tool_name: seqName, args: matcher, result: matcher, error: errorExpect, which, count: range, agent: str(1) },
   required: ["tool_name"],
   hints: { name: "tool_name", tool: "tool_name", match: "which", nth: "which", with: "args" },
 });
@@ -264,6 +281,22 @@ function undeclaredWorlds(expect: unknown, declared: readonly string[], at: stri
 // no world end state: `world` is top level only.
 const expectCheck: Check = (v, at, out) => EXPECT(v, at, out);
 const withinCheck: Check = (v, at, out) => WITHIN(v, at, out);
+/** `when: [{ model, expect }]`: expectations for matching models (names or globs); no error or nested when. */
+const whenModel: Check = (v, at, out) => {
+  if (Array.isArray(v)) arrayOf(seqName, 1)(v, at, out);
+  else if (expectType(v, at, out, "string", "array")) seqName(v, at, out);
+};
+const whenExpect: Check = (v, at, out) => {
+  const { error: _error, when: _when, ...props } = expectProps();
+  object({ props, hints: EXPECT_HINTS })(v, at, out);
+};
+const whenItem: Check = (v, at, out) =>
+  object({
+    props: { model: whenModel, expect: whenExpect },
+    required: ["model", "expect"],
+    hints: { models: "model" },
+  })(v, at, out);
+
 const expectProps = (): Record<string, Check> => ({
   tools: listOr(
     object({
@@ -306,6 +339,7 @@ const expectProps = (): Record<string, Check> => ({
   events: arrayOf(eventExpect),
   invariants: expectInvariantsIssues,
   use: arrayOf(useItem),
+  when: arrayOf(whenItem, 1),
 });
 const EXPECT_HINTS: Record<string, string> = {
   invariant: "invariants",
@@ -317,18 +351,124 @@ const EXPECT_HINTS: Record<string, string> = {
   round_trips: "model_calls",
   budgets: "budget",
 };
-const EXPECT: Check = object({ props: { ...expectProps(), world: worldExpect }, hints: EXPECT_HINTS });
+/** `max_increase`: a percentage string (`"20%"`) or US dollars (a number >= 0). */
+const PERCENT = /^[0-9]+(\.[0-9]+)?%$/;
+const maxIncrease: Check = (v, at, out) => {
+  if (!expectType(v, at, out, "number", "string")) return;
+  if (typeof v === "string" && !PERCENT.test(v)) issue(out, at, "pattern", 'expected a percentage like "20%" or USD');
+  if (typeof v === "number" && v < 0) issue(out, at, "minimum", "expected >= 0");
+};
+const baselineExpect = object({
+  props: {
+    tools: enumOf("same"),
+    output: matcher,
+    cost_usd: object({ props: { max_increase: maxIncrease }, required: ["max_increase"] }),
+  },
+  minProperties: 1,
+  hints: { cost: "cost_usd", steps: "tools" },
+});
+const EXPECT: Check = object({
+  props: { ...expectProps(), world: worldExpect, baseline: baselineExpect },
+  hints: EXPECT_HINTS,
+});
 const WITHIN: Check = object({ props: expectProps(), hints: EXPECT_HINTS });
 
 // ---------------------------------------------------------------- case and suite
+
+const duration: Check = (v, at, out) => {
+  if (!expectType(v, at, out, "string")) return;
+  try {
+    parseDuration(v as string, { at });
+  } catch (err) {
+    if (err instanceof SpecError) out.push(...err.issues);
+    else throw err;
+  }
+};
+
+const INSTANT =
+  /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,3})?)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/;
+const instant: Check = (v, at, out) => {
+  if (expectType(v, at, out, "string") && !INSTANT.test(v as string)) {
+    issue(out, at, "pattern", "expected an ISO 8601 instant like 2026-11-25T09:00:00Z");
+  }
+};
+
+const clock = object({
+  props: { start: instant, max_simulated: duration },
+  required: ["start"],
+  hints: { at: "start" },
+});
+
+const STEP_KINDS = ["user", "approval", "event", "advance"] as const;
+const approvalStep = object({
+  props: {
+    status: enumOf("approved", "denied", "expired", "cancelled"),
+    approval_id: str(1),
+    tool_name: str(1),
+    by: str(1),
+    reason: str(),
+  },
+  required: ["status"],
+  hints: { decision: "status", id: "approval_id", tool: "tool_name" },
+});
+const eventStep: Check = (v, at, out) => {
+  if (!expectType(v, at, out, "object")) return;
+  const o = v as Record<string, unknown>;
+  if (!("type" in o)) issue(out, key(at, "type"), "required", 'missing required key "type"');
+  else str(1)(o.type, key(at, "type"), out);
+};
+const stepObject = object({
+  props: { user: str(), approval: approvalStep, event: eventStep, advance: duration },
+  exclusive: STEP_KINDS.flatMap((a, i) => STEP_KINDS.slice(i + 1).map((b): [string, string] => [a, b])),
+  hints: { prompt: "user", message: "user", wait: "advance", sleep: "advance", decision: "approval" },
+});
+const scriptStep: Check = (v, at, out) => {
+  stepObject(v, at, out);
+  if (isPlainObject(v) && Object.keys(v).length === 0) {
+    issue(out, at, "min_properties", "expected one of user, approval, event or advance");
+  }
+};
+
+/** Cross-field: `advance` steps need a clock (the case's, or the suite's for a suite case). */
+function advancesNeedAClock(doc: unknown, out: SpecIssue[]): void {
+  const check = (c: unknown, at: string, inherited: boolean) => {
+    if (!isPlainObject(c) || "clock" in c || inherited) return;
+    const steps = isPlainObject(c.input) ? c.input.script : undefined;
+    if (!Array.isArray(steps)) return;
+    for (const [i, step] of steps.entries()) {
+      if (isPlainObject(step) && "advance" in step) {
+        issue(
+          out,
+          joinPath(at, `input.script[${i}].advance`),
+          "requires",
+          "advance moves the case clock: add clock: { start: 2026-01-01T00:00:00Z } to the case",
+        );
+      }
+    }
+  };
+  if (isPlainObject(doc) && Array.isArray(doc.cases)) {
+    const inherited = isPlainObject(doc.defaults) && "clock" in doc.defaults;
+    for (const [i, c] of doc.cases.entries()) check(c, `cases[${i}]`, inherited);
+  } else check(doc, "", false);
+}
 
 const message = object({
   props: { role: enumOf("system", "user", "assistant"), content: str() },
   required: ["role", "content"],
 });
 const inputObject = object({
-  props: { prompt: str(), turns: arrayOf(str(), 1), messages: arrayOf(message), context: anyObject },
-  exclusive: [["prompt", "turns"]],
+  props: {
+    prompt: str(),
+    turns: arrayOf(str(), 1),
+    script: arrayOf(scriptStep, 1),
+    messages: arrayOf(message),
+    context: anyObject,
+  },
+  exclusive: [
+    ["prompt", "turns"],
+    ["prompt", "script"],
+    ["turns", "script"],
+  ],
 });
 const input: Check = (v, at, out) => {
   if (typeof v === "string") return;
@@ -360,7 +500,13 @@ const optionProps = (): Record<string, Check> => ({
   parallel_runs: bool,
   retries: int(0),
   timeout_ms: int(1),
+  clock,
   allow_empty: bool,
+  replay: object({
+    props: { tools: enumOf("recorded"), on_miss: enumOf("error", "world", "live") },
+    required: ["tools"],
+    hints: { onMiss: "on_miss", miss: "on_miss" },
+  }),
 });
 const CASE_HINTS = {
   expected: "expect",
@@ -411,6 +557,7 @@ export function caseFileIssues(doc: unknown): SpecIssue[] {
   };
   if (isPlainObject(doc) && Array.isArray(doc.cases)) for (const [i, c] of doc.cases.entries()) check(c, `cases[${i}]`);
   else check(doc, "");
+  advancesNeedAClock(doc, out);
   // Cross-field: `expect.world` names declared worlds (the case's, plus the suite's for a suite case).
   const names = (c: unknown): string[] => (isPlainObject(c) && isPlainObject(c.world) ? Object.keys(c.world) : []);
   if (isPlainObject(doc) && Array.isArray(doc.cases)) {

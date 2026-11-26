@@ -1,0 +1,18 @@
+{
+  "name": "@viewportai/evals-example-marketing-send",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc -p . && vitest run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@viewportai/core": "^0.1.0",
+    "@viewportai/evals": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

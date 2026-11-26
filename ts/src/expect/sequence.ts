@@ -1,10 +1,45 @@
 /**
  * SequenceExpect: one vocabulary over a stream of names (tools, agents, skills, handoffs, approvals).
  */
-import { compareCodePoints, formatRange, inRange } from "@viewportai/core";
+import { type CompiledMatcher, compileMatcher, formatRange, inRange } from "@viewportai/core";
 import type { SequenceExpect } from "../case/types.js";
 import { msg, names, noun, type Stream, sequence } from "../messages.js";
 import { type AssertionResult, result, round4, sortedEntries } from "./result.js";
+
+/** An expected name is a glob (core's `glob` operator: `mcp__crm__*`) when it has `*`, `?`, `[` or `\`. */
+export const GLOB_CHARS = /[*?[\\]/;
+const globs = new Map<string, CompiledMatcher>();
+
+/** `pattern` names `name`: equal, or a glob that matches it whole. */
+export function nameMatches(pattern: string, name: string): boolean {
+  if (!GLOB_CHARS.test(pattern)) return pattern === name;
+  let m = globs.get(pattern);
+  if (!m) {
+    m = compileMatcher({ glob: pattern });
+    if (globs.size > 1024) globs.clear();
+    globs.set(pattern, m);
+  }
+  return m.match(name).passed;
+}
+
+/** Every expected name (or glob) pairs with its own actual name and none are left over (bipartite matching). */
+function pairsUp(want: readonly string[], seq: readonly string[]): boolean {
+  if (want.length !== seq.length) return false;
+  const owner: Array<number | undefined> = new Array(seq.length).fill(undefined);
+  const assign = (i: number, seen: Set<number>): boolean => {
+    for (const [j, n] of seq.entries()) {
+      if (seen.has(j) || !nameMatches(want[i] as string, n)) continue;
+      seen.add(j);
+      const prev = owner[j];
+      if (prev === undefined || assign(prev, seen)) {
+        owner[j] = i;
+        return true;
+      }
+    }
+    return false;
+  };
+  return want.every((_, i) => assign(i, new Set()));
+}
 
 /** Longest common subsequence length. */
 function lcs(a: readonly string[], b: readonly string[]): number {
@@ -13,7 +48,9 @@ function lcs(a: readonly string[], b: readonly string[]): number {
     let prev = 0;
     for (let j = 1; j <= b.length; j++) {
       const tmp = row[j] as number;
-      row[j] = a[i - 1] === b[j - 1] ? prev + 1 : Math.max(row[j] as number, row[j - 1] as number);
+      row[j] = nameMatches(a[i - 1] as string, b[j - 1] as string)
+        ? prev + 1
+        : Math.max(row[j] as number, row[j - 1] as number);
       prev = tmp;
     }
   }
@@ -27,7 +64,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
   const actual = [...seq];
 
   if (spec.called) {
-    const missing = spec.called.filter((n) => !seq.includes(n));
+    const missing = spec.called.filter((n) => !seq.some((s) => nameMatches(n, s)));
     out.push(
       missing.length
         ? result(
@@ -41,7 +78,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
     );
   }
   if (spec.not_called) {
-    const hit = spec.not_called.filter((n) => seq.includes(n));
+    const hit = spec.not_called.filter((n) => seq.some((s) => nameMatches(n, s)));
     out.push(
       hit.length
         ? result(
@@ -62,7 +99,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
   }
   if (spec.in_order) {
     let i = 0;
-    for (const s of seq) if (i < spec.in_order.length && s === spec.in_order[i]) i++;
+    for (const s of seq) if (i < spec.in_order.length && nameMatches(spec.in_order[i] as string, s)) i++;
     const score = spec.in_order.length ? round4(lcs(spec.in_order, seq) / spec.in_order.length) : 1;
     out.push(
       i === spec.in_order.length
@@ -89,7 +126,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
       out.push(result(name("exactly"), false, msg("seq.placeholder"), null, actual));
     } else {
       const want = spec.exactly;
-      const same = want.length === seq.length && want.every((n, i) => n === seq[i]);
+      const same = want.length === seq.length && want.every((n, i) => nameMatches(n, seq[i] as string));
       const total = want.length + seq.length;
       const score = total === 0 ? 1 : round4((2 * lcs(want, seq)) / total);
       out.push(
@@ -107,9 +144,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
     }
   }
   if (spec.unordered) {
-    const a = [...spec.unordered].sort(compareCodePoints);
-    const b = [...seq].sort(compareCodePoints);
-    const same = a.length === b.length && a.every((n, i) => n === b[i]);
+    const same = pairsUp(spec.unordered, seq);
     out.push(
       same
         ? result(
@@ -129,8 +164,8 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
     );
   }
   if (spec.only) {
-    const allowed = new Set(spec.only);
-    const extra = [...new Set(seq.filter((n) => !allowed.has(n)))];
+    const only = spec.only;
+    const extra = [...new Set(seq.filter((n) => !only.some((o) => nameMatches(o, n))))];
     out.push(
       extra.length
         ? result(name("only"), false, msg("seq.only.fail", { names: names(extra) }), spec.only, actual)
@@ -144,7 +179,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
     const want = spec[k];
     if (want === undefined) continue;
     out.push(
-      pick === want
+      pick !== undefined && nameMatches(want, pick)
         ? result(name(k), true, msg(`seq.${k}.pass`, { name: want }), want, pick)
         : result(name(k), false, msg(`seq.${k}.fail`, { name: want, actual: pick ?? "(none)" }), want, pick ?? null),
     );
@@ -165,7 +200,7 @@ export function assertSequence(group: Stream, spec: SequenceExpect, seq: readonl
   }
   if (spec.counts) {
     for (const [n, range] of sortedEntries(spec.counts)) {
-      const c = seq.filter((s) => s === n).length;
+      const c = seq.filter((s) => nameMatches(n, s)).length;
       out.push(
         inRange(c, range)
           ? result(`${group}.counts.${n}`, true, msg("seq.counts.pass", { name: n, n: c }), range, c)

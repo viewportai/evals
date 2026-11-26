@@ -31,7 +31,7 @@ http://127.0.0.1:{DEFAULT_UI_PORT}/. Read-only and reachable from this machine o
 Options:
   --port <n>        port (default {DEFAULT_UI_PORT}; 0 picks a free one)
   --open            open the viewer in the browser
-  --bundle <dir>    serve this viewer build (a directory with index.html)
+  --bundle <dir>    serve this viewer build: its index.html for every route, its files under /_viewer/
   --config <path>   pyproject.toml with [tool.viewport.evals]
 """
 

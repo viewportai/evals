@@ -13,11 +13,15 @@ so HITL, Context and your own code all emit the same events.
 | `tool_call` | `tool_name`, `args`, `result` or `error`, `call_id`, latency | `tools` |
 | `agent` | an agent or graph node run, parent of what ran inside it | `agents`, `within` |
 | `handoff` | `from_agent`, `to_agent` | `handoffs` |
-| `approval` | `tool_name`, decision and status | `approvals` |
+| `approval` | `tool_name`, decision and status | `approvals`, `gated`, invariants |
+| `world_change` | the world, the tool call, and each changed path with before and after | `world`, invariants |
+| `message` | a user or assistant message, including [simulated users'](simulated-users) turns | `events` |
 | `skill_load` | `skill`, `tokens`, status | `skills` |
 | anything else | any event type, including your own | `events` |
 
-Events nest through `parent_id`, and each carries `turn`, the conversation turn it happened in.
+Events nest through `parent_id`, and each carries `turn`, the conversation turn it happened in, and in
+[multi-episode cases](simulated-time#multi-episode-cases) `episode_id`. Under a simulated clock, timestamps are
+simulated time.
 
 ## Capture is ambient
 
@@ -52,10 +56,13 @@ cases, so an in-code assertion and a YAML expectation cannot disagree.
 | `t.tool_names` | `t.toolNames` | tool names in completion order |
 | `t.tool_calls`, `t.calls("x")` | `t.toolCalls`, `t.calls("x")` | `tool_call` events, all or for one tool |
 | `t.model_calls` | `t.modelCalls` | `model_call` events |
-| `t.agents`, `t.approvals`, `t.skills` | same | those events (`skills`: loaded ones only) |
+| `t.agents`, `t.skills` | same | those events (`skills`: loaded ones only) |
+| `t.approvals`, `t.gated` | same | human approvals (`decision: ask`), and every policy outcome for a gated action |
 | `t.usage.tokens`, `.input_tokens`, `.output_tokens`, `.cost_usd` | same | totals; `cost_usd` raises `evals.unpriced_model` rather than guess |
 | `t.called("x", order_id="A-1")` | `t.called("x", { order_id: "A-1" })` | a truthy `Check` (Python) or a boolean (TS) |
 | `t.meets({...})`, `await t.ameets({...})` | `await t.meets({...})` | a `Check` for a full `expect:` block |
+| `t.upholds(invariants)`, `t.violations(invariants)` | same | a `Check` for [invariants](invariants), or each violation |
+| `t.diff(baseline)` | same | a [trajectory diff](production-replay#diff-behavior-against-the-baseline) against another run |
 | `t.within("support")` | `t.within("support")` | a Trace of what ran under that agent |
 | `t.output`, `t.error`, `t.latency_ms` | same | run result fields |
 | `t.to_trajectory()`, `t.to_json()` | `t.toTrajectory()` | the plain trajectory |

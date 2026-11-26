@@ -23,13 +23,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: viewportai/core, path: core }
+        with: { repository: viewportai/core, path: core, ssh-key: "${{ secrets.CORE_DEPLOY_KEY }}" }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: evals/package.json }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: "${{ matrix.node }}" }
-      - run: cd core && pnpm install && pnpm --filter @viewportai/core build
-      - run: cd evals && make setup-ts lint-ts types-ts test-ts build-ts
+        with: { node-version: "${{ matrix.node }}", cache: pnpm, cache-dependency-path: evals/pnpm-lock.yaml }
+      - working-directory: core
+        run: pnpm install && pnpm --filter @viewportai/core build
+      - working-directory: evals
+        run: make setup-ts lint-ts types-ts test-ts build-ts
   python:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -45,11 +47,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: viewportai/core, path: core }
+        with: { repository: viewportai/core, path: core, ssh-key: "${{ secrets.CORE_DEPLOY_KEY }}" }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with: { python-version: "${{ matrix.python }}" }
-      - run: cd evals && make setup-py lint-py types-py test-py build-py
-      - run: cd evals && make wheel-check   # CR-EVALS-1: the installed wheel's pytest plugin loads and collects a YAML case
+        with: { python-version: "${{ matrix.python }}", enable-cache: true, cache-dependency-glob: evals/python/uv.lock }
+      - working-directory: evals
+        run: make setup-py lint-py types-py test-py build-py
+      - working-directory: evals
+        run: make wheel-check   # CR-EVALS-1: the installed wheel's pytest plugin loads and collects a YAML case
   conformance:
     needs: [ts, python]
     runs-on: ubuntu-latest
@@ -57,11 +61,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: viewportai/core, path: core }
+        with: { repository: viewportai/core, path: core, ssh-key: "${{ secrets.CORE_DEPLOY_KEY }}" }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: evals/package.json }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: evals/pnpm-lock.yaml }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - run: cd core && pnpm install && pnpm --filter @viewportai/core build
-      - run: cd evals && make setup conformance examples docs
+        with: { enable-cache: true, cache-dependency-glob: evals/python/uv.lock }
+      - working-directory: core
+        run: pnpm install && pnpm --filter @viewportai/core build
+      - working-directory: evals
+        run: make setup conformance examples docs

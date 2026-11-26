@@ -1,0 +1,16 @@
+# Multi-episode suite: the clock comes from defaults; prompt cases on a clock are allowed too.
+defaults:
+  clock: { start: 2026-11-25T09:00:00Z }
+cases:
+  - id: inquiry-to-reminder
+    input:
+      messages: [ { role: system, content: You book detailing jobs. } ]
+      script:
+        - user: Can you do a full detail Saturday?
+        - approval: { status: approved, approval_id: ap_1, tool_name: send_quote, by: owner, reason: fine }
+        - event: { type: payment.succeeded, booking: B-1, amount_cents: 15000 }
+        - advance: 24h
+    expect: { tools: [ send_quote, send_reminder ] }
+  - id: own-clock
+    clock: { start: "2026-12-01T08:30:00+01:00", max_simulated: 2d }
+    input: hello

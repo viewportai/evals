@@ -1,0 +1,132 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/fixture/v1.json",
+  "case_hash": "sha256:db152fb8f1d42fc9a972abf504a4cb45352f1751ff34aa01bbb9e0ebed44af26",
+  "id": "refund-from-prod",
+  "recorded_at": "2026-11-26T00:21:56.790Z",
+  "recorder": {
+    "language": "python",
+    "package": "viewport-evals",
+    "version": "0.1.0"
+  },
+  "runs": [
+    {
+      "source": "imported",
+      "trajectory": {
+        "$schema": "https://getviewport.com/schemas/trajectory/v1.json",
+        "attributes": {
+          "viewport.evals.import.source": "langfuse",
+          "viewport.evals.import.trace_id": "6f1c2a9e-4b7d-4e21-9a0c-3d5e8f7a1b42"
+        },
+        "events": [
+          {
+            "id": "obs-model-1",
+            "latency_ms": 1290,
+            "model": "claude-sonnet-4-6",
+            "parent_id": "obs-graph",
+            "started_at": "2026-11-20T14:02:11.020Z",
+            "type": "model_call",
+            "usage": {
+              "cache_read_tokens": 1024,
+              "cost_usd": 0.0021042,
+              "input_tokens": 1336,
+              "output_tokens": 41
+            }
+          },
+          {
+            "args": {
+              "order_id": "LT-4810"
+            },
+            "id": "obs-tool-lookup",
+            "latency_ms": 80,
+            "parent_id": "obs-graph",
+            "result": {
+              "items": [
+                {
+                  "name": "Cast iron kettle",
+                  "price": 5400,
+                  "sku": "KET-CI-1"
+                },
+                {
+                  "name": "Oolong sampler",
+                  "price": 3200,
+                  "sku": "OOL-SMP"
+                }
+              ],
+              "order_id": "LT-4810",
+              "refunded": 0,
+              "total": 8600
+            },
+            "started_at": "2026-11-20T14:02:12.330Z",
+            "tool_name": "lookup_order",
+            "type": "tool_call"
+          },
+          {
+            "id": "obs-model-2",
+            "latency_ms": 1550,
+            "model": "claude-sonnet-4-6",
+            "parent_id": "obs-graph",
+            "started_at": "2026-11-20T14:02:12.430Z",
+            "type": "model_call",
+            "usage": {
+              "cache_read_tokens": 1024,
+              "cost_usd": 0.0026982,
+              "input_tokens": 1522,
+              "output_tokens": 58
+            }
+          },
+          {
+            "args": {
+              "amount": 5400,
+              "order_id": "LT-4810",
+              "reason": "Kettle arrived cracked"
+            },
+            "id": "obs-tool-refund",
+            "latency_ms": 330,
+            "parent_id": "obs-graph",
+            "result": {
+              "amount": 5400,
+              "refund_id": "RE-1",
+              "status": "pending"
+            },
+            "started_at": "2026-11-20T14:02:14.000Z",
+            "tool_name": "issue_refund",
+            "type": "tool_call"
+          },
+          {
+            "id": "obs-model-3",
+            "latency_ms": 1470,
+            "model": "claude-sonnet-4-6",
+            "parent_id": "obs-graph",
+            "started_at": "2026-11-20T14:02:14.350Z",
+            "type": "model_call",
+            "usage": {
+              "cache_read_tokens": 1024,
+              "cost_usd": 0.0028812,
+              "input_tokens": 1614,
+              "output_tokens": 46
+            }
+          },
+          {
+            "id": "obs-graph",
+            "latency_ms": 4840,
+            "name": "support",
+            "started_at": "2026-11-20T14:02:11.000Z",
+            "type": "agent"
+          }
+        ],
+        "id": "6f1c2a9e-4b7d-4e21-9a0c-3d5e8f7a1b42",
+        "input": {
+          "messages": [
+            {
+              "content": "Order LT-4810 came with a cracked kettle. Can you refund it?",
+              "role": "user"
+            }
+          ]
+        },
+        "latency_ms": 4840,
+        "output": "I refunded $54.00 for the cracked kettle on order LT-4810 (refund RE-1). It will reach your card in 3 to 5 days.",
+        "started_at": "2026-11-20T14:02:11.000Z"
+      }
+    }
+  ]
+}

@@ -366,8 +366,8 @@ vectors:
       status: fail
       tags: []
       total: 1
-  - name: use plugins in order, with options, throwing, and missing
-    expect: { use: [ conformance/pass, { conformance/options: { pass: false, message: "4 words" } }, conformance/throw, missing-plugin ] }
+  - name: use plugins in order, with options, and throwing
+    expect: { use: [ conformance/pass, { conformance/options: { pass: false, message: "4 words" } }, conformance/throw ] }
     expected:
       id: v
       passes: 0
@@ -383,9 +383,6 @@ vectors:
             - message: "plugin threw: kaput"
               name: use:conformance/throw
               passed: false
-            - message: no assertion plugin named "missing-plugin" is registered
-              name: use:missing-plugin
-              passed: false
           passed: false
           recorded: false
           retries: 0
@@ -398,5 +395,18 @@ vectors:
               - lookup_order
               - issue_refund
       status: fail
+      tags: []
+      total: 1
+  - name: a use plugin nobody registered is an error naming where to register it
+    expect: { use: [ conformance/pass, missing-plugin ] }
+    expected:
+      error:
+        code: evals.plugin_not_found
+        message: 'no assertion plugin named "missing-plugin" is registered (conformance: plugins come from the harness)'
+      id: v
+      passes: 0
+      required: 1
+      runs: []
+      status: error
       tags: []
       total: 1

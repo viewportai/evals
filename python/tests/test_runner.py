@@ -267,3 +267,129 @@ def test_observer_worlds_gets_initial_and_final_states() -> None:
     states = seen[0][1]["crm"]
     assert states["initial"]["contacts"] == {}
     assert [c["name"] for c in states["final"]["contacts"].values()] == ["Ada"]
+
+
+def test_an_unannotated_agent_gets_a_case_input_that_reads_as_its_prompt() -> None:
+    seen: list[object] = []
+
+    def agent(inp):  # type: ignore[no-untyped-def]  # pyright: ignore[reportMissingParameterType, reportUnknownParameterType]
+        seen.append(inp)  # pyright: ignore[reportUnknownArgumentType]
+        return f"echo {inp}"
+
+    config = resolve_config(agent=agent)  # pyright: ignore[reportUnknownArgumentType]
+    v = run_case(case(expect={"output": "echo hi"}), RunOptions(config=config, mode="live"))
+    assert v["status"] == "pass", v
+    assert isinstance(seen[0], CaseInput)
+
+
+def test_model_matrix_runs_each_case_per_model_with_its_own_fixture_and_when_blocks() -> None:
+    seen: list[str | None] = []
+
+    def agent(inp: CaseInput) -> str:
+        seen.append(inp.model)
+        emit({"type": "model_call", "model": inp.model or "?", "usage": {"input_tokens": 100, "output_tokens": 10}})
+        return "ok"
+
+    store = MemoryFixtureStore()
+    lc = case(
+        expect={
+            "output": "ok",
+            "when": [{"model": "claude-haiku-*", "expect": {"budget": {"tokens": 50}}}],
+        }
+    )
+    report = run_cases(
+        [lc],
+        config=resolve_config(agent=agent),
+        mode="record",
+        store=store,
+        models=["claude-sonnet-4-6", "claude-haiku-4-5"],
+    )
+    assert seen == ["claude-sonnet-4-6", "claude-haiku-4-5"]
+    assert [(v["model"], v["status"]) for v in report["verdicts"]] == [
+        ("claude-sonnet-4-6", "pass"),
+        ("claude-haiku-4-5", "fail"),
+    ]
+    assert [r["model"] for r in report["models"]] == ["claude-sonnet-4-6", "claude-haiku-4-5"]
+    assert [r["pass_rate"] for r in report["models"]] == [1, 0]
+    assert sorted(store.files) == [
+        "evals/__fixtures__/c.claude-haiku-4-5.fixture.json",
+        "evals/__fixtures__/c.claude-sonnet-4-6.fixture.json",
+    ]
+    run = store.files["evals/__fixtures__/c.claude-haiku-4-5.fixture.json"]["runs"][0]["trajectory"]
+    assert run["attributes"]["viewport.evals.model"] == "claude-haiku-4-5"
+
+
+def test_repeat_classifies_failures_flaky_or_regressed() -> None:
+    calls = {"n": 0}
+
+    def flaky(_inp: CaseInput) -> str:
+        calls["n"] += 1
+        emit(model_call())
+        return "ok" if calls["n"] % 2 == 0 else "nope"
+
+    def broken(_inp: CaseInput) -> str:
+        emit(model_call())
+        return "nope"
+
+    store = MemoryFixtureStore()
+    lc = case(expect={"output": "ok"})
+    report = run_cases([lc], config=resolve_config(agent=flaky), mode="live", store=store, repeat=3)
+    v = report["verdicts"][0]
+    assert v["status"] == "fail"
+    assert v["flake"] == {"status": "flaky", "passes": 2, "reruns": 3}
+    assert report["flakes"] == {"flaky": 1, "regressed": 0}
+    assert report["ok"]  # a flaky failure does not fail the run
+    report = run_cases([lc], config=resolve_config(agent=broken), mode="live", repeat=2)
+    assert report["verdicts"][0]["flake"] == {"status": "regressed", "passes": 0, "reruns": 2}
+    assert not report["ok"]
+
+
+def test_a_simulated_user_writes_the_next_turns_until_it_stops() -> None:
+    from viewportai.evals.simulate import Conversation
+
+    seen: list[tuple[int, str]] = []
+
+    def agent(inp: CaseInput) -> str:
+        emit(model_call())
+        seen.append((inp.turn, inp.prompt))
+        return f"reply {inp.turn}"
+
+    def customer(c: Conversation) -> str | None:
+        assert c.last_reply == f"reply {c.turn - 1}"
+        return None if c.turn == 3 else f"follow-up {c.turn}"
+
+    report = run_cases(
+        [case(expect={"output": "reply 2", "events": [{"type": "message", "count": 2}]})],
+        config=resolve_config(agent=agent),
+        mode="live",
+        user=customer,
+    )
+    v = report["verdicts"][0]
+    assert v["status"] == "pass", v
+    assert seen == [(0, "hi"), (1, "follow-up 1"), (2, "follow-up 2")]
+    events = v["runs"][0]["trajectory"]["events"]
+    msgs = [e for e in events if e["type"] == "message"]
+    assert [(m["content"], m["turn"], m["attributes"]) for m in msgs] == [
+        ("follow-up 1", 1, {"simulated": True}),
+        ("follow-up 2", 2, {"simulated": True}),
+    ]
+
+
+async def test_converse_and_the_openevals_bridge_inside_trace() -> None:
+    from viewportai.evals import converse, trace
+    from viewportai.evals.simulate import openevals_user
+
+    def my_simulated_user(trajectory: list[dict[str, Any]], *, thread_id: str, **_kw: Any) -> dict[str, str]:
+        # openevals' custom simulated user shape: (trajectory, *, thread_id) -> {"role": "user", "content": ...}
+        assert thread_id == "refund-chat"
+        return {"role": "user", "content": "refund please" if not trajectory else "thanks"}
+
+    async def agent(text: str) -> str:
+        emit(model_call())
+        return f"ok: {text}"
+
+    async with trace(fixture=False) as t:
+        conv = await converse(agent, openevals_user(my_simulated_user), max_turns=2, case_id="refund-chat")
+    assert [m["content"] for m in conv.messages] == ["refund please", "ok: refund please", "thanks", "ok: thanks"]
+    simulated = [e for e in t.events if e.type == "message"]
+    assert [getattr(e, "content", None) for e in simulated] == ["refund please", "thanks"]

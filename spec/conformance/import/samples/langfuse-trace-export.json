@@ -1,0 +1,39 @@
+{
+  "id": "lf-trace-2",
+  "name": "booking",
+  "timestamp": "2026-11-21T08:30:00.000Z",
+  "input": { "question": "Book a detail for Saturday at 9am" },
+  "output": { "output": "Booked for Saturday 09:00." },
+  "observations": [
+    {
+      "id": "o-span",
+      "type": "SPAN",
+      "name": "graph",
+      "startTime": "2026-11-21T08:30:00.000Z",
+      "endTime": "2026-11-21T08:30:02.000Z",
+      "parentObservationId": null,
+      "input": { "question": "Book a detail for Saturday at 9am" },
+      "output": "Booked for Saturday 09:00."
+    },
+    {
+      "id": "o-gen",
+      "type": "GENERATION",
+      "name": "claude",
+      "startTime": "2026-11-21T08:30:00.050Z",
+      "endTime": "2026-11-21T08:30:00.950Z",
+      "parentObservationId": "o-span",
+      "model": "claude-sonnet-4-5",
+      "usage": { "input": 512, "output": 40 }
+    },
+    {
+      "id": "o-tool",
+      "type": "TOOL",
+      "name": "create_booking",
+      "startTime": "2026-11-21T08:30:01.000Z",
+      "endTime": "2026-11-21T08:30:01.250Z",
+      "parentObservationId": "o-span",
+      "input": { "slot": "2026-11-28T09:00", "service": "full detail" },
+      "output": "{\"booking_id\":\"B-77\",\"deposit_usd\":50}"
+    }
+  ]
+}

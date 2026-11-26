@@ -15,6 +15,7 @@ import { loadCasesSync } from "../case/files.js";
 import { type EvalsConfig, loadConfig, type ResolvedConfig, resolveConfig } from "../config.js";
 import { msg } from "../messages.js";
 import { type Mode, runCase, type Verdict } from "../run/runner.js";
+import type { UserTurn } from "../simulate.js";
 
 export interface DescribeCasesOptions {
   /** Use this config instead of loading `viewport.config.*`. */
@@ -26,6 +27,10 @@ export interface DescribeCasesOptions {
   mode?: Mode;
   /** Suite name. Default: `viewport evals`. */
   name?: string;
+  /** A simulated user writing the turns after each case's own (`RunOptions.user`). */
+  user?: UserTurn;
+  /** Most user turns with `user`. Default 10. */
+  maxTurns?: number;
 }
 
 /** Why a verdict fails a test, or undefined when it passes. */
@@ -60,7 +65,12 @@ export function describeCases(
         continue;
       }
       test(c.id, async () => {
-        const v = await runCase(lc, { config, ...(options.mode ? { mode: options.mode } : {}) });
+        const v = await runCase(lc, {
+          config,
+          ...(options.mode ? { mode: options.mode } : {}),
+          ...(options.user ? { user: options.user } : {}),
+          ...(options.maxTurns !== undefined ? { maxTurns: options.maxTurns } : {}),
+        });
         const failure = verdictFailure(v);
         if (failure !== undefined) throw new Error(failure);
       });

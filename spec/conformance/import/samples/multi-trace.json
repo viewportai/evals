@@ -1,0 +1,6 @@
+[
+  { "$schema": "https://getviewport.com/schemas/trajectory/v1.json", "id": "trace-a", "input": "a", "events": [ { "type": "tool_call", "tool_name": "t", "args": { "n": 1 } } ] },
+  { "$schema": "https://getviewport.com/schemas/trajectory/v1.json", "id": "trace-b", "input": "b", "events": [ { "type": "tool_call", "tool_name": "t", "args": { "n": 2 } } ] },
+  { "$schema": "https://getviewport.com/schemas/trajectory/v1.json", "id": "trace-c", "input": "c", "events": [ { "type": "tool_call", "tool_name": "t", "args": { "n": 3 } } ] },
+  { "$schema": "https://getviewport.com/schemas/trajectory/v1.json", "id": "trace-d", "input": "d", "events": [ { "type": "tool_call", "tool_name": "t", "args": { "n": 4 } } ] }
+]

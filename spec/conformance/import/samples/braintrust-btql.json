@@ -1,0 +1,168 @@
+{
+  "data": [
+    {
+      "id": "row-1",
+      "span_id": "bt-root",
+      "root_span_id": "bt-root",
+      "span_parents": [],
+      "is_root": true,
+      "_xact_id": "1000192",
+      "created": "2026-11-24T16:00:00.000Z",
+      "span_attributes": {
+        "name": "detailing-assistant",
+        "type": "task"
+      },
+      "input": "Quote a ceramic coating for a 2022 Model Y",
+      "output": "A ceramic coating for a 2022 Model Y is $1,150.",
+      "metrics": {
+        "start": 1795622400.0,
+        "end": 1795622403.5
+      },
+      "metadata": {}
+    },
+    {
+      "id": "row-2",
+      "span_id": "bt-llm-1",
+      "root_span_id": "bt-root",
+      "span_parents": [
+        "bt-root"
+      ],
+      "_xact_id": "1000193",
+      "span_attributes": {
+        "name": "Chat Completion",
+        "type": "llm"
+      },
+      "input": [
+        {
+          "role": "user",
+          "content": "Quote a ceramic coating for a 2022 Model Y"
+        }
+      ],
+      "output": [
+        {
+          "message": {
+            "role": "assistant",
+            "tool_calls": []
+          }
+        }
+      ],
+      "metrics": {
+        "start": 1795622400.25,
+        "end": 1795622401.25,
+        "prompt_tokens": 900,
+        "completion_tokens": 40,
+        "tokens": 940,
+        "prompt_cached_tokens": 600
+      },
+      "metadata": {
+        "model": "gpt-4.1-mini",
+        "provider": "openai"
+      }
+    },
+    {
+      "id": "row-3",
+      "span_id": "bt-tool-1",
+      "root_span_id": "bt-root",
+      "span_parents": [
+        "bt-root"
+      ],
+      "_xact_id": "1000194",
+      "span_attributes": {
+        "name": "price_lookup",
+        "type": "tool"
+      },
+      "input": {
+        "service": "ceramic",
+        "vehicle": {
+          "make": "Tesla",
+          "model": "Model Y",
+          "year": 2022
+        }
+      },
+      "output": {
+        "usd": 1100
+      },
+      "metrics": {
+        "start": 1795622401.5,
+        "end": 1795622401.75
+      }
+    },
+    {
+      "id": "row-3b",
+      "span_id": "bt-tool-1",
+      "root_span_id": "bt-root",
+      "span_parents": [
+        "bt-root"
+      ],
+      "_xact_id": "1000199",
+      "span_attributes": {
+        "name": "price_lookup",
+        "type": "tool"
+      },
+      "input": {
+        "service": "ceramic",
+        "vehicle": {
+          "make": "Tesla",
+          "model": "Model Y",
+          "year": 2022
+        }
+      },
+      "output": {
+        "usd": 1150,
+        "api_key": "bt-secret-should-be-redacted"
+      },
+      "metrics": {
+        "start": 1795622401.5,
+        "end": 1795622401.875
+      }
+    },
+    {
+      "id": "row-4",
+      "span_id": "bt-tool-2",
+      "root_span_id": "bt-root",
+      "span_parents": [
+        "bt-root"
+      ],
+      "_xact_id": "1000195",
+      "span_attributes": {
+        "name": "check_calendar",
+        "type": "tool"
+      },
+      "input": {
+        "date": "2026-11-29"
+      },
+      "output": null,
+      "error": {
+        "message": "calendar API timeout"
+      },
+      "metrics": {
+        "start": 1795622402.0,
+        "end": 1795622402.5
+      }
+    },
+    {
+      "id": "row-5",
+      "span_id": "bt-llm-2",
+      "root_span_id": "bt-root",
+      "span_parents": [
+        "bt-root"
+      ],
+      "_xact_id": "1000196",
+      "span_attributes": {
+        "name": "Chat Completion",
+        "type": "llm"
+      },
+      "metrics": {
+        "start": 1795622402.6,
+        "end": 1795622403.4,
+        "prompt_tokens": 1000,
+        "completion_tokens": 30,
+        "prompt_cache_creation_tokens": 100,
+        "completion_reasoning_tokens": 8
+      },
+      "metadata": {
+        "model": "gpt-4.1-mini"
+      }
+    }
+  ]
+}

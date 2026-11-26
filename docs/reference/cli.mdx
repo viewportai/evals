@@ -27,11 +27,16 @@ npx @viewportai/evals run          # one-off, without installing
 | `--tag <tag>` | only cases with this tag; repeatable |
 | `--exclude-tag <tag>` | skip cases with this tag; repeatable |
 | `--grep <pattern>` | only cases whose id or description matches the regular expression |
-| `--reporter <name[=path]>` | `pretty`, `json`, `junit`, `markdown`, `github`; repeatable. See [reporters](reporters) |
+| `--reporter <name[=path]>` | `pretty`, `json`, `junit`, `markdown`, `github`, or a score exporter: `langfuse`, `braintrust`, `langsmith`, `phoenix`, `otel`; repeatable. See [reporters](reporters) |
+| `--strict-export` | fail the run when a score export fails (default: print a warning and keep the verdicts) |
+| `--model <a,b,...>` | run every case once per model and print a side-by-side table; repeatable. Default: the config's `models`. See [model matrix](../concepts/model-matrix) |
+| `--repeat <n>` | re-run each failed case `n` times and classify it flaky (some re-run passed) or regressed (none did); flaky failures do not fail the run |
 | `--concurrency <n>` | cases in parallel; default 4 |
 | `--accept` | fill `~` placeholders in `expect` from this run's recordings |
 | `--watch` | re-run when cases, fixtures or code change |
 | `--bail` | stop starting cases after the first failure |
+| `--results`, `--no-results` | write the [results directory](../concepts/results-and-viewer) or not. Default: on locally, off under `CI` |
+| `--tenant <id>` | record the run under this tenant |
 | `--config <path>` | the config file: `viewport.config.{ts,mts,js,mjs}` or a `pyproject.toml` |
 
 Output, the same in both languages (here, two cases rescored against the quickstart example's fixture):
@@ -58,10 +63,10 @@ calls with tokens and cost, tool calls with arguments, approvals and skill loads
 
 ## schema
 
-`viewport-evals schema [case|fixture|report|verdict]` prints a JSON Schema. `--project` writes
-`.viewport/case.schema.json`: the case schema with your registered agent names and assertion plugin options, for
-editor autocomplete. Point case files at a schema with a modeline:
-`# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json`.
+`viewport-evals schema [name]` prints a JSON Schema: `case` (the default), `fixture`, `report`, `verdict`, `run`,
+`index`, `world`, `invariants` or `trajectory_diff`. `--project` writes `.viewport/case.schema.json`: the case schema
+with your registered agent names and assertion plugin options, for editor autocomplete. Point case files at a schema
+with a modeline: `# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json`.
 
 ## init
 
@@ -71,9 +76,45 @@ are left alone.
 
 ## import
 
-`viewport-evals import <file> --case <id> [--append] [--out <fixture.json>] [--config <path>]` writes a trajectory
-(JSON or JSONL) or OTLP JSON GenAI spans into a case's fixture, for `--mode rescore`. `--append` adds runs instead
-of replacing them.
+`viewport-evals import <source> --case <id> [options]` turns production traces into regression tests: a fixture whose
+runs are the traces (`source: imported`), plus a case file with `~` placeholders when `--case` names a new case. See
+[production replay](../concepts/production-replay).
+
+| Source | Credentials and settings |
+|---|---|
+| `langfuse:<trace id>` | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` |
+| `langsmith:<trace id>` | `LANGSMITH_API_KEY`, `LANGSMITH_ENDPOINT`, `LANGSMITH_PROJECT_ID` (optional) |
+| `braintrust:<root span id>` | `BRAINTRUST_API_KEY`, `BRAINTRUST_PROJECT_ID`, `BRAINTRUST_API_URL` |
+| a file or directory | trajectory JSON or JSONL segments, trajectory store records, OTLP JSON, or a Langfuse, LangSmith or Braintrust export |
+
+| Flag | Does |
+|---|---|
+| `--case <id>` | the case to write (required) |
+| `--sample <n>` | pick `n` traces and write one case each (`<id>-1`, `<id>-2`, ...) |
+| `--tag <tag>` | add a tag to new cases; repeatable, such as `--tag golden` |
+| `--redact <keys>` | extra comma-separated keys whose values are redacted |
+| `--dir <dir>` | where new cases go (default: the first cases glob's directory) |
+| `--append` | add runs to an existing fixture instead of replacing it |
+| `--out <file>` | write the fixture here (one case only; no case file) |
+
+## diff
+
+`viewport-evals diff <baseline> <candidate>` compares two runs: tool steps aligned by longest common subsequence with
+argument diffs, the output, and model call, token, cost and latency deltas. Each side is a fixture, a report (with
+`--case`), a trajectory JSON or JSONL file, or an import source. `--against imported <candidate>` uses the imported
+trace as the baseline. `--run <n>` picks a run (1-based), `--json` prints `evals/trajectory_diff/v1`, `--out <file>`
+also writes it, and `--fail-on-change` exits 1 when anything changed.
+
+## ui
+
+`viewport-evals ui [dir] [--port 7073] [--open] [--bundle <dir>]` serves the results directory on
+`http://127.0.0.1:7073/`, read-only and reachable from this machine only, until ctrl+c. `--port 0` picks a free port;
+`--bundle` serves a viewer build. See [results and the viewer](../concepts/results-and-viewer).
+
+## results reindex
+
+`viewport-evals results reindex [dir]` rebuilds the run, case and attempt indexes of a results directory from its run
+directories. Safe while other runs write: the runs index is rewritten under its lock.
 
 ## migrate
 
@@ -90,6 +131,8 @@ of replacing them.
 | `VIEWPORT_EVALS_CASES` | case globs, comma-separated |
 | `VIEWPORT_EVALS_FIXTURES_DIR` | one directory for all case fixtures |
 | `VIEWPORT_EVALS_INSTRUMENT` | `true`, `false`, or adapter slugs, comma-separated |
+| `VIEWPORT_EVALS_RESULTS_DIR` | the results directory |
+| `VIEWPORT_EVALS_MODELS` | the model matrix, comma-separated |
 | `CI` | when set (and not `false`), the default mode is `replay` and missing fixtures fail |
 | `GITHUB_ACTIONS` | when `true`, the `github` reporter is added |
 | `NO_COLOR` | plain output |

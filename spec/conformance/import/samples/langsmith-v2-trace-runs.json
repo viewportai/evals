@@ -1,0 +1,75 @@
+{
+  "items": [
+    {
+      "id": "018e4c7e-0000-7000-8000-000000000001",
+      "trace_id": "018e4c7e-0000-7000-8000-000000000001",
+      "name": "LangGraph",
+      "run_type": "CHAIN",
+      "status": "SUCCESS",
+      "start_time": "2026-11-22T14:00:00.000Z",
+      "end_time": "2026-11-22T14:00:03.500Z",
+      "parent_run_ids": [],
+      "inputs": { "messages": [{ "type": "human", "content": "Cancel my 3pm and tell Sam." }] },
+      "outputs": {
+        "messages": [
+          { "type": "human", "content": "Cancel my 3pm and tell Sam." },
+          { "type": "ai", "content": [{ "type": "text", "text": "Cancelled the 3pm and messaged Sam." }] }
+        ]
+      }
+    },
+    {
+      "id": "018e4c7e-0000-7000-8000-000000000002",
+      "trace_id": "018e4c7e-0000-7000-8000-000000000001",
+      "name": "ChatAnthropic",
+      "run_type": "LLM",
+      "status": "SUCCESS",
+      "start_time": "2026-11-22T14:00:00.100Z",
+      "end_time": "2026-11-22T14:00:01.100Z",
+      "parent_run_ids": ["018e4c7e-0000-7000-8000-000000000001"],
+      "extra": { "invocation_params": { "model": "claude-haiku-4-5" }, "metadata": { "ls_provider": "anthropic", "ls_model_name": "claude-haiku-4-5" } },
+      "prompt_tokens": 1200,
+      "completion_tokens": 64,
+      "total_cost": 0.00152,
+      "prompt_token_details": { "raw": { "cache_read": 1000 } }
+    },
+    {
+      "id": "018e4c7e-0000-7000-8000-000000000003",
+      "trace_id": "018e4c7e-0000-7000-8000-000000000001",
+      "name": "cancel_event",
+      "run_type": "TOOL",
+      "status": "SUCCESS",
+      "start_time": "2026-11-22T14:00:01.200Z",
+      "end_time": "2026-11-22T14:00:01.400Z",
+      "parent_run_ids": ["018e4c7e-0000-7000-8000-000000000001"],
+      "inputs": { "input": "{'event_id': 'ev-15'}" },
+      "outputs": { "output": { "cancelled": true } }
+    },
+    {
+      "id": "018e4c7e-0000-7000-8000-000000000004",
+      "trace_id": "018e4c7e-0000-7000-8000-000000000001",
+      "name": "send_message",
+      "run_type": "TOOL",
+      "status": "SUCCESS",
+      "start_time": "2026-11-22T14:00:01.500Z",
+      "end_time": "2026-11-22T14:00:01.700Z",
+      "parent_run_ids": ["018e4c7e-0000-7000-8000-000000000001"],
+      "inputs": { "to": "sam", "text": "Your 3pm is cancelled." },
+      "outputs": { "output": { "lc": 1, "type": "constructor", "id": ["langchain", "schema", "messages", "ToolMessage"], "kwargs": { "content": "{\"sent\": true}", "tool_call_id": "toolu_02", "name": "send_message" } } }
+    },
+    {
+      "id": "018e4c7e-0000-7000-8000-000000000005",
+      "trace_id": "018e4c7e-0000-7000-8000-000000000001",
+      "name": "ChatAnthropic",
+      "run_type": "LLM",
+      "status": "SUCCESS",
+      "start_time": "2026-11-22T14:00:01.800Z",
+      "end_time": "2026-11-22T14:00:03.400Z",
+      "parent_run_ids": ["018e4c7e-0000-7000-8000-000000000001"],
+      "extra": { "metadata": { "ls_provider": "anthropic", "ls_model_name": "claude-haiku-4-5" } },
+      "prompt_tokens": 1300,
+      "completion_tokens": 20,
+      "total_cost": "0.00071",
+      "completion_token_details": { "raw": { "reasoning": 0 } }
+    }
+  ]
+}

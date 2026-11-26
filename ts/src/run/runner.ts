@@ -12,16 +12,21 @@
  */
 import {
   type Clock,
+  canonicalJson,
   compareCodePoints,
+  trace as coreTrace,
   type ErrorInfo,
   type Event,
+  formatDuration,
   type IdGenerator,
   isoTimestamp,
   type Judge,
   type JudgeRequest,
+  parseDuration,
   type Sink,
   stableJson,
   systemClock,
+  type Tool,
   TRAJECTORY_SCHEMA_URL,
   type Trajectory,
   TrajectoryRecorder,
@@ -30,16 +35,19 @@ import {
   withSink,
 } from "@viewportai/core";
 import type { LoadedCase } from "../case/load.js";
-import type { Case, ChatMessage, Expect } from "../case/types.js";
+import type { Case, ChatMessage, Expect, ScriptStep } from "../case/types.js";
+import { runOnClock, SimulatedClock, toolBusySink, wallSleep } from "../clock/index.js";
 import { type Agent, type CaseInput, type ResolvedConfig, resolveAgent, resolveWorld } from "../config.js";
 import { ViewportEvalsError } from "../errors.js";
-import { type AssertionResult, evaluate, readsTrajectory } from "../expect/evaluate.js";
+import { assertBaseline } from "../expect/baseline.js";
+import { type AssertionResult, evaluate, MODEL_ATTRIBUTE, readsTrajectory } from "../expect/evaluate.js";
 import {
   type Fixture,
   type FixtureRun,
   type FixtureStore,
   fileFixtureStore,
   fixturePathFor,
+  importedOf,
   type Judgment,
   judgmentKey,
   newFixture,
@@ -47,9 +55,12 @@ import {
 } from "../fixture.js";
 import { unionInvariants } from "../invariants/load.js";
 import type { Invariant } from "../invariants/types.js";
+import { classifyFlake, type Flake, flakeCounts, type ModelRow, modelSummary } from "../matrix.js";
 import { msg } from "../messages.js";
 import { trajectoryCost } from "../pricing.js";
 import { ReplaySession, withReplay } from "../replay/index.js";
+import { type ToolMiss, ToolServer, withToolServer } from "../replay/tools.js";
+import { DEFAULT_MAX_TURNS, nextMessage, simulatedMessage, type UserTurn } from "../simulate.js";
 import { dedupeEvents } from "../trace/dedupe.js";
 import { latencyMs, modelCalls, tokenTotals, toolNames } from "../trajectory.js";
 import { isPlainObject } from "../util.js";
@@ -93,6 +104,10 @@ export interface Verdict {
   runs: RunResult[];
   error?: { code: string; message: string };
   reason?: string;
+  /** The model this verdict qualifies (`run --model`, `models:`): one verdict per case and model. */
+  model?: string;
+  /** `run --repeat N`: the failure re-run N times, flaky or regressed. */
+  flake?: Flake;
   duration_ms?: number;
 }
 
@@ -105,6 +120,10 @@ export interface Report {
   /** Runs that called real models and were written to fixtures. */
   recorded: number;
   verdicts: Verdict[];
+  /** The model matrix, one row per model in run order. */
+  models?: ModelRow[];
+  /** `run --repeat N`: failed cases classified. `ok` ignores flaky failures. */
+  flakes?: { flaky: number; regressed: number };
   duration_ms: number;
 }
 
@@ -182,12 +201,50 @@ export interface RunOptions {
   onCaseDone?: (v: Verdict) => void;
   /** Streams attempts and events while cases run. */
   observer?: RunObserver;
+  /**
+   * `runCase`: the model this run qualifies. The agent gets it as `CaseInput.model`, `when` blocks match it, the
+   * fixture is `<id>.<model>.fixture.json` and the verdict carries it.
+   */
+  model?: string;
+  /** `runCases`: the model matrix (`run --model a,b`); default `config.models`. One verdict per case and model. */
+  models?: readonly string[];
+  /**
+   * `runCases`: re-run each failed case this many times and classify it flaky (some re-run passed) or regressed (none
+   * did). `ok` ignores flaky failures. Re-runs never write fixtures.
+   */
+  repeat?: number;
+  /**
+   * A simulated user (`converse`, `openevalsUser` in `@viewportai/evals`): after the case's own prompt or turns, it
+   * writes each next turn from the conversation so far until it returns null or `maxTurns` turns ran. Not used by
+   * `input.script` cases.
+   */
+  user?: UserTurn;
+  /** Most user turns with `user`, the case's own included. Default 10. */
+  maxTurns?: number;
 }
 
 export const isCi = (env: Record<string, string | undefined> = process.env): boolean =>
   env.CI !== undefined && env.CI !== "" && env.CI !== "false" && env.CI !== "0";
 
 /** The mode when none is given: `VIEWPORT_EVALS_MODE`, else `replay` in CI, else `auto`. */
+/** An imported run whose model calls were never recorded. */
+const unrecordedImport = (f: Fixture): boolean =>
+  f.runs.some((r) => r.source === "imported" && r.exchanges === undefined);
+
+/** `on_miss: world`: the first world instance (by name) with a tool of that name. */
+const worldToolOf =
+  (worlds: Readonly<Record<string, WorldInstance<object>>>) =>
+  (name: string): Tool | undefined => {
+    for (const key of Object.keys(worlds).sort()) {
+      const t = worlds[key]?.tools.find((x) => x.name === name);
+      if (t) return t;
+    }
+    return undefined;
+  };
+
+const toolMissMessage = (m: ToolMiss): string =>
+  `${m.tool_name}(${canonicalJson(m.args ?? {})}) is not in the recording; set replay.on_miss to world or live to run it`;
+
 export function defaultMode(env: Record<string, string | undefined> = process.env): Mode {
   const m = env.VIEWPORT_EVALS_MODE;
   if (m !== undefined && m !== "") {
@@ -237,6 +294,54 @@ class Timeout extends Error {
 }
 
 /** Run the agent once across every turn of the case, capturing events. Never throws for agent errors. */
+type Step = {
+  user?: string | undefined;
+  approval?: Record<string, unknown>;
+  event?: Record<string, unknown>;
+  advance?: string;
+};
+
+/** The case's episodes: `input.script`, or, for a case on a clock, its prompt or turns as user steps. */
+function scriptOf(c: Case): Step[] | undefined {
+  if (typeof c.input !== "string" && c.input.script?.length) return c.input.script.map((s: ScriptStep) => ({ ...s }));
+  if (c.clock === undefined) return undefined;
+  const { turns } = turnsOf(c);
+  return turns.length ? turns.map((t) => ({ user: t })) : [{ user: undefined }];
+}
+
+function eventOf(step: Step): Record<string, unknown> {
+  if (step.approval) return { type: "approval", ...step.approval };
+  if (step.event) return { ...step.event };
+  return { type: "user", content: step.user ?? "" };
+}
+
+const caseClock = (c: Case): SimulatedClock | undefined =>
+  c.clock === undefined
+    ? undefined
+    : new SimulatedClock(c.clock.start, c.clock.max_simulated ? { maxSimulated: c.clock.max_simulated } : {});
+
+/** Cases on a clock patch the process's timers and Date, so they run one at a time. */
+let clockChain: Promise<void> = Promise.resolve();
+async function withClockLock<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = clockChain;
+  let release = () => {};
+  clockChain = new Promise<void>((r) => {
+    release = r;
+  });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+const named = (name: string, message: string): Error => Object.assign(new Error(message), { name });
+
+/**
+ * Run the agent once across every turn (or episode) of the case, capturing events. Never throws for agent errors. A
+ * case with `clock` runs on its own simulated clock (`timeout_ms` stays on wall time).
+ */
 export async function runAgentOnce(
   c: Case,
   agent: Agent,
@@ -251,18 +356,29 @@ export async function runAgentOnce(
     onEvent?: (event: Event) => void;
     /** Worlds to give the agent: fresh instances for this call, shared by its turns. */
     worlds?: Readonly<Record<string, DeclaredWorld>>;
+    /** Called with the fresh world instances before the agent runs (tool stubs resolve `on_miss: world` there). */
+    onWorlds?: (worlds: Readonly<Record<string, WorldInstance<object>>>) => void;
+    /** The model this run qualifies: `CaseInput.model` and the `viewport.evals.model` trajectory attribute. */
+    model?: string;
+    /** A simulated user writing the turns after the case's own (see `RunOptions.user`). */
+    user?: UserTurn;
+    maxTurns?: number;
   } = {},
 ): Promise<Trajectory> {
   const { history, turns, context } = turnsOf(c);
+  const script = scriptOf(c);
+  const sim = caseClock(c);
+  const clock = sim ?? opts.clock;
   const worlds = Object.fromEntries(
     Object.entries(opts.worlds ?? {}).map(([name, d]) => [
       name,
       d.world.create(d.seed, { name }) as WorldInstance<object>,
     ]),
   );
+  opts.onWorlds?.(worlds);
   const recorder = new TrajectoryRecorder({
     input: c.input,
-    ...(opts.clock ? { clock: opts.clock } : {}),
+    ...(clock ? { clock } : {}),
     ...(opts.ids ? { ids: opts.ids } : {}),
   });
   opts.onStart?.({
@@ -275,7 +391,9 @@ export async function runAgentOnce(
   const { onEvent } = opts;
   const sink: Sink = {
     emit: (e: Event) => {
-      recorder.emit(e.turn === undefined ? { ...e, turn } : e);
+      let kept = e.turn === undefined ? { ...e, turn } : e;
+      if (script && kept.episode_id === undefined) kept = { ...kept, episode_id: `ep_${turn}` };
+      recorder.emit(kept);
       if (onEvent) onEvent(recorder.events[recorder.events.length - 1] as Event);
     },
   };
@@ -287,39 +405,180 @@ export async function runAgentOnce(
   const timerStop = new AbortController();
   let output: unknown;
   let error: ErrorInfo | undefined;
-  try {
-    const work = (async () => {
-      const steps = turns.length ? turns : [undefined];
-      for (const [i, text] of steps.entries()) {
-        turn = i;
-        if (text !== undefined) messages.push({ role: "user", content: text });
-        const lastUser = [...messages].reverse().find((m) => m.role === "user");
-        const input: CaseInput = {
-          prompt: lastUser?.content ?? "",
-          history: [...messages],
-          context,
-          session,
-          caseId: c.id,
+
+  /** Take one agent call's return: a trajectory's events and error, or its output. */
+  const finishCall = (r: unknown) => {
+    if (isTrajectory(r)) {
+      // Agents built on a framework that returns a whole trajectory: adopt its events and outcome.
+      for (const e of r.events) sink.emit(e);
+      if (r.error) throw named(r.error.type, r.error.message);
+      output = r.output;
+    } else output = r;
+    messages.push({ role: "assistant", content: asText(output) });
+  };
+
+  const inputFor = (i: number, event: Record<string, unknown> | null): CaseInput => {
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    return {
+      prompt: lastUser?.content ?? "",
+      history: [...messages],
+      context,
+      session,
+      caseId: c.id,
+      turn: i,
+      signal: ac.signal,
+      worlds,
+      event,
+      episode: i,
+      ...(opts.model !== undefined ? { model: opts.model } : {}),
+    };
+  };
+
+  const work = async () => {
+    const steps: Array<string | undefined> = turns.length ? turns : opts.user ? [] : [undefined];
+    const userState: Record<string, unknown> = {};
+    const max = opts.maxTurns ?? DEFAULT_MAX_TURNS;
+    for (let i = 0; ; i++) {
+      let text: string | undefined;
+      if (i < steps.length) text = steps[i];
+      else if (opts.user && i < max) {
+        // A simulated user writes the next turn (outside the agent's capture, inside record and replay).
+        const last = [...messages].reverse().find((m) => m.role === "assistant");
+        const produced = await nextMessage(opts.user, {
+          messages: messages.map((m) => ({ ...m })),
+          lastReply: last?.content ?? null,
           turn: i,
-          signal: ac.signal,
+          caseId: c.id,
           worlds,
-        };
-        const r = await withSink(sink, () => agent(input));
-        if (isTrajectory(r)) {
-          // Agents built on a framework that returns a whole trajectory: adopt its events and outcome.
-          for (const e of r.events) sink.emit(e);
-          if (r.error) throw Object.assign(new Error(r.error.message), { name: r.error.type });
-          output = r.output;
-        } else output = r;
-        messages.push({ role: "assistant", content: asText(output) });
+          session: userState,
+        });
+        if (produced === null) break;
+        text = produced;
+        turn = i;
+        sink.emit(simulatedMessage(produced));
+      } else break;
+      turn = i;
+      if (text !== undefined) messages.push({ role: "user", content: text });
+      const r = await withSink(sink, () => agent(inputFor(i, null)));
+      finishCall(r);
+    }
+  };
+
+  /**
+   * Run `input.script`: each step is an episode. User, approval and event steps call the agent once; an agent call
+   * still waiting on simulated time when nothing else can run is suspended and resumes when a later `advance` wakes
+   * its timer. `advance` moves the clock between a `suspend` and a `resume` event.
+   */
+  const episodes = async (steps: Step[]) => {
+    type Finished = { ok: true; value: unknown } | { ok: false; error: unknown };
+    const finished: Finished[] = [];
+    const suspended: Array<{ i: number; done: () => boolean }> = [];
+    const busy = sim ? toolBusySink(sim) : undefined;
+    const quiet = async () => {
+      // Nothing runs: no pending callback, nothing holding the clock, no new event for a few ms of real time.
+      let stable = 0;
+      let seen = -1;
+      while (stable < 3) {
+        await (sim ? sim.settle() : Promise.resolve());
+        const n = recorder.events.length + finished.length;
+        stable = n === seen && !sim?.busy ? stable + 1 : 0;
+        seen = n;
+        await wallSleep(2);
       }
-    })();
+    };
+    const takeFinished = () => {
+      while (finished.length) {
+        const f = finished.shift() as Finished;
+        if (!f.ok) throw f.error;
+        finishCall(f.value);
+      }
+    };
+    const call = async (input: CaseInput): Promise<unknown> => {
+      const run = async () => await withSink(sink, () => agent(input));
+      if (!sim || !busy) return await run();
+      // Spans read the scope's clock: a trace scope puts the simulated clock there (its events reach our sinks too).
+      return (await coreTrace(() => withSink(busy, run), { clock: sim })).result;
+    };
+    for (const [i, step] of steps.entries()) {
+      turn = i;
+      if (step.advance !== undefined) {
+        const s = sim as SimulatedClock; // validation: advance needs a clock
+        const ms = parseDuration(step.advance);
+        const target = s.now() + ms;
+        if (target - s.start > s.maxSimulated) {
+          throw new ViewportEvalsError(
+            "evals.simulated_time_exceeded",
+            `advance ${step.advance} would pass max_simulated (${formatDuration(s.maxSimulated)} after ${isoTimestamp(s.start)})`,
+          );
+        }
+        const waitId = `advance-${i}`;
+        sink.emit({
+          type: "suspend",
+          wait_id: waitId,
+          wait_for: "timer",
+          until: isoTimestamp(target),
+          started_at: s.iso(),
+        } as Event);
+        await s.advance(ms, { settle: quiet });
+        await quiet();
+        takeFinished();
+        sink.emit({ type: "resume", wait_id: waitId, waited_ms: ms, started_at: s.iso() } as Event);
+        continue;
+      }
+      const event = eventOf(step);
+      if (step.user !== undefined) messages.push({ role: "user", content: step.user });
+      let done = false;
+      const task = call(inputFor(i, event)).then(
+        (value) => {
+          done = true;
+          finished.push({ ok: true, value });
+        },
+        (err: unknown) => {
+          done = true;
+          finished.push({ ok: false, error: err });
+        },
+      );
+      if (!sim) await task;
+      else {
+        while (!done) {
+          await quiet();
+          if (!done && !sim.busy && sim.nextDue() !== undefined) {
+            suspended.push({ i, done: () => done }); // waits on the clock: the next advance resumes it
+            break;
+          }
+        }
+        await quiet();
+      }
+      takeFinished();
+    }
+    if (sim) await quiet();
+    takeFinished();
+    const waiting = suspended.filter((s) => !s.done());
+    if (waiting.length) {
+      finished.length = 0;
+      throw named(
+        "EpisodeSuspended",
+        `episode ${(waiting[0] as { i: number }).i} still waits on the clock when the script ends; add an advance step after it`,
+      );
+    }
+  };
+
+  const body = async () => {
+    if (!script) return await work();
+    if (!sim) return await episodes(script);
+    return await withClockLock(() => runOnClock(sim, () => episodes(script), "timers", { auto: false }));
+  };
+
+  try {
     const ms = opts.timeoutMs;
+    // In simulated runs the clock jumps (and patched timers follow it); timeout_ms is a real-time safety net.
+    const deadline = (n: number) =>
+      sim ? wallSleep(n, timerStop.signal) : (clock ?? systemClock).sleep(n, timerStop.signal);
     await (ms === undefined
-      ? work
+      ? body()
       : Promise.race([
-          work,
-          (opts.clock ?? systemClock).sleep(ms, timerStop.signal).then(
+          body(),
+          deadline(ms).then(
             () => {
               ac.abort(new Timeout(ms));
               throw new Timeout(ms);
@@ -334,7 +593,21 @@ export async function runAgentOnce(
     opts.signal?.removeEventListener("abort", onAbort);
   }
   const t = recorder.finish(error ? { output, error } : { output });
-  return { ...t, events: dedupeEvents(t.events) };
+  const out: Trajectory = { ...t, events: dedupeEvents(t.events) };
+  if (opts.model !== undefined) out.attributes = { ...(out.attributes ?? {}), [MODEL_ATTRIBUTE]: opts.model };
+  return out;
+}
+
+/**
+ * `<id>.fixture.json` for a run without a model; `<id>.<model>.fixture.json` in a model matrix (unsafe file name
+ * characters become `-`), so each model records and replays its own traffic.
+ */
+export function modelFixturePath(path: string, model: string | undefined): string {
+  if (model === undefined) return path;
+  const safe = model.replace(/[^A-Za-z0-9._-]/g, "-");
+  return path.endsWith(".fixture.json")
+    ? `${path.slice(0, -".fixture.json".length)}.${safe}.fixture.json`
+    : `${path}.${safe}`;
 }
 
 // ---------------------------------------------------------------- judges with the fixture's judgment cache
@@ -374,7 +647,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
   const ci = opts.ci ?? isCi();
   const mode = opts.mode ?? defaultMode();
   const store = opts.store ?? fileFixtureStore;
-  const fixturePath = fixturePathFor(c, lc.file, config.fixturesDir);
+  const fixturePath = modelFixturePath(fixturePathFor(c, lc.file, config.fixturesDir), opts.model);
   const total = c.runs ?? 1;
   const required = requiredPasses(c, total);
   const base: Verdict = {
@@ -389,6 +662,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
     runs: [],
   };
   if (c.description !== undefined) base.description = c.description;
+  if (opts.model !== undefined) base.model = opts.model;
   const done = (v: Partial<Verdict>): Verdict => ({
     ...base,
     ...v,
@@ -429,8 +703,17 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
         });
       effective = "replay";
     } else if (mode === "auto") {
-      effective = fixture && !stale ? "replay" : "record";
+      // An imported trace has tool results but no model traffic: its first local run records the model calls.
+      effective = fixture && !stale && !unrecordedImport(fixture) ? "replay" : "record";
     } else effective = mode;
+
+    // The baseline of run i: the imported trajectory it came from (tool stubs serve from it; expect.baseline diffs
+    // against it). Record and live modes do not replay the fixture but still read it for that.
+    const stubs = c.replay?.tools === "recorded";
+    const prior =
+      fixture ??
+      (stubs || c.expect?.baseline !== undefined ? await store.read(fixturePath).catch(() => undefined) : undefined);
+    const baselineOf = (i: number): Trajectory | undefined => importedOf(prior?.runs[i] ?? prior?.runs[0]);
 
     const judgments: Record<string, Judgment> = { ...(fixture?.judgments ?? {}) };
     // A judgment cache miss may call the judge, except in CI and in strict replay: CI never pays for a model.
@@ -448,6 +731,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
       plugins: config.assertions,
       case: c,
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.model !== undefined ? { model: opts.model } : {}),
     });
 
     const runs: RunResult[] = [];
@@ -458,13 +742,18 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
       raw: Trajectory,
       retries: number,
       recorded: boolean,
+      baseline?: Trajectory,
     ): Promise<RunResult | { error: { code: string; message: string } }> => {
       // Stored trajectories (older fixtures, imports) may hold the same call from two capture layers.
       const t: Trajectory = { ...raw, events: dedupeEvents(raw.events) };
       if (!t.error && !c.allow_empty && readsTrajectory(c.expect) && modelCalls(t).length === 0) {
         return { error: errorVerdict("evals.nothing_captured", msg("verdict.nothing_captured", { hint: "" })) };
       }
-      const assertions = await evaluate(expect, t, ctxFor());
+      const ctx = ctxFor();
+      const assertions = [
+        ...(await evaluate(expect, t, ctx)),
+        ...(await assertBaseline(c.expect?.baseline, t, baseline, ctx)),
+      ];
       if (declares && opts.observer?.worlds) {
         const states: Record<string, WorldStates> = {};
         for (const [name, initial] of Object.entries(initials)) {
@@ -485,7 +774,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
 
     if (effective === "rescore") {
       for (const r of (fixture as Fixture).runs.slice(0, Math.max(total, 1))) {
-        const res = await evaluateRun(r.trajectory, 0, false);
+        const res = await evaluateRun(r.trajectory, 0, false, importedOf(r));
         if ("error" in res) return done({ status: "error", error: res.error, runs });
         runs.push(res);
         if (res.passed) passes++;
@@ -498,7 +787,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
         const recordedRun = effective === "replay" ? (fixture as Fixture).runs[i] : undefined;
         // A recorded run without exchanges (an imported trace) can only be rescored.
         if (recordedRun && recordedRun.exchanges === undefined) {
-          const res = await evaluateRun(recordedRun.trajectory, 0, false);
+          const res = await evaluateRun(recordedRun.trajectory, 0, false, importedOf(recordedRun));
           if ("error" in res) return done({ status: "error", error: res.error, runs });
           runs.push(res);
           if (res.passed) passes++;
@@ -507,6 +796,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
         let retries = 0;
         let t: Trajectory;
         let session: ReplaySession;
+        const baseline = baselineOf(i);
         const attempt = runs.length + 1;
         const observer = opts.observer;
         const observe = observer
@@ -521,20 +811,37 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
             exchanges: recordedRun?.exchanges ?? [],
             ...config.replay,
           });
-          t = await withReplay(session, () =>
-            runAgentOnce(c, agent, {
-              ...(c.timeout_ms !== undefined ? { timeoutMs: c.timeout_ms } : {}),
-              ...(opts.signal ? { signal: opts.signal } : {}),
-              ...(opts.clock ? { clock: opts.clock } : {}),
-              ...(opts.ids ? { ids: opts.ids } : {}),
-              ...(declares ? { worlds } : {}),
-              ...observe,
-            }),
-          );
+          const server = stubs
+            ? new ToolServer(baseline ?? { events: [] }, { onMiss: c.replay?.on_miss ?? "error" })
+            : undefined;
+          const run = () =>
+            withReplay(session, () =>
+              runAgentOnce(c, agent, {
+                ...(c.timeout_ms !== undefined ? { timeoutMs: c.timeout_ms } : {}),
+                ...(opts.signal ? { signal: opts.signal } : {}),
+                ...(opts.clock ? { clock: opts.clock } : {}),
+                ...(opts.ids ? { ids: opts.ids } : {}),
+                ...(declares ? { worlds } : {}),
+                ...(server ? { onWorlds: (w) => void (server.worldTool = worldToolOf(w)) } : {}),
+                ...(opts.model !== undefined ? { model: opts.model } : {}),
+                ...(opts.user ? { user: opts.user } : {}),
+                ...(opts.maxTurns !== undefined ? { maxTurns: opts.maxTurns } : {}),
+                ...observe,
+              }),
+            );
+          t = await (server ? withToolServer(server, run) : run());
           if (session.misses.length) {
             return done({
               status: "error",
               error: errorVerdict("evals.recording_miss", session.misses[0]?.message ?? "recording miss"),
+              runs,
+            });
+          }
+          const toolMiss = server?.misses.find((m) => m.handled === "error");
+          if (toolMiss) {
+            return done({
+              status: "error",
+              error: errorVerdict("evals.replay_tool_miss", toolMissMessage(toolMiss)),
               runs,
             });
           }
@@ -544,10 +851,15 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
           }
           break;
         }
-        if (effective === "record") recordedRuns.push({ exchanges: [...session.exchanges], trajectory: t });
+        if (effective === "record")
+          recordedRuns.push({
+            ...(baseline ? { source: "imported" as const, baseline } : {}),
+            exchanges: [...session.exchanges],
+            trajectory: t,
+          });
         // `recorded` means real model traffic was captured (and billed), not merely that a fixture was written.
         const recorded = effective === "record" && session.exchanges.length > 0;
-        const res = await evaluateRun(t, retries, recorded);
+        const res = await evaluateRun(t, retries, recorded, baseline);
         if ("error" in res) return done({ status: "error", error: res.error, runs });
         runs.push(res);
         if (res.passed) passes++;
@@ -597,9 +909,14 @@ async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T) => P
 export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): Promise<Report> {
   const started = performance.now();
   const mode = opts.mode ?? defaultMode();
-  const verdicts = await pool(cases, opts.concurrency ?? opts.config.concurrency, async (lc) => {
+  const models = [...(opts.models ?? opts.config.models ?? [])];
+  const repeat = opts.repeat ?? 0;
+  const jobs = cases.flatMap((lc) => (models.length ? models : [undefined]).map((model) => ({ lc, model })));
+  const verdicts = await pool(jobs, opts.concurrency ?? opts.config.concurrency, async ({ lc, model }) => {
     opts.onCaseStart?.(lc);
-    const v = await runCase(lc, { ...opts, mode });
+    const caseOpts: RunOptions = { ...opts, mode, ...(model !== undefined ? { model } : {}) };
+    let v = await runCase(lc, caseOpts);
+    if (repeat > 0 && v.status === "fail") v = { ...v, flake: await rerun(lc, caseOpts, repeat) };
     opts.onCaseDone?.(v);
     return v;
   });
@@ -609,7 +926,8 @@ export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): 
     counts[v.status]++;
     recorded += v.runs.filter((r) => r.recorded).length;
   }
-  return {
+  const flakes = flakeCounts(verdicts);
+  const report: Report = {
     $schema: "https://getviewport.com/schemas/evals/report/v1.json",
     tool: {
       package: "@viewportai/evals",
@@ -618,9 +936,23 @@ export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): 
     },
     mode,
     counts,
-    ok: counts.fail === 0 && counts.error === 0 && counts.xpass === 0,
+    // With --repeat, a failure that passed on a re-run is flaky and does not fail the report; a regressed one does.
+    ok: counts.fail - flakes.flaky === 0 && counts.error === 0 && counts.xpass === 0,
     recorded,
     verdicts,
     duration_ms: Math.round(performance.now() - started),
   };
+  if (models.length) report.models = modelSummary(verdicts, models);
+  if (repeat > 0) report.flakes = flakes;
+  return report;
+}
+
+/** Re-run a failed case `times` times, without observers or fixture writes, and classify the failure. */
+async function rerun(lc: LoadedCase, opts: RunOptions, times: number): Promise<Flake> {
+  const inner = opts.store ?? fileFixtureStore;
+  const store: FixtureStore = { read: (path) => inner.read(path), write: async () => {} };
+  const { observer: _observer, onCaseStart: _start, onCaseDone: _done, ...rest } = opts;
+  let passes = 0;
+  for (let i = 0; i < times; i++) if ((await runCase(lc, { ...rest, store })).status === "pass") passes++;
+  return classifyFlake(passes, times);
 }

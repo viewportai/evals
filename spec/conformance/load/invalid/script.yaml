@@ -1,0 +1,13 @@
+# input.script and clock: shapes, durations, instants, one kind per step, and advance needing a clock.
+id: bad-script
+clock: { start: "2026-13-01T00:00:00Z", max_simulated: 3 weeks, at: now }
+input:
+  turns: [ hi ]
+  script:
+    - {}
+    - { user: hi, advance: 1h }
+    - approval: { decision: approved }
+    - event: { amount: 1 }
+    - sleep: 2h
+    - advance: 90
+    - user
