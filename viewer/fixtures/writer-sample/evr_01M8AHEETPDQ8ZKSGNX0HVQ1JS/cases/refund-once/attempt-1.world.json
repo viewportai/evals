@@ -1,0 +1,32 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/world/v1.json",
+  "worlds": {
+    "shop": {
+      "after": {
+        "open": true,
+        "refunds": {
+          "A-1-0": {
+            "amount": 1.5,
+            "order_id": "A-1"
+          }
+        }
+      },
+      "before": {
+        "open": true,
+        "refunds": {}
+      },
+      "changes": [
+        {
+          "after": {
+            "amount": 1.5,
+            "order_id": "A-1"
+          },
+          "event": 2,
+          "op": "add",
+          "path": "$.refunds['A-1-0']",
+          "tool_call": 1
+        }
+      ]
+    }
+  }
+}

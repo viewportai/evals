@@ -123,6 +123,7 @@ class ReplayProxy:
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _serve
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.session.allow_own_port(server.server_address[1])
         server.daemon_threads = True
         self._server = server
         self._thread = threading.Thread(
@@ -172,7 +173,10 @@ class ReplayProxy:
         forward = [(k, v) for k, v in h.headers.items() if k.lower() not in _HOP_BY_HOP]
 
         def upstream(w: WireRequest) -> WireResponse:
-            r = client.request(w.method, w.url, headers=forward, content=w.body)
+            from .transport import outside_replay  # noqa: PLC0415 - transport imports this module's siblings
+
+            with outside_replay():  # recording upstream is the harness's own traffic, even beside a strict scope
+                r = client.request(w.method, w.url, headers=forward, content=w.body)
             return WireResponse(r.status_code, {k.lower(): v for k, v in r.headers.items()}, r.content)
 
         try:

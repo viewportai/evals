@@ -125,6 +125,27 @@ def test_retries_then_succeeds_and_failures_are_not_fatal() -> None:
     assert "set LANGSMITH_API_KEY" in export("langsmith", Fake(), env={})
 
 
+def test_requests_carry_the_timeout_default_30s_as_a_total_deadline() -> None:
+    seen: list[dict[str, float]] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"])
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    for timeout_ms, expected in ((None, 30.0), (20, 0.02)):
+        r = reporter_for("phoenix", out=io.StringIO(), env=ENV, strict_export=True)
+        r.opts.transport = httpx.MockTransport(record)  # type: ignore[attr-defined]
+        r.opts.sleep = lambda _s: None  # type: ignore[attr-defined]
+        if timeout_ms is not None:
+            r.opts.timeout_ms = timeout_ms  # type: ignore[attr-defined]
+        seen.clear()
+        with pytest.raises(ViewportEvalsError, match="ReadTimeout"):
+            r.on_run_end(REPORT)
+        assert len(seen) == 3
+        # Every wait is bounded by the time left of the total deadline: the full budget, less what already passed.
+        assert seen[0] == pytest.approx(dict.fromkeys(("connect", "read", "write", "pool"), expected), abs=0.01)
+
+
 def test_otel_reporter_emits_one_span_per_case() -> None:
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -146,3 +167,26 @@ def test_otel_reporter_emits_one_span_per_case() -> None:
     assert attrs["viewport.evals.case.id"] == "flaky"
     assert attrs["viewport.evals.score.viewport.pass_rate"] == 1 / 3
     assert spans[2].status.status_code.name == "ERROR"
+
+
+def test_a_dripping_response_cannot_outlive_the_total_deadline() -> None:
+    import time
+
+    class Drip(httpx.SyncByteStream):
+        def __iter__(self):  # type: ignore[override]
+            for _ in range(40):
+                time.sleep(0.02)
+                yield b" "
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Drip(), request=request)
+
+    r = reporter_for("phoenix", out=io.StringIO(), env=ENV, strict_export=True)
+    r.opts.transport = httpx.MockTransport(slow)  # type: ignore[attr-defined]
+    r.opts.sleep = lambda _s: None  # type: ignore[attr-defined]
+    r.opts.timeout_ms = 100  # type: ignore[attr-defined]
+    started = time.monotonic()
+    with pytest.raises(ViewportEvalsError, match="ReadTimeout"):
+        r.on_run_end(REPORT)
+    # Three attempts of at most ~100ms each, not three times the 800ms drip.
+    assert time.monotonic() - started < 1.0

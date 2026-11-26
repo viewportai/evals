@@ -19,7 +19,10 @@
  * `evals.simulated_time_exceeded`.
  *
  * Patching (`clock.patch({ timers })`): `Date.now` and `new Date()` follow the clock; with `timers: true`,
- * `setTimeout` and `setInterval` too (process-global while patched; refused when vitest fake timers are active).
+ * `setTimeout` and `setInterval` too (refused when vitest fake timers are active). The globals are replaced once, while
+ * any patch is live, and put back exactly when the last one ends. Each call dispatches to the clock of the current
+ * `trace()` scope (AsyncLocalStorage), so concurrent scopes each see their own time; outside any scope it goes to the
+ * latest live `clock.patch()`, else to real time.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type Clock, isoTimestamp, parseDuration } from "@viewportai/core";
@@ -237,94 +240,190 @@ export class SimulatedClock implements Clock {
 
   /**
    * Make code that does not take a Clock follow simulated time until `restore()`: `Date.now` and `new Date()`, and
-   * with `timers: true` also `setTimeout` / `setInterval` (process-global; refused under vitest fake timers).
+   * with `timers: true` also `setTimeout` / `setInterval` (refused under vitest fake timers). Outside a `trace()`
+   * scope the latest live patch wins. `restore()` is idempotent and order-free.
    */
   patch(options: PatchOptions = {}): { restore(): void } {
-    const restores: Array<() => void> = [];
-    if (options.wall ?? true) restores.push(patchDate(this));
-    if (options.timers) restores.push(patchTimers(this));
+    const p = acquire(this, options);
+    manual.push(p);
     return {
       restore() {
-        for (const r of restores.reverse()) r();
+        const i = manual.indexOf(p);
+        if (i >= 0) manual.splice(i, 1);
+        release(p);
       },
     };
   }
 }
 
+// ---------------------------------------------------------------- patching
+
 const realSetTimeout = globalThis.setTimeout;
+
+/** One live patch: which globals follow `clock`, and the simulated timers it started (stopped when it ends). */
+interface Patch {
+  readonly clock: SimulatedClock;
+  readonly wall: boolean;
+  readonly timers: boolean;
+  live: boolean;
+  readonly started: Set<AbortController>;
+}
+
+/** What `runOnClock` puts in async context: the clock, and its patch when it has one. */
+interface Scope {
+  readonly clock: SimulatedClock;
+  readonly patch?: Patch;
+}
+
+const scope = new AsyncLocalStorage<Scope>();
+/** Live `clock.patch()` calls, oldest first: they have no async scope, so code outside any scope reads the latest. */
+const manual: Patch[] = [];
+const installed = { wall: 0, timers: 0 };
+let realDate: DateConstructor | undefined;
+let realTimers: Record<"setTimeout" | "clearTimeout" | "setInterval" | "clearInterval", unknown> | undefined;
+
+/**
+ * The patch a global call follows: the current scope decides when it has a live patch (a wall-only scope keeps real
+ * timers even while another scope patches them); otherwise the latest manual patch of that kind; otherwise none.
+ */
+function following(kind: "wall" | "timers"): Patch | undefined {
+  const own = scope.getStore()?.patch;
+  if (own?.live) return own[kind] ? own : undefined;
+  for (let i = manual.length - 1; i >= 0; i--) {
+    const p = manual[i] as Patch;
+    if (p[kind]) return p;
+  }
+  return undefined;
+}
 
 function fakeTimersActive(): boolean {
   const g = globalThis as unknown as { setTimeout: { clock?: unknown }; Date: { isFake?: boolean } };
   return g.setTimeout.clock !== undefined || g.Date.isFake === true;
 }
 
-function patchDate(clock: SimulatedClock): () => void {
-  if (fakeTimersActive())
+function acquire(clock: SimulatedClock, options: PatchOptions): Patch {
+  const p: Patch = {
+    clock,
+    wall: options.wall ?? true,
+    timers: options.timers ?? false,
+    live: true,
+    started: new Set(),
+  };
+  if ((p.wall || p.timers) && fakeTimersActive())
     throw new ViewportEvalsError(
       "evals.clock_unsupported",
       "vitest fake timers are active: use vi.useRealTimers() with a simulated clock",
     );
+  if (p.wall && installed.wall++ === 0) installDate();
+  if (p.timers && installed.timers++ === 0) installTimers();
+  return p;
+}
+
+function release(p: Patch): void {
+  if (!p.live) return;
+  p.live = false;
+  for (const ac of p.started) ac.abort();
+  p.started.clear();
+  if (p.timers && --installed.timers === 0 && realTimers) {
+    Object.assign(globalThis, realTimers);
+    realTimers = undefined;
+  }
+  if (p.wall && --installed.wall === 0 && realDate) {
+    globalThis.Date = realDate;
+    realDate = undefined;
+  }
+}
+
+function installDate(): void {
   const Real = globalThis.Date;
+  realDate = Real;
   class SimulatedDate extends Real {
     constructor(...args: unknown[]) {
-      if (args.length === 0) super(clock.now());
+      const p = args.length === 0 ? following("wall") : undefined;
+      if (p) super(p.clock.now());
       else super(...(args as [number]));
     }
     static override now(): number {
-      return clock.now();
+      return following("wall")?.clock.now() ?? Real.now();
     }
   }
   globalThis.Date = SimulatedDate as DateConstructor;
-  return () => {
-    globalThis.Date = Real;
-  };
 }
 
-function patchTimers(clock: SimulatedClock): () => void {
-  if (fakeTimersActive())
-    throw new ViewportEvalsError(
-      "evals.clock_unsupported",
-      "vitest fake timers are active: use vi.useRealTimers() with a simulated clock",
-    );
+let nextTimer = 1;
+
+/** A simulated timer's handle: Node's `Timeout` surface, and a negative primitive id no real timer ever has. */
+class SimulatedTimeout {
+  readonly #id = -nextTimer++;
+  constructor(readonly control: AbortController) {}
+  ref(): this {
+    return this;
+  }
+  unref(): this {
+    return this;
+  }
+  hasRef(): boolean {
+    return true;
+  }
+  refresh(): this {
+    return this;
+  }
+  [Symbol.toPrimitive](): number {
+    return this.#id;
+  }
+}
+
+function installTimers(): void {
   const g = globalThis as unknown as Record<string, unknown>;
   const saved = {
     setTimeout: g.setTimeout,
     clearTimeout: g.clearTimeout,
     setInterval: g.setInterval,
     clearInterval: g.clearInterval,
-  };
-  const live = new Map<number, AbortController>();
-  let next = 1;
-  const start = (fn: (...a: unknown[]) => void, ms: number, args: unknown[], repeat: boolean): number => {
-    const id = next++;
+  } as const;
+  realTimers = saved;
+  type Real = (...a: unknown[]) => unknown;
+  const byId = new Map<number, SimulatedTimeout>();
+  const start = (p: Patch, fn: (...a: unknown[]) => void, ms: number, args: unknown[], repeat: boolean) => {
     const ac = new AbortController();
-    live.set(id, ac);
+    const handle = new SimulatedTimeout(ac);
+    const id = +handle;
+    p.started.add(ac);
+    byId.set(id, handle);
     const loop = async () => {
-      do {
-        try {
-          await clock.sleep(Math.max(0, Number(ms) || 0) || (repeat ? 1 : 0), ac.signal);
-        } catch {
-          return;
-        }
-        fn(...args);
-      } while (repeat && !ac.signal.aborted);
-      live.delete(id);
+      try {
+        do {
+          try {
+            await p.clock.sleep(Math.max(0, Number(ms) || 0) || (repeat ? 1 : 0), ac.signal);
+          } catch {
+            return;
+          }
+          fn(...args);
+        } while (repeat && !ac.signal.aborted);
+      } finally {
+        p.started.delete(ac);
+        byId.delete(id);
+      }
     };
     void loop();
-    return id;
+    return handle;
   };
-  const clear = (id: unknown) => {
-    live.get(Number(id))?.abort();
-    live.delete(Number(id));
+  const schedule =
+    (real: unknown, repeat: boolean) =>
+    (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+      const p = following("timers");
+      return p ? start(p, fn, ms, args, repeat) : (real as Real)(fn, ms, ...args);
+    };
+  const clear = (real: unknown) => (handle: unknown) => {
+    const simulated =
+      handle instanceof SimulatedTimeout ? handle : typeof handle === "number" ? byId.get(handle) : undefined;
+    if (simulated) simulated.control.abort();
+    else (real as Real)(handle);
   };
-  g.setTimeout = (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => start(fn, ms, args, false);
-  g.setInterval = (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => start(fn, ms, args, true);
-  g.clearTimeout = clear;
-  g.clearInterval = clear;
-  return () => {
-    for (const ac of live.values()) ac.abort();
-    Object.assign(g, saved);
-  };
+  g.setTimeout = schedule(saved.setTimeout, false);
+  g.setInterval = schedule(saved.setInterval, true);
+  g.clearTimeout = clear(saved.clearTimeout);
+  g.clearInterval = clear(saved.clearInterval);
 }
 
 /** A Clock on simulated time, starting at `start` (ISO 8601, epoch milliseconds or a Date; default 2026-01-01). */
@@ -333,14 +432,12 @@ export const simulatedClock = (start?: number | string | Date, options: Simulate
 
 // ---------------------------------------------------------------- running code on a simulated clock
 
-const scope = new AsyncLocalStorage<SimulatedClock>();
-
 /** The simulated clock the current `trace()` runs on, if any. */
-export const currentSimulatedClock = (): SimulatedClock | undefined => scope.getStore();
+export const currentSimulatedClock = (): SimulatedClock | undefined => scope.getStore()?.clock;
 
 /** Hold the current simulated clock still while `work` runs (real I/O). A pass-through outside a simulated scope. */
 export function holdIfSimulated<T>(work: Promise<T>): Promise<T> {
-  const clock = scope.getStore();
+  const clock = scope.getStore()?.clock;
   return clock ? clock.hold(work) : work;
 }
 
@@ -360,11 +457,12 @@ export async function runOnClock<T>(
   patch: ClockPatch = "wall",
   options: { auto?: boolean } = {},
 ): Promise<T> {
-  const patched = patch === false ? undefined : clock.patch({ timers: patch === "timers" });
+  const patched = patch === false ? undefined : acquire(clock, { timers: patch === "timers" });
+  const ctx: Scope = patched ? { clock, patch: patched } : { clock };
   try {
     // auto: false: the clock is in scope and patched, but time moves only through advance / runUntil (script cases).
-    if (options.auto === false) return await scope.run(clock, async () => await fn());
-    return await scope.run(clock, async () => {
+    if (options.auto === false) return await scope.run(ctx, async () => await fn());
+    return await scope.run(ctx, async () => {
       let settled = false;
       const work = Promise.resolve()
         .then(fn)
@@ -382,7 +480,7 @@ export async function runOnClock<T>(
       return work;
     });
   } finally {
-    patched?.restore();
+    if (patched) release(patched);
   }
 }
 

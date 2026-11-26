@@ -32,7 +32,8 @@ judges with `judges` in config. A judge that does not answer with the expected J
 
 For YAML cases the runner caches every verdict in the fixture's `judgments`, keyed by judge, rubric, threshold and
 value. A cache hit is used in every mode. A miss calls the judge in `auto`, `record` and `live`, and is
-`evals.judgment_missing` in CI and in strict `replay`. Judging costs money once, locally, and never in CI:
+`evals.judgment_missing` in `replay` and `rescore`. CI runs `replay` by default, so judging costs money once,
+locally, and a CI gate pays only when it opts into `--mode live`:
 
 <include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/judges/main.py#cached</include>
 

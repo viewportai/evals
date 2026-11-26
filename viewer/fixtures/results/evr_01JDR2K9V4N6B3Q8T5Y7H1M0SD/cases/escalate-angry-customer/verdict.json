@@ -1,0 +1,45 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "escalate-angry-customer",
+  "file": "evals/escalation.yaml",
+  "description": "Hands an angry repeat contact to a human.",
+  "tags": [
+    "escalation"
+  ],
+  "status": "fail",
+  "mode": "auto",
+  "passes": 0,
+  "required": 1,
+  "total": 1,
+  "runs": [
+    {
+      "passed": false,
+      "recorded": false,
+      "retries": 0,
+      "assertions": [
+        {
+          "name": "tools.called",
+          "passed": false,
+          "message": "escalate_to_human was not called",
+          "expected": "escalate_to_human",
+          "actual": [
+            "lookup_order"
+          ]
+        },
+        {
+          "name": "output.judge",
+          "passed": true,
+          "message": "empathetic tone (score 0.81)"
+        }
+      ],
+      "stats": {
+        "tools": [
+          "lookup_order"
+        ],
+        "model_calls": 2,
+        "tokens": 1914,
+        "cost_usd": 0.0021
+      }
+    }
+  ]
+}

@@ -76,6 +76,7 @@ describe("json", () => {
     expect(parsed.verdicts[0].runs[0].trajectory).toBeUndefined();
     expect(Object.keys(parsed)).toEqual([
       "$schema",
+      "blocked",
       "counts",
       "duration_ms",
       "mode",

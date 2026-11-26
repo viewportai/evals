@@ -1,0 +1,39 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "kind": "cases",
+  "run": "evr_01JDR9P2D7F4G6J8K0N3Q5S7VW",
+  "items": [
+    {
+      "id": "refund-happy-path",
+      "file": "evals/refunds.yaml",
+      "dir": "cases/refund-happy-path",
+      "attempts": "cases/refund-happy-path/index.json",
+      "status": "pass",
+      "tags": [
+        "refunds",
+        "golden"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 1290,
+      "verdict": "cases/refund-happy-path/verdict.json"
+    },
+    {
+      "id": "refund-over-limit",
+      "file": "evals/refunds.yaml",
+      "dir": "cases/refund-over-limit",
+      "attempts": "cases/refund-over-limit/index.json",
+      "status": "running",
+      "tags": [
+        "refunds",
+        "hitl",
+        "golden"
+      ],
+      "passes": 0,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 0
+    }
+  ]
+}

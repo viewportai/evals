@@ -79,9 +79,16 @@ parameter is annotated ``str``."""
 class ReplayOptions:
     hosts: Sequence[str] = ()
     """Extra hosts to record and replay, beyond the model providers."""
+    allow_hosts: Sequence[str] = ()
+    """Hosts strict replay lets through: your own tool services, a local database. Everything else without a
+    recording fails the case with ``evals.replay_blocked``, loopback included (``localhost`` also covers
+    127.0.0.0/8 and ::1)."""
     ignore: Sequence[str] = ()
     """Dotted request-body paths to ignore when matching."""
     redact: Callable[[Any], Any] | None = None
+    """Runs on every exchange before it is written, after the built-in secret masks."""
+    redact_trajectory: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    """Runs on every trajectory before it is written to a fixture, after the built-in secret masks."""
 
 
 @dataclass(slots=True)
@@ -100,6 +107,11 @@ class EvalsConfig:
     instrument: bool | list[str] = True
     accept_headroom: float = 0.2
     mode: Mode | None = None
+    mode_source: Literal["env", "file"] | None = None
+    """Where ``mode`` came from: the environment, or the config file (or ``resolve_config`` arguments)."""
+    ci_override: bool = False
+    """Let ``mode`` apply under CI even when it calls models (auto, record, live). Prints a warning on every such
+    run. Without it, CI ignores such a mode with a warning and runs replay."""
     results_dir: str = ""
     """Absolute path of the results directory the viewer reads. Default ``<root>/.viewport/evals/runs``."""
     models: list[str] = field(default_factory=list[str])
@@ -194,7 +206,7 @@ def registered_agents() -> Mapping[str, Agent]:
 
 _FILE_KEYS = (
     "agent", "agents", "cases", "pricing", "assertions", "judges", "fixtures_dir", "concurrency", "replay",
-    "instrument", "accept_headroom", "mode", "worlds", "results_dir", "models",
+    "instrument", "accept_headroom", "mode", "ci_override", "worlds", "results_dir", "models",
 )  # fmt: skip
 
 
@@ -212,6 +224,7 @@ def resolve_config(
     instrument: bool | Sequence[str] | None = None,
     accept_headroom: float | None = None,
     mode: Mode | None = None,
+    ci_override: bool | None = None,
     worlds: Mapping[str, World | str] | None = None,
     results_dir: str | None = None,
     models: Sequence[str] | None = None,
@@ -235,6 +248,8 @@ def resolve_config(
             raise ConfigError("evals.config_invalid", f"world {key!r} is not a World (make one with world(...))")
         return obj
 
+    if ci_override is not None and not isinstance(ci_override, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ConfigError("evals.config_invalid", "ci_override must be true or false")
     case_globs = from_env.get("cases", cases)
     rep = replay if isinstance(replay, ReplayOptions) else ReplayOptions(**dict(replay or {}))
     named = {k: v for k, v in _AGENTS.items() if k != "default"}
@@ -258,6 +273,8 @@ def resolve_config(
         ),
         accept_headroom=0.2 if accept_headroom is None else accept_headroom,
         mode=from_env.get("mode", mode),
+        mode_source="env" if "mode" in from_env else "file" if mode is not None else None,
+        ci_override=bool(ci_override),
         worlds={k: load_world(k, v) for k, v in (worlds or {}).items()},
         models=_models(from_env.get("models", models)),
         root_dir=root,

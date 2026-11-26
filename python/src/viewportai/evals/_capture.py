@@ -22,6 +22,7 @@ from viewportai.core import SinkLike, current_clock, emit, iso_timestamp, to_err
 
 from ._dedupe import SOURCE_ATTRIBUTE, CaptureSource
 from ._replay.sse import parse_sse
+from ._replay.transport import register_client_host
 
 Json = dict[str, Any]
 
@@ -279,6 +280,8 @@ def _transports(mod: Any) -> tuple[Any, Any]:
             self.inner, self.observer, self.paths = inner, observer, paths
 
         def handle_request(self, request: Any) -> Any:
+            # A client pointed at a gateway (OpenRouter, LiteLLM, Azure) records and replays without `replay.hosts`.
+            register_client_host(request.url)
             if not request.url.path.endswith(self.paths):
                 return self.inner.handle_request(request)
             req = _request_json(request)
@@ -303,6 +306,7 @@ def _transports(mod: Any) -> tuple[Any, Any]:
             self.inner, self.observer, self.paths = inner, observer, paths
 
         async def handle_async_request(self, request: Any) -> Any:
+            register_client_host(request.url)
             if not request.url.path.endswith(self.paths):
                 return await self.inner.handle_async_request(request)
             req = _request_json(request)

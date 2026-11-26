@@ -29,8 +29,9 @@ message is covered.
 | `capture/<adapter>/` | a scripted model run through an adapter -> the normalized trajectory (owned by the adapter work) |
 | `diff/*.yaml` | `trajectoryDiff(baseline, candidate)` -> `evals/trajectory_diff/v1` (LCS steps, argument diffs, deltas) |
 | `import/*.yaml` | a vendor export in `import/samples/` -> the imported traces `{ id, format, trajectory }` |
+| `replay/*.yaml` | the replay layer: secret masks, the exchange storage format, egress decisions, blocked counting, session-less traffic, child process environment, mode resolution |
 
-Output order: `verdicts`, then `runner`, then `worlds`, then `diff`, then `import` (files sorted by path, recursively; vectors in file order), then
+Output order: `verdicts`, then `runner`, then `worlds`, then `diff`, then `import`, then `replay` (files sorted by path, recursively; vectors in file order), then
 `fixtures` (sorted), then `load/valid`, then `load/invalid` (sorted). Sorting is by code point of the path relative to
 `spec/conformance`, `/`-separated. Vector ids: `<rel path>#<vector name>` for YAML vector files, `<rel path>` for
 fixtures and load vectors.
@@ -180,8 +181,8 @@ a `{ type: note }` event. Every tool returns null unless stated.
   on any changed path at, under or above a pattern (`*` matches one key or index). A world's shipped invariants are
   unioned before the case's own; `evals.nothing_captured` still reads only the authored expectations.
 - Cost totals are rounded half up to 10 decimals: `floor(x * 1e10 + 0.5) / 1e10`.
-- A judgment cache miss may call the judge unless `ci` is true or the mode is `replay`; otherwise it is
-  `evals.judgment_missing`.
+- A judgment cache miss may call the judge unless the mode is `replay` or `rescore`; then it is
+  `evals.judgment_missing`. `ci` plays no part.
 
 ## Built-in conformance plugins
 
@@ -234,3 +235,17 @@ The trace root (earliest-starting record without a parent) gives `input`, `outpu
 last message, or a message's text), `started_at` and `latency_ms` (half up). JSONL segments and store records are
 stitched with core's `stitch`. Redaction replaces values under the default and extra keys (case-insensitive) and
 masks credential shapes in every string.
+
+## Replay vectors (`replay/`)
+
+Harnesses: `ts/src/replay/conformance.ts` and `viewportai.evals._replay._conformance`. One `op` per vector:
+
+| `op` | Input | Output |
+|---|---|---|
+| `redact` | `input` string | `maskSecrets(input)` |
+| `store` | `response: { status, headers?, body_text? \| body_base64? }` (header names lowercased) | `{ stored, live_untouched, replayed: { headers, body_base64 } }`: the stored exchange response, whether the live caller got the upstream bytes unchanged, and what replay serves from `stored` |
+| `egress` | `mode` (default `replay`), `hosts?`, `allow_hosts?`, `host`, `port` | `serve`, `allow` or `block` |
+| `blocked` | `mode`, `hosts?`, `allow_hosts?`, `attempts: [{ host, port, transport }]` | `{ blocked, message }`: each attempt whose egress is `block` is counted; `message` is `verdict.replay_blocked` or null |
+| `mode` | `ci`, `flag?`, `env?`, `config?`, `ci_override?` | `{ mode, warning? }` from `resolveMode` / `resolve_mode` |
+| `child_env` | `allow_hosts` | `blackholeEnv` / `blackhole_env`: the proxy environment a child process gets under strict replay |
+| `orphan` | `sessions: [{ allow_hosts? }]` (each a strict session), `host`, `port` | `{ egress, blocked }`: what a session-less connection may do, and each session's blocked count after it |

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "file": "evals/suite.yaml",
+  "id": "no-world",
+  "mode": "live",
+  "passes": 1,
+  "required": 1,
+  "runs": [
+    {
+      "assertions": [
+        {
+          "message": "held; guarded events checked: 0",
+          "name": "invariants.one refund per order",
+          "passed": true
+        },
+        {
+          "message": "no event matches {\"tool\":\"delete_account\"}",
+          "name": "invariants.never delete",
+          "passed": true
+        }
+      ],
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "stats": {
+        "cost_usd": 0.001,
+        "model_calls": 1,
+        "tokens": 15,
+        "tools": []
+      }
+    }
+  ],
+  "status": "pass",
+  "tags": [],
+  "total": 1
+}

@@ -500,14 +500,21 @@ wrote it.
 **Replay at the model boundary.** Replay intercepts HTTP to model providers, so one mechanism covers every stack
 that calls a provider in-process (openai, anthropic, LangGraph, OpenAI Agents SDK, Pydantic AI, AI SDK, Mastra):
 
-- **Python:** an `httpx` transport installed for the scope (both provider SDKs and most frameworks use httpx);
-  `requests`/`aiohttp` are not intercepted in v0.1 and are reported if seen.
-- **Node:** a `fetch` interceptor (undici dispatcher plus `globalThis.fetch` wrap) for the scope.
+- **Python:** an `httpx` / `httpx2` transport installed for the scope (both provider SDKs and most frameworks use
+  httpx). `requests`, `aiohttp` and `boto3` are not recorded; strict replay blocks them at the socket layer.
+- **Node:** a `fetch` interceptor (undici dispatcher plus `globalThis.fetch` wrap) and `node:http` / `node:https`
+  (routed through a scope-owned loopback proxy) for the scope, with `net.Socket.prototype.connect` as the floor.
 - **Subprocess stacks** (Claude Agent SDK runs a CLI child process): a local replay proxy on 127.0.0.1 and
   `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` pointed at it in the child's environment. The proxy speaks the same
   fixture format. The `claude-agent-sdk` adapter wires this.
-- **Hosts:** provider hosts by default (`api.openai.com`, `api.anthropic.com`, Bedrock, Vertex, Azure OpenAI, plus
-  configured `replay.hosts`). Tool traffic to your own services is not touched unless you add its host.
+- **Hosts:** hosted provider and gateway hosts by default (OpenAI, Anthropic, Gemini, Azure OpenAI and AI Foundry,
+  Bedrock, Vertex, OpenRouter, Portkey, Groq, Mistral, Together, Fireworks, DeepSeek, xAI, Cerebras), plus
+  configured `replay.hosts`, plus the base URL host of any `wrap()`ed client.
+- **Fail closed:** in `replay`, a connection with no recording that is not in `replay.allow_hosts` (loopback
+  included) is refused at the lowest layer each language exposes and errors the case with `evals.replay_blocked`;
+  verdicts and the report count `blocked`. Under `CI` a config `mode` that calls models needs `ci_override`.
+- **Fidelity:** recording serves the provider's exact bytes; only the stored copy is masked. Binary bodies are
+  stored as base64 (`encoding: "base64"`) and JSON whose numbers would not round-trip is stored as raw text.
 - **Matching:** key = method, host, path and the canonical request body minus volatile fields (`metadata.user_id`,
   `stream_options`, request ids; extensible with `replay.ignore`), so tool definitions and messages are part of the
   key, like Inspect's cache. Identical keys replay in recorded order. A miss in `replay` is `error`,
@@ -524,7 +531,8 @@ that calls a provider in-process (openai, anthropic, LangGraph, OpenAI Agents SD
 
 `rescore` uses `runs[].trajectory` only, which is also what `viewport-evals import` writes from OTel or production
 traces. Judge verdicts are cached in `judgments` keyed by hash(judge, rubric, value): a hit is used; a miss calls
-the judge in `auto`/`record`/`live` and is `evals.judgment_missing` in `replay`. No surprise model calls in CI.
+the judge in `auto`/`record`/`live` and is `evals.judgment_missing` in `replay`/`rescore`. CI defaults to `replay`,
+so no surprise model calls; a `--mode live` gate judges because it asked to.
 `FixtureStore` (`read`, `write`) is pluggable; files are the default.
 
 ---
@@ -869,7 +877,8 @@ Runtime deps: `viewport-core`, `pydantic>=2.7`, `httpx` (replay). pytest is not 
 
 ## 15. Out of scope for v0.1
 
-- Intercepting `requests` / `aiohttp` model traffic in Python (httpx only), and gRPC providers.
+- Recording `requests` / `aiohttp` / `boto3` model traffic in Python (httpx only; strict replay blocks them), and
+  gRPC providers.
 - Hosted dashboards, history and trend charts. Reports are files; history is your CI.
 - Dataset management, synthetic case generation, red teaming.
 - Statistical significance across model versions (pass rates, not p-values).
@@ -1204,8 +1213,9 @@ Accepted:
 2. **Safe auto-advance**: a busy counter (replay/live transports, core tool calls, `clock.hold(promise)`); time
    only jumps at zero. In simulated runs `timeout_ms` stays on wall time; `max_simulated` (default `30d`) stops
    runaway intervals. Python fakes time in the running event loop (`loop.time()`, so `wait_for`, `call_later`,
-   anyio follow it); `datetime.now`/`time.time` through `time-machine` (optional extra; process-global, so those
-   scopes run serially). uvloop unsupported.
+   anyio follow it); `datetime.now`/`time.time` through `time-machine` (optional extra; warns once when missing).
+   Global patches are refcounted and dispatch per async context (AsyncLocalStorage / ContextVar), real time outside
+   every scope; one clock per event loop for Python timers. uvloop unsupported.
 3. **Patching is opt-in**: default patches wall-clock reads plus Clock waits; timers only with
    `trace(fn, { clock, patch: "timers" })` / `trace(clock=c, patch="timers")`; refuses when vitest fake timers are on.
 4. **In-code invariants**: `expect(t).toUphold(invariants)`, `t.violations(invariants)`; Python
@@ -1310,13 +1320,13 @@ Python (`python/`)
 - [x] Conformance green (121 vectors identical TS + Python)
 
 Shared
-- [~] Examples per 20.9: support-refund, marketing-send, booking, coding-agent, langgraph-replay done in both languages; model-swap building. Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
+- [x] Examples per 20.9: all six owner examples in both languages (35 examples, `make examples` green). Examples (TS + Python) with no keys, `make examples` (TS: quickstart, ai-sdk, langgraph, openai-agents done)
 - [x] docs/ MDX (20 pages, include-only, `make docs` green); README rewritten. docs/ MDX (index, quickstart, concepts, guides, reference), `make docs`
 - [x] README quickstarts match the shipped API
 - [x] v1 standout features (20.0 order; 20.10 binding): invariants, simulated clock (DBOS async + sync verified; Temporal deferred), worlds + packs, CR-EVALS-4 multi-episode, trace-to-test (importers, diff, baseline, replay.tools), exporters, results dir + ui, glob names, expect.when, model matrix + flake detection (85f8640), simulated users hook + openevals bridge (6a58c08)
 - [x] Score export reporters (langfuse, braintrust, langsmith, phoenix, otel; byte-identical goldens in spec/exporters); results viewer (static results-dir contract agreed with Console, 20.10; Console lead builds `viewer/` on a `viewer/*` branch); additions in 20.8
-- [ ] Adversarial review clean
-- [ ] `make check` green, merged to main locally
+- [x] Adversarial review: 3 rounds; closed with zero high/critical; final mediums fixed (770f745)
+- [x] `make check` green (2026-11-25), merged to main locally (fast-forward)
 
 Follow-ups (found by the docs pass and Harrison, not yet done):
 - [x] Python `trace()` lacks TS's `replay` (hosts/ignore/redact) option.
@@ -1330,6 +1340,6 @@ Follow-ups (found by the docs pass and Harrison, not yet done):
 - [x] Python claude_agent_sdk: returning early from `query` leaves the child to exit after loop close (warning).
 - [x] Pack extend naming: TS `extend({ name })` vs Python `extend("shop")`; make Python `extend(name=...)`.
 - [x] Owner examples 1, 2, 4 (support-refund, marketing-send, coding-agent) in both languages.
-- [ ] Final gates also run the Python suite on the 3.11 floor (`cd python && uv run --python 3.11 pytest -q`).
-- [ ] Re-run Harrison's POC tests (`~/projects/harrison-platform/pocs/agent`) against HEAD; do not edit their code.
+- [x] Final gates also run the Python suite on the 3.11 floor (`cd python && uv run --python 3.11 pytest -q`).
+- [x] Re-run Harrison's POC tests (`~/projects/harrison-platform/pocs/agent`) against HEAD; do not edit their code.
 

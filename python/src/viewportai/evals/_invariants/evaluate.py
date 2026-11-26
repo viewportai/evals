@@ -379,8 +379,10 @@ def _check_limit(inv: ParsedInvariant, events: Sequence[Doc]) -> _Outcome:
         for c_key, c_amount, c_at in counted:
             if not deep_equal(c_key, key):
                 continue
-            # An earlier event without a time cannot be placed outside the window: it counts (fail closed).
-            if per_ms is not None and at is not None and c_at is not None and not (at - per_ms <= c_at <= at):
+            # The window is |at - c_at| <= per, both ends inclusive, so an event listed earlier but stamped later
+            # still counts. An earlier event without a time cannot be placed outside the window: it counts (fail
+            # closed).
+            if per_ms is not None and at is not None and c_at is not None and abs(at - c_at) > per_ms:
                 continue
             used += c_amount
         # It happened, so it counts toward later events even when it is itself a violation.

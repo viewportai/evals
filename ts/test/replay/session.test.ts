@@ -52,8 +52,8 @@ describe("ReplaySession", () => {
     const again = await player.handle(req(messages("hi")), never);
     expect(again.replayed).toBe(true);
     expect(again.status).toBe(first.status);
-    expect(again.headers).toEqual(first.headers);
-    expect(text(again)).toBe(text(first));
+    expect(again.headers["content-type"]).toEqual(first.headers["content-type"]);
+    expect(JSON.parse(text(again))).toEqual(JSON.parse(text(first)));
     expect(player.recordedCount).toBe(0);
     expect(() => player.assertConsumed()).not.toThrow();
   });

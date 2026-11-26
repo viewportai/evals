@@ -15,8 +15,13 @@ description: How Viewport Evals records model traffic at the HTTP boundary and r
 
 The mode comes from, highest first: `--mode` (CLI) or `--viewport-mode` / `--rerecord` (pytest), the
 `VIEWPORT_EVALS_MODE` environment variable, `mode` in config, then the default: `replay` when `CI` is set (and not
-`false`), otherwise `auto`. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope, and
-`trace(replay=...)` / `trace(fn, { replay })` takes the same `hosts`, `ignore` and `redact` options as config.
+`false` or `0`), otherwise `auto`. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope, and
+`trace(replay=...)` / `trace(fn, { replay })` takes the same replay options as config.
+
+Under `CI`, a config `mode` that can call models (`auto`, `record`, `live`) is ignored: the run uses `replay` and
+prints one warning naming the ignored mode. To run that mode in CI on purpose, set `ci_override = true` (Python) or
+`ciOverride: true` (TypeScript) next to it, or pass `--mode` or `VIEWPORT_EVALS_MODE`. Each of those still prints
+one warning that model calls can reach the network. A config `replay` or `rescore` applies silently.
 
 `auto` only spends money on a test or case that has no recording yet, which is exactly when you expect it to. Runs
 that called a real model are reported as recorded, so you always know.
@@ -26,22 +31,94 @@ that called a real model are reported as recorded, so you always know.
 Replay intercepts HTTP requests to model providers, not a framework API, so one mechanism covers every stack that
 calls a provider in-process: the provider SDKs, LangGraph, the OpenAI Agents SDK, the AI SDK and your own loops.
 
-- **Python** wraps the default `httpx` (and `httpx2`) transports for the duration of a `trace()` scope. Clients that
-  bring their own transport, `requests` and `aiohttp` are not intercepted in 0.1. The scope follows `await` and
-  tasks, but not threads you start yourself; run those with `contextvars.copy_context().run`.
-- **Node** intercepts `fetch` and undici for the scope, using AsyncLocalStorage, so concurrent tests replay
-  independently.
+- **Python** records and replays through the default `httpx` and `httpx2` transports for the duration of a `trace()`
+  scope. `requests`, `urllib3`, `aiohttp` and `boto3` are not recorded: record model calls through an httpx-based
+  client (the OpenAI, Anthropic and most provider SDKs are). The scope follows `await` and tasks, but not threads you
+  start yourself; run those with `contextvars.copy_context().run`.
+- **Node** records and replays `fetch`, undici, and `node:http` / `node:https` (what `@aws-sdk` uses) for the scope,
+  using AsyncLocalStorage, so concurrent tests replay independently. A `node:http` provider request goes through a
+  loopback proxy the scope owns.
 - **Subprocess stacks** (the Claude Agent SDK runs Claude Code as a child process) are pointed at a local replay
-  proxy on 127.0.0.1 through `ANTHROPIC_BASE_URL`. The adapter wires this.
+  proxy on 127.0.0.1 through `ANTHROPIC_BASE_URL`. The adapter wires this. Other traffic from the child process is
+  outside the scope and is not blocked.
 
-Intercepted hosts are the providers (`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`,
-Azure OpenAI, Bedrock and Vertex AI) plus any you add with `replay.hosts`. Traffic to your own services is left
-alone unless you add its host.
+Recorded hosts are the hosted providers plus any you add with `replay.hosts`: OpenAI, Anthropic, Gemini
+(`generativelanguage.googleapis.com`), Azure OpenAI and Azure AI Foundry (`*.openai.azure.com`,
+`*.services.ai.azure.com`, `*.cognitiveservices.azure.com`, `*.models.ai.azure.com`,
+`models.inference.ai.azure.com`), Bedrock (`bedrock-runtime.*` and `bedrock-runtime-fips.*` on `amazonaws.com`),
+Vertex AI (`aiplatform.googleapis.com` and `*-aiplatform.googleapis.com`), OpenRouter, Portkey (`api.portkey.ai`, `aigw.portkey.ai`),
+Groq, Mistral, Together, Fireworks, DeepSeek, xAI and Cerebras. A client wrapped with `wrap()` also registers its
+base URL host, so a gateway such as LiteLLM or a self-hosted Portkey records and replays with no config. Otherwise
+add the gateway's host to `replay.hosts`.
+
+### Replay fails closed
+
+In `replay` (CI's mode, and what `auto` does for a case that has a recording), a connection without a recording is
+refused. What is enforced, exactly:
+
+- **The scope's own traffic** is checked at the lowest layer each language exposes: `fetch`, undici, `node:http`,
+  `node:https`, `net` and `tls` sockets in Node; `httpx`, `httpx2` and the socket layer under `requests`, `urllib3`,
+  `aiohttp` and `boto3` in Python. A provider request through a client replay cannot serve (`boto3`, `requests`) is
+  blocked rather than going live.
+- **Traffic with no scope**, while any strict scope is open anywhere in the process, is held to the union of the
+  open scopes' `replay.allow_hosts` at the same layers: a thread or `ThreadPoolExecutor` you start, a timer armed
+  before the scope, a library's background callback. It is never served, and a refused attempt counts on every open
+  strict scope, so every running replay case errors.
+- **Worker threads** (Node) created while strict replay governs the caller start with a socket guard that refuses
+  every host not in `allow_hosts` and reports it to the parent. Recorded responses are never served in a worker.
+- **Child processes** started while strict replay governs the caller (`child_process` in Node; `subprocess` and
+  `asyncio` subprocesses in Python) get `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, both cases, pointing at a
+  closed loopback port, and `NO_PROXY` from `allow_hosts`. That stops clients that honor proxy variables, such as
+  curl and most HTTP libraries. A Node child started from a TypeScript harness also preloads the socket guard
+  through `NODE_OPTIONS` (added after any options already there), because Node's own fetch ignores proxy variables:
+  its connections are refused like a worker's. Its refusals are counted when the scope ends, from a report file;
+  that counting is best effort (a child still running at scope end is refused but not counted). While a scope's
+  replay proxy runs (the Claude Agent SDK adapter), `127.0.0.1` stays allowed so the child can reach it.
+
+A refused connection fails with `ReplayBlockedError` in the caller, and the case errors with
+`evals.replay_blocked`, naming each host, port and transport, even when the agent catches the error. The verdict
+carries `blocked`, the report sums it, and the reporters print it next to `recorded`. A request a scope makes after
+it ended (a timer that outlived it) is refused the same way, with a message saying so, and no replay proxy is
+started for it.
+
+Not enforced: a non-Node child process that ignores proxy variables or opens raw sockets; a Node child started
+from a Python harness (it gets the proxy variables only) or with `NODE_OPTIONS` cleared; `os.system` and the `os.exec*` /
+`os.spawn*` family in Python; Node workers created before the scope opened, or through a `Worker` captured with
+`require` before the interceptors installed; DNS lookups (they resolve, but nothing connects); and processes the
+agent does not start. The harness's own calls (recording upstream, judges) are exempt by design.
+
+Loopback is blocked too. To let a case reach your own services, list their hosts in `replay.allow_hosts` (config)
+or `replay: { allow_hosts: [...] }` (case). Patterns are host names, `*` matches one label, `host:port` limits the
+port. `localhost` also covers 127.0.0.0/8 and ::1, but an address does not alias: `127.0.0.1` covers neither
+`localhost` nor `::1`, so prefer `localhost`. Anything not listed must be faked or given a [world](worlds).
+`record`, `live` and `passthrough` traffic is never blocked.
+
+Services that commonly need an entry:
+
+| Service | Typical host | `allow_hosts` entry |
+|---|---|---|
+| An OpenTelemetry collector your agent exports to | `localhost:4318` (HTTP) or `localhost:4317` (gRPC) | `localhost:4318`, `localhost:4317` |
+| Phoenix, self-hosted | `localhost:6006` | `localhost:6006` |
+| Langfuse or another tracing backend in Docker | `localhost:3000` | `localhost:3000` |
+| Testcontainers (databases, queues) | `localhost` on a random port, plus the Docker socket | `localhost` (the Docker socket is a Unix path and is never blocked) |
+| A tool server on your network | `tools.internal:8443` | `tools.internal:8443` |
+
+```yaml
+# a case
+replay:
+  allow_hosts: ["localhost:4318", "tools.internal:8443"]
+```
 
 A request is matched by method, host, path and its canonical body, minus volatile fields (`user`,
 `stream_options`, `metadata.user_id`, and any you add with `replay.ignore`). Tool definitions and messages are part
 of the key, so a prompt change is a miss, not a silent stale answer. Identical requests replay in recorded order.
 Streaming responses are stored as event lists and replayed chunk by chunk, so streaming code paths run too.
+
+Recording never changes what the agent receives: the recording run gets the provider's exact bytes and headers, and
+only the stored copy is normalized and masked. A JSON body is stored as JSON when every number prints back
+unchanged; a body with `1.0`, exponents or integers past 2^53 is stored as its raw text and replayed byte for byte.
+A binary body (a non-text content type, or bytes that are not UTF-8, such as `audio/mpeg`) is stored as base64 with
+`"encoding": "base64"` and replayed as the exact bytes.
 
 A miss in `replay` fails the test with `evals.recording_miss` and a diff against the closest recorded request, for
 example `messages[3].content changed`.
@@ -104,11 +181,15 @@ local `replay` proceeds. Changing only `expect` never invalidates a recording; t
 
 ## CI strictness
 
-Under `CI`, nothing calls a model or pays for one:
+Under `CI`, with the default mode, the case's own code cannot call a model or reach an unlisted host through any
+layer listed under [Replay fails closed](#replay-fails-closed):
 
 - A missing fixture is `evals.fixture_missing`, a stale one `evals.fixture_stale`, an unmatched request
-  `evals.recording_miss`. Each fails the case as an error, not a pass or a fail.
-- A judge verdict missing from the cache is `evals.judgment_missing`; judges are never called in CI.
+  `evals.recording_miss`, and a connection without a recording `evals.replay_blocked`. Each fails the case as an
+  error, not a pass or a fail.
+- A config `mode` that calls models is ignored unless `ci_override` / `ciOverride` is set (see above).
+- A judge verdict missing from the cache is `evals.judgment_missing` in `replay` and `rescore`, which never call a
+  judge. `auto`, `record` and `live` call it, in CI too.
 - A run that asserts on the trajectory but captured no model call is `evals.nothing_captured`, with a diagnosis,
   unless the case sets `allow_empty: true`.
 
@@ -118,9 +199,14 @@ xfailed; 1 means a fail, error or xpass; 2 means a usage or spec error.
 ## Redaction
 
 Request headers are not stored, so `Authorization`, `x-api-key` and friends never reach a fixture. Credential
-shapes (`sk-...` keys, `Bearer` tokens, Google `AIza...` and AWS `AKIA...` keys) are masked wherever they appear in
-stored bodies, and secret query parameters (`key`, `api_key`, `access_token`, `token`) are masked in URLs. For
-anything else, `replay.redact` runs on every exchange before it is written.
+shapes are masked wherever they appear in stored exchange bodies, in the trajectories written to fixtures, and in
+exporter payloads: OpenAI and Anthropic keys (`sk-...`), `Bearer` tokens, GitHub tokens (`ghp_`, `gho_`, `ghu_`,
+`ghs_`, `ghr_`, `github_pat_`), Stripe keys (`sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`, `whsec_`), Slack
+tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`), JSON Web Tokens, credentials in URLs (`scheme://user:pass@`), Google
+`AIza...` and AWS `AKIA...` keys. Secret query parameters (`key`, `api_key`, `access_token`, `token`) are masked in
+stored URLs. Masking applies to what is stored or sent, never to what the agent receives. For anything else,
+`replay.redact` runs on every exchange and `replay.redact_trajectory` (`redactTrajectory` in TypeScript) on every
+trajectory before it is written. Binary bodies are stored as base64 and are not masked.
 
 ## Rescore and imported traces
 

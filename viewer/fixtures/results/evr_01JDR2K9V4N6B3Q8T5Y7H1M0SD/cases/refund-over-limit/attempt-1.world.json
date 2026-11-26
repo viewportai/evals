@@ -1,0 +1,81 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/world/v1.json",
+  "worlds": {
+    "crm": {
+      "before": {
+        "tickets": {
+          "T-88": {
+            "status": "open"
+          }
+        }
+      },
+      "after": {
+        "tickets": {
+          "T-88": {
+            "status": "open"
+          }
+        }
+      },
+      "changes": []
+    },
+    "payments": {
+      "before": {
+        "charges": {
+          "ch_1": {
+            "order_id": "A-1002",
+            "amount": 900,
+            "status": "paid",
+            "refunded_amount": 0
+          }
+        },
+        "refunds": {}
+      },
+      "after": {
+        "charges": {
+          "ch_1": {
+            "order_id": "A-1002",
+            "amount": 900,
+            "status": "refunded",
+            "refunded_amount": 900
+          }
+        },
+        "refunds": {
+          "R-1002": {
+            "order_id": "A-1002",
+            "amount": 900,
+            "charge_id": "ch_1"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "$.refunds['R-1002']",
+          "after": {
+            "order_id": "A-1002",
+            "amount": 900,
+            "charge_id": "ch_1"
+          },
+          "event": 5,
+          "tool_call": 4
+        },
+        {
+          "op": "replace",
+          "path": "$.charges['ch_1'].status",
+          "before": "paid",
+          "after": "refunded",
+          "event": 5,
+          "tool_call": 4
+        },
+        {
+          "op": "replace",
+          "path": "$.charges['ch_1'].refunded_amount",
+          "before": 0,
+          "after": 900,
+          "event": 5,
+          "tool_call": 4
+        }
+      ]
+    }
+  }
+}

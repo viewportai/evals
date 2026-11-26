@@ -16,6 +16,7 @@ export default defineConfig({
     "anthropic/index": "src/anthropic/index.ts",
     "openai/index": "src/openai/index.ts",
     "otel/index": "src/otel/index.ts",
+    "promptfoo/index": "src/promptfoo/index.ts",
     "results/index": "src/report/results/index.ts",
   },
   format: ["esm"],

@@ -122,6 +122,7 @@ export const MESSAGES = {
   "verdict.fixture_stale": "fixture is stale ({reason}); re-record with --rerecord",
   "verdict.nothing_captured": "no model calls were captured; is an adapter installed for your stack?{hint}",
   "verdict.recording_miss": "a model request did not match the recording: {diff}",
+  "verdict.replay_blocked": "replay blocked {targets}; replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)",
   "verdict.judgment_missing": "no cached judge verdict for {judge}; run locally with --mode auto to record it",
   "verdict.runs_summary": "{passes}/{total} runs passed (need {required})"
 } as const;
@@ -532,10 +533,7 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           "replay": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "tools"
-            ],
-            "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools.",
+            "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools. allow_hosts lets this case reach its own services in strict replay.",
             "properties": {
               "tools": {
                 "const": "recorded",
@@ -549,6 +547,14 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 ],
                 "default": "error",
                 "description": "A call the recording never made: fail it with evals.replay_tool_miss (error), run the same-named tool of a declared world (world), or run the real tool (live)."
+              },
+              "allow_hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Hosts this case may reach in strict replay, on top of the config's replay allow list. Everything else without a recording fails with evals.replay_blocked. localhost also covers 127.0.0.0/8 and ::1."
               }
             }
           },
@@ -760,10 +766,7 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           "replay": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "tools"
-            ],
-            "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools.",
+            "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools. allow_hosts lets this case reach its own services in strict replay.",
             "properties": {
               "tools": {
                 "const": "recorded",
@@ -777,6 +780,14 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                 ],
                 "default": "error",
                 "description": "A call the recording never made: fail it with evals.replay_tool_miss (error), run the same-named tool of a declared world (world), or run the real tool (live)."
+              },
+              "allow_hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Hosts this case may reach in strict replay, on top of the config's replay allow list. Everything else without a recording fails with evals.replay_blocked. localhost also covers 127.0.0.0/8 and ::1."
               }
             }
           },
@@ -2202,7 +2213,11 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                         }
                       },
                       "body": {
-                        "description": "JSON body, or a string for non-JSON."
+                        "description": "The response body: JSON when it parses and every number prints back unchanged; otherwise the raw text (served byte for byte); with encoding base64, the base64 of a binary body."
+                      },
+                      "encoding": {
+                        "const": "base64",
+                        "description": "Set when body is the base64 of the raw bytes: a non-text content type, or bytes that are not UTF-8. Replay serves the decoded bytes."
                       },
                       "events": {
                         "type": "array",
@@ -2362,6 +2377,11 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           }
         },
         "description": "Why the case could not be evaluated (status error), or the skip/xfail reason."
+      },
+      "blocked": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Live connections strict replay refused in the run that errored with evals.replay_blocked. Absent when nothing was blocked."
       },
       "reason": {
         "type": "string"
@@ -2550,6 +2570,11 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
       "recorded": {
         "type": "integer",
         "description": "Runs that called a model and wrote a fixture."
+      },
+      "blocked": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Live connections strict replay refused, summed over verdicts. Above zero means some case tried to reach the network without a recording; each such case is an error (evals.replay_blocked)."
       },
       "verdicts": {
         "type": "array",

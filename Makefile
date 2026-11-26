@@ -2,7 +2,7 @@
 PNPM := corepack pnpm
 UV := uv
 .PHONY: setup setup-ts setup-py codegen fix lint lint-ts lint-py types types-ts types-py test test-ts test-py \
-        conformance build build-ts build-py pack-check wheel-check examples docs check
+        conformance build build-viewer build-ts build-py pack-check wheel-check examples docs check
 
 setup: setup-ts setup-py
 setup-ts:
@@ -39,14 +39,18 @@ conformance:
 	node scripts/conformance.mjs
 	node scripts/results-parity.mjs
 
-build: build-ts build-py pack-check wheel-check
+# The viewer builds first: its static app ships inside both packages (DESIGN 20.7, 20.10).
+build: build-viewer build-ts build-py pack-check wheel-check
+build-viewer:
+	cd viewer && $(PNPM) run build
+	node scripts/copy-viewer.mjs
 wheel-check:
 	node scripts/check-wheel.mjs
 pack-check:
 	node scripts/check-pack.mjs
-build-ts:
+build-ts: build-viewer
 	cd ts && $(PNPM) exec tsup && $(PNPM) exec publint --pack npm && $(PNPM) exec attw --pack . --profile esm-only
-build-py:
+build-py: build-viewer
 	cd python && $(UV) build
 
 examples:

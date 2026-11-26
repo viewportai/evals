@@ -1,0 +1,38 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/run/v1.json",
+  "id": "evr_01JDR2K9V4N6B3Q8T5Y7H1M0SD",
+  "status": "failed",
+  "started_at": "2026-11-25T14:02:07.120Z",
+  "ended_at": "2026-11-25T14:02:29.520Z",
+  "duration_ms": 22400,
+  "mode": "auto",
+  "ci": false,
+  "tool": {
+    "package": "viewport-evals",
+    "version": "0.1.0",
+    "language": "python"
+  },
+  "git": {
+    "sha": "b81e04d7c2a9f3e6d5c4b3a2f1e0d9c8b7a6f5e4",
+    "branch": "feat/refund-limits",
+    "dirty": true
+  },
+  "config": {
+    "file": "pyproject.toml",
+    "sha256": "276a358b83ff1b962c17e7fa946db2f523d190c0c4fdaf7256175ba93f254ca7"
+  },
+  "tenant": "acme",
+  "cases": 5,
+  "counts": {
+    "pass": 2,
+    "fail": 2,
+    "error": 0,
+    "skip": 1,
+    "xfail": 0,
+    "xpass": 0
+  },
+  "ok": false,
+  "recorded": 0,
+  "report": "report.json",
+  "cases_index": "index.json"
+}

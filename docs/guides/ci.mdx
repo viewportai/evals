@@ -10,12 +10,37 @@ Two tiers work well for agents:
 - **Full, before deploys or nightly.** A larger suite in `live` mode with `runs` and `pass_threshold`, so
   nondeterminism becomes a pass rate you can gate on. It costs money, so it does not run on every pull request.
 
-## Why CI never calls a model
+## Why CI does not call models in-process
 
 When `CI` is set, the default mode is `replay`. A missing or stale fixture, a request the recording cannot answer,
-or a judge verdict that is not cached each fail the case as an error. A pull request can never spend money, need a
-secret, or pass because a model happened to answer well. Record locally (`auto` records only what is missing,
-`--rerecord` refreshes everything) and commit the fixtures with the change.
+or a judge verdict that is not cached each fail the case as an error. Replay also fails closed: a connection with no
+recording to a host not in `replay.allow_hosts`, from the agent through `fetch`, `node:http`, a raw socket, `httpx`,
+`requests` or `boto3`, from a thread or timer with no scope, or from a worker thread, is refused and errors the case
+with `evals.replay_blocked`, even if the agent swallows the error. Child processes get a blackhole proxy, which
+stops clients that honor proxy variables, and Node children also preload the socket guard, so their fetch is
+refused too; counting a child's refusals is best effort. The report counts refusals as `blocked`, so a live call made through any
+of those paths cannot hide behind "recorded 0".
+
+That makes a pull request run with no secrets and no model spend for everything the agent does in-process. It is
+not a sandbox: a child process that ignores proxy variables, or code outside the run, is not covered (see
+[what is enforced](../concepts/modes-and-fixtures#replay-fails-closed)). Keep provider keys out of the pull request
+job's environment as well, so nothing can authenticate even if it gets out. Record locally (`auto` records only
+what is missing, `--rerecord` refreshes everything) and commit the fixtures with the change.
+
+Two things to set up once:
+
+- **Gateways and other providers.** OpenAI, Anthropic, Gemini, Azure, Bedrock, Vertex AI, OpenRouter, Portkey, Groq,
+  Mistral, Together, Fireworks, DeepSeek, xAI and Cerebras are recorded out of the box, and a client wrapped with
+  `wrap()` registers its own base URL. For anything else (a LiteLLM proxy, a private endpoint), add its host to
+  `replay.hosts` before recording. Python records through `httpx` clients only; a `boto3` or `requests` model call is
+  blocked in replay rather than recorded.
+- **Your own services.** Loopback is blocked like any other host. List tool servers and local databases a case may
+  reach in `replay.allow_hosts`, or fake them.
+
+A `mode` committed to the config cannot turn CI into a run that calls models. Under `CI`, a config `auto`, `record`
+or `live` is ignored with a warning and the run uses `replay`. The nightly tier opts in explicitly with
+`--mode live` (or `VIEWPORT_EVALS_MODE=live`, or `ci_override` / `ciOverride: true` next to the config's `mode`), and
+gets one warning saying model calls can reach the network.
 
 ## Exit codes
 

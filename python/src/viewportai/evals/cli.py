@@ -30,6 +30,7 @@ from ._generated import SCHEMAS, VERSION
 from ._import import ImportedTrace, import_traces, parse_source, parse_traces, prompt_of, sample_traces
 from ._messages import usd
 from ._pricing import PriceTable, call_cost, trajectory_cost
+from ._run.mode import resolve_mode
 from ._run.runner import RunOptions, arun_cases, default_mode, imported_of, is_ci
 from ._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .reporters import Reporter, RunStartInfo, combine_reporters, pretty_reporter, reporter_for, stats_line
@@ -187,15 +188,26 @@ def reporters_for(specs: Sequence[str] | None, io: CliIo, *, strict_export: bool
 
 
 def _mode(ns: argparse.Namespace, cfg: EvalsConfig, io: CliIo) -> Mode:
+    flag: Mode | None = None
     if ns.rerecord:
         if ns.mode not in (None, "record"):
             raise UsageError("--rerecord means --mode record; drop one")
-        return "record"
-    if ns.mode is not None:
+        flag = "record"
+    elif ns.mode is not None:
         if ns.mode not in MODES:
             raise UsageError(f'--mode must be one of {", ".join(MODES)}, got "{ns.mode}"')
-        return ns.mode  # type: ignore[no-any-return]
-    return cfg.mode or default_mode({k: v for k, v in io.env.items() if k != "VIEWPORT_EVALS_MODE"})
+        flag = ns.mode
+    env_mode = io.env.get("VIEWPORT_EVALS_MODE")
+    resolved = resolve_mode(
+        flag=flag,
+        env=default_mode(io.env) if env_mode is not None and env_mode.strip() else None,
+        config=cfg.mode if cfg.mode_source == "file" else None,
+        ci_override=cfg.ci_override,
+        ci=is_ci(io.env),
+    )
+    if resolved.warning is not None:
+        io.stderr.write(resolved.warning + "\n")
+    return resolved.mode
 
 
 def model_list(values: Sequence[str]) -> list[str]:

@@ -135,10 +135,7 @@
         "replay": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "tools"
-          ],
-          "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools.",
+          "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools. allow_hosts lets this case reach its own services in strict replay.",
           "properties": {
             "tools": {
               "const": "recorded",
@@ -152,6 +149,14 @@
               ],
               "default": "error",
               "description": "A call the recording never made: fail it with evals.replay_tool_miss (error), run the same-named tool of a declared world (world), or run the real tool (live)."
+            },
+            "allow_hosts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Hosts this case may reach in strict replay, on top of the config's replay allow list. Everything else without a recording fails with evals.replay_blocked. localhost also covers 127.0.0.0/8 and ::1."
             }
           }
         },
@@ -363,10 +368,7 @@
         "replay": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "tools"
-          ],
-          "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools.",
+          "description": "Serve tool calls from a recorded trajectory (an imported production trace, DESIGN 20.3): matched by tool name plus canonical arguments, in recorded order. Applies to world tools and tools wrapped with stubTools / stub_tools. allow_hosts lets this case reach its own services in strict replay.",
           "properties": {
             "tools": {
               "const": "recorded",
@@ -380,6 +382,14 @@
               ],
               "default": "error",
               "description": "A call the recording never made: fail it with evals.replay_tool_miss (error), run the same-named tool of a declared world (world), or run the real tool (live)."
+            },
+            "allow_hosts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Hosts this case may reach in strict replay, on top of the config's replay allow list. Everything else without a recording fails with evals.replay_blocked. localhost also covers 127.0.0.0/8 and ::1."
             }
           }
         },

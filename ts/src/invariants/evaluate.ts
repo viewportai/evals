@@ -312,9 +312,9 @@ function checkLimit(inv: ParsedInvariant, events: readonly Doc[]): Outcome {
     let used = 0;
     for (const c of counted) {
       if (!deepEqual(c.key, key)) continue;
-      // An earlier event without a time cannot be placed outside the window: it counts (fail closed).
-      if (perMs !== undefined && at !== undefined && c.at !== undefined && !(at - perMs <= c.at && c.at <= at))
-        continue;
+      // The window is |at - c.at| <= per, both ends inclusive, so an event listed earlier but stamped later still
+      // counts. An earlier event without a time cannot be placed outside the window: it counts (fail closed).
+      if (perMs !== undefined && at !== undefined && c.at !== undefined && Math.abs(at - c.at) > perMs) continue;
       used += c.amount;
     }
     // It happened, so it counts toward later events even when it is itself a violation.

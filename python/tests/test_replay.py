@@ -96,11 +96,20 @@ async def test_async_client_and_sse(upstream: FakeUpstream) -> None:
     assert len(upstream.requests) == 1
 
 
-def test_non_provider_hosts_pass_through(upstream: FakeUpstream) -> None:
-    s = ReplaySession(mode="replay")
+def test_non_provider_hosts_pass_through_outside_strict_replay(upstream: FakeUpstream) -> None:
+    for mode in ("record", "auto", "passthrough"):
+        s = ReplaySession(mode=mode)  # type: ignore[arg-type]
+        with replay_scope(s), httpx.Client() as c:
+            assert c.post(f"{upstream.url}/x", json={}).status_code == 200
+        assert s.exchanges == []
+        assert s.blocked == []
+
+
+def test_allow_hosts_pass_through_strict_replay(upstream: FakeUpstream) -> None:
+    s = ReplaySession(mode="replay", allow_hosts=["localhost"])
     with replay_scope(s), httpx.Client() as c:
         assert c.post(f"{upstream.url}/x", json={}).status_code == 200
-    assert s.exchanges == []
+    assert s.blocked == []
 
 
 def test_proxy_serves_child_processes(upstream: FakeUpstream) -> None:

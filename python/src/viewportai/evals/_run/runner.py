@@ -68,8 +68,9 @@ from .._invariants.load import union_invariants
 from .._matrix import classify_flake, flake_counts, model_summary
 from .._messages import msg
 from .._pricing import trajectory_cost
-from .._replay import ReplaySession, replay_scope
+from .._replay import ReplaySession, blocked_targets, mask_trajectory, masked_paths, replay_scope, warn_masked
 from .._replay.tools import ToolMiss, ToolServer, tool_server
+from .._replay.transport import outside_replay
 from .._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .._world import rebuild_state
 from ..clock import _REAL_SLEEP, DEFAULT_MAX_SIMULATED, Driver, SimulatedClock, wall_sleep  # pyright: ignore[reportPrivateUsage]
@@ -518,7 +519,9 @@ def _cached_judge(
         chosen = config.judges.get(req.judge)
         if chosen is None:
             raise ViewportError("core.judge_unavailable", f'no judge named "{req.judge}" is configured')
-        v = await chosen(req)
+        # A judge call is the harness's own traffic: strict replay in a concurrent case must not block it.
+        with outside_replay():
+            v = await chosen(req)
         j: dict[str, Any] = {"judge": req.judge, "passed": v.passed}
         if v.score is not None:
             j["score"] = v.score
@@ -706,7 +709,9 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             return imported_of(runs_[i] if i < len(runs_) else runs_[0] if runs_ else None)
 
         judgments: dict[str, Any] = dict((fixture or {}).get("judgments") or {})
-        may_judge = not ci and mode != "replay"
+        # A judgment cache miss may call the judge in modes that run the agent and may record. Replay and rescore
+        # are offline by contract and never call one. CI alone does not decide: a nightly `--mode live` job judges.
+        may_judge = mode not in ("replay", "rescore")
         worlds = declared_worlds(c, config)
         expect = with_world_invariants(c.get("expect"), worlds)
         ctx = EvalContext(
@@ -792,6 +797,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                         else "passthrough",
                         exchanges=recorded_run.get("exchanges") or [] if recorded_run is not None else [],
                         hosts=config.replay.hosts,
+                        allow_hosts=[*config.replay.allow_hosts, *replay_spec.get("allow_hosts", [])],
                         ignore=config.replay.ignore,
                         redact=config.replay.redact,
                     )
@@ -817,6 +823,16 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                                 user=opts.user,
                                 max_turns=opts.max_turns,
                             )
+                    if session.blocked:
+                        return done(
+                            status="error",
+                            error=_err(
+                                "evals.replay_blocked",
+                                msg("verdict.replay_blocked", {"targets": blocked_targets(session.blocked)}),
+                            ),
+                            blocked=len(session.blocked),
+                            runs=runs,
+                        )
                     if session.misses:
                         return done(
                             status="error",
@@ -832,12 +848,16 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                         retries += 1
                         continue
                     break
+                # A record run is judged on what the fixture stores, so it passes or fails exactly as its replay will.
+                stored = mask_trajectory(t, config.replay.redact_trajectory) if effective == "record" else t
                 if effective == "record":
                     imported = {"source": "imported", "baseline": baseline} if baseline is not None else {}
-                    recorded_runs.append({**imported, "exchanges": list(session.exchanges), "trajectory": t})
+                    recorded_runs.append({**imported, "exchanges": list(session.exchanges), "trajectory": stored})
                 # `recorded` means real model traffic was captured (and billed), not merely that a fixture was written.
                 recorded = effective == "record" and len(session.exchanges) > 0
-                res = await evaluate_run(t, retries, recorded, baseline)
+                res = await evaluate_run(stored, retries, recorded, baseline)
+                if stored is not t and "passed" in res and not res["passed"]:
+                    warn_masked(c["id"], masked_paths(t, stored))
                 if "error" in res:
                     return done(status="error", error=res["error"], runs=runs)
                 runs.append(res)
@@ -924,9 +944,11 @@ async def arun_cases(
     verdicts = list(await asyncio.gather(*(one(lc, m) for lc, m in jobs)))
     counts: dict[str, int] = dict.fromkeys(STATUSES, 0)
     recorded = 0
+    blocked = 0
     for v in verdicts:
         counts[v["status"]] += 1
         recorded += sum(1 for r in v["runs"] if r["recorded"])
+        blocked += v.get("blocked", 0)
     flakes = flake_counts(verdicts)
     report: Report = {
         "$schema": REPORT_SCHEMA_URL,
@@ -936,6 +958,7 @@ async def arun_cases(
         # With --repeat, a failure that passed on a re-run is flaky and does not fail the report; a regressed one does.
         "ok": counts["fail"] - flakes["flaky"] == 0 and counts["error"] == 0 and counts["xpass"] == 0,
         "recorded": recorded,
+        "blocked": blocked,
         "verdicts": verdicts,
         "duration_ms": round((time.perf_counter() - started) * 1000),
     }

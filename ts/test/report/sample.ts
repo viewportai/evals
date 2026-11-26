@@ -72,6 +72,7 @@ export const report = (vs: Verdict[] = verdicts, recorded = 0): Report => {
     counts,
     ok: counts.fail + counts.error + counts.xpass === 0,
     recorded,
+    blocked: 0,
     verdicts: vs,
     duration_ms: 40,
   };

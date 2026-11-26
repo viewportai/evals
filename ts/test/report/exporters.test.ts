@@ -102,6 +102,26 @@ describe("score exporters", () => {
     await expect(exportWith("braintrust", fake(), { env: {}, strict: true })).rejects.toThrow(/BRAINTRUST_API_KEY/);
   });
 
+  it("gives up on a request that hangs past timeoutMs (default 30s), retrying first", async () => {
+    let calls = 0;
+    let signal: AbortSignal | undefined;
+    const r = reporterFor("phoenix", {
+      out: { write: () => {} },
+      env: goldenEnv("phoenix"),
+      strict: true,
+      timeoutMs: 20,
+      sleep: async () => {},
+      fetch: (_url, init) => {
+        calls++;
+        signal = init.signal;
+        return new Promise<Response>(() => {});
+      },
+    });
+    await expect(r.onRunEnd?.(report)).rejects.toThrow(/TimeoutError/);
+    expect(calls).toBe(3);
+    expect(signal?.aborted).toBe(true);
+  });
+
   it("otel emits one span per case through the OpenTelemetry API", async () => {
     const api = await import("@opentelemetry/api");
     const { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } = await import(

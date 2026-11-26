@@ -1,0 +1,76 @@
+{
+  "name": "@viewportai/evals-viewer",
+  "version": "0.1.0",
+  "description": "Viewport Evals results viewer: React components for runs, cases, timelines, world diffs, invariants and trajectory diffs, plus a prebuilt static app.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "homepage": "https://docs.getviewport.com/evals",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/viewportai/evals.git",
+    "directory": "viewer"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./app/*": "./dist/app/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup && vite build",
+    "build:lib": "tsup",
+    "build:app": "vite build",
+    "dev": "vite",
+    "serve": "node scripts/serve.mjs",
+    "fixtures": "node --experimental-strip-types --no-warnings fixtures/generate.ts",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "types": "tsc --noEmit",
+    "lint": "biome check .",
+    "fix": "biome check --write .",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0",
+    "react-dom": ">=19.0.0"
+  },
+  "dependencies": {
+    "@remixicon/react": "4.9.0",
+    "clsx": "2.1.1",
+    "tailwind-merge": "2.6.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "ajv": "8.20.0",
+    "autoprefixer": "10.7.0",
+    "jsdom": "28.1.0",
+    "postcss": "8.5.33",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "3.4.19",
+    "tsup": "9.0.0",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.2"
+  }
+}

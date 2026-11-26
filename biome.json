@@ -5,11 +5,19 @@
       "ts/**",
       "examples/ts/**",
       "scripts/**",
+      "viewer/**",
+      "!viewer/fixtures/results",
+      "!viewer/fixtures/live",
+      "!viewer/fixtures/writer-sample",
       "!**/node_modules",
       "!**/dist",
       "!**/coverage",
       "!**/generated",
-      "!**/__fixtures__"
+      "!**/__fixtures__",
+      "!ts/schemas",
+      "!ts/viewer",
+      "!**/.viewport",
+      "!**/*.yaml"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },

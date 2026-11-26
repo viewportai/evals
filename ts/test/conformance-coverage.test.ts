@@ -81,6 +81,8 @@ const EXEMPT_MESSAGES = new Set([
   "budget.tokens.unit",
   "budget.latency.unit",
   "verdict.recording_miss",
+  // Needs a live connection attempt; ts/test/replay/egress.test.ts and python/tests/test_egress.py render it.
+  "verdict.replay_blocked",
   // The loader rejects an undeclared world, so only in-code evaluation (`t.meets`) can render it.
   "world.undeclared",
 ]);

@@ -1,0 +1,5 @@
+{"$schema":"https://getviewport.com/schemas/trajectory/v1.json","id":"trj_01M8AHEEVQY209WPTYKQA511XW","input":"r:B-2 d:acct","latency_ms":1.583,"output":"done r:B-2 d:acct","started_at":"2026-11-25T23:42:53.815Z"}
+{"id":"evt_01M8AHEEVRF4QCRHBPZ4N8TSAQ","model":"toy","turn":0,"type":"model_call","usage":{"cost_usd":0.001,"input_tokens":10,"output_tokens":5}}
+{"args":{"order_id":"B-2"},"id":"evt_call_0","tool_name":"issue_refund","turn":0,"type":"tool_call"}
+{"changes":[{"after":{"amount":1.5,"order_id":"B-2"},"op":"add","path":"$.refunds['B-2-0']"}],"id":"evt_world_0","parent_id":"evt_call_0","turn":0,"type":"world_change","world":"shop"}
+{"args":{"id":"acct"},"id":"evt_del_1","tool_name":"delete_account","turn":0,"type":"tool_call"}

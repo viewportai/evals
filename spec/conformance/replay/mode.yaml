@@ -1,0 +1,17 @@
+description: >-
+  Mode resolution (resolveMode / resolve_mode). Under CI a config-file mode that calls models needs ci_override; the --mode flag and VIEWPORT_EVALS_MODE always win; every CI run that can call models warns once.
+vectors:
+  - { name: local default is auto, op: mode, ci: false, expected: { mode: auto } }
+  - { name: ci default is replay, op: mode, ci: true, expected: { mode: replay } }
+  - { name: local config mode applies, op: mode, ci: false, config: record, expected: { mode: record } }
+  - { name: ci ignores a config auto, op: mode, ci: true, config: auto, expected: { mode: replay, warning: "warning: CI is set, so this run uses replay; the config file's mode \"auto\" is ignored. To run it in CI, set ciOverride (Python: ci_override) to true next to it, pass --mode, or set VIEWPORT_EVALS_MODE." } }
+  - { name: ci ignores a config record, op: mode, ci: true, config: record, expected: { mode: replay, warning: "warning: CI is set, so this run uses replay; the config file's mode \"record\" is ignored. To run it in CI, set ciOverride (Python: ci_override) to true next to it, pass --mode, or set VIEWPORT_EVALS_MODE." } }
+  - { name: ci ignores a config live, op: mode, ci: true, config: live, expected: { mode: replay, warning: "warning: CI is set, so this run uses replay; the config file's mode \"live\" is ignored. To run it in CI, set ciOverride (Python: ci_override) to true next to it, pass --mode, or set VIEWPORT_EVALS_MODE." } }
+  - { name: ci keeps a config rescore, op: mode, ci: true, config: rescore, expected: { mode: rescore } }
+  - { name: ci keeps a config replay, op: mode, ci: true, config: replay, expected: { mode: replay } }
+  - { name: ci_override lets a config auto run in ci, op: mode, ci: true, config: auto, ci_override: true, expected: { mode: auto, warning: 'warning: CI is set and mode is "auto" (from the config file with ciOverride): model calls can reach the network and cost money.' } }
+  - { name: ci_override does nothing locally, op: mode, ci: false, config: live, ci_override: true, expected: { mode: live } }
+  - { name: the env var wins in ci and warns, op: mode, ci: true, env: record, config: replay, expected: { mode: record, warning: 'warning: CI is set and mode is "record" (from VIEWPORT_EVALS_MODE): model calls can reach the network and cost money.' } }
+  - { name: the flag wins over the env var, op: mode, ci: true, flag: live, env: record, expected: { mode: live, warning: 'warning: CI is set and mode is "live" (from --mode): model calls can reach the network and cost money.' } }
+  - { name: a replay flag in ci does not warn, op: mode, ci: true, flag: replay, config: auto, expected: { mode: replay } }
+  - { name: a local flag does not warn, op: mode, ci: false, flag: record, expected: { mode: record } }

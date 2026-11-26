@@ -83,6 +83,10 @@
       "types": "./dist/otel/index.d.ts",
       "default": "./dist/otel/index.js"
     },
+    "./promptfoo": {
+      "types": "./dist/promptfoo/index.d.ts",
+      "default": "./dist/promptfoo/index.js"
+    },
     "./results": {
       "types": "./dist/results/index.d.ts",
       "default": "./dist/results/index.js"
@@ -93,6 +97,7 @@
   "files": [
     "dist",
     "schemas",
+    "viewer",
     "README.md"
   ],
   "scripts": {

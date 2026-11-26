@@ -40,18 +40,18 @@ const FRAMEWORKS: Readonly<Record<string, string>> = {
   "ai-sdk": "ai",
 };
 
-function installed(pkg: string): boolean {
+/** Resolvable from `base`. A package whose `exports` hide `./package.json` (`@openai/agents`) is still there. */
+function resolves(base: string, pkg: string): boolean {
   try {
-    createRequire(join(process.cwd(), "noop.js")).resolve(`${pkg}/package.json`);
+    createRequire(base).resolve(`${pkg}/package.json`);
     return true;
-  } catch {
-    try {
-      createRequire(import.meta.url).resolve(`${pkg}/package.json`);
-      return true;
-    } catch {
-      return false;
-    }
+  } catch (err) {
+    return (err as { code?: string }).code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
   }
+}
+
+function installed(pkg: string): boolean {
+  return resolves(join(process.cwd(), "noop.js"), pkg) || resolves(import.meta.url, pkg);
 }
 
 /** What to install: `"auto"` / `true` (default), `false` / `"none"`, or a list of slugs. */

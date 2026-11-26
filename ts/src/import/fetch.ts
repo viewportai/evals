@@ -12,7 +12,7 @@
  */
 import { ViewportEvalsError } from "../errors.js";
 import { braintrustTraces } from "./braintrust.js";
-import type { ImportedTrace } from "./common.js";
+import { type ImportedTrace, jsonDepth, MAX_IMPORT_DEPTH } from "./common.js";
 import { langfuseTraces } from "./langfuse.js";
 import { langsmithTraces } from "./langsmith.js";
 
@@ -69,6 +69,11 @@ async function getJson(
   }
   const text = await res.text();
   if (res.status >= 300) throw failed(`${init.method} ${url}: HTTP ${res.status}: ${text.slice(0, 200)}`);
+  if (jsonDepth(text) > MAX_IMPORT_DEPTH)
+    throw new ViewportEvalsError(
+      "evals.import_invalid",
+      `${init.method} ${url}: JSON nested deeper than ${MAX_IMPORT_DEPTH} levels`,
+    );
   try {
     return JSON.parse(text);
   } catch {

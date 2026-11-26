@@ -1,0 +1,27 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "kind": "attempts",
+  "run": "evr_01JDR2K9V4N6B3Q8T5Y7H1M0SD",
+  "case": "refund-over-limit",
+  "items": [
+    {
+      "n": 1,
+      "status": "failed",
+      "retries": 0,
+      "latency_ms": 2177,
+      "trajectory": "attempt-1.trajectory.jsonl",
+      "world": "attempt-1.world.json",
+      "invariants": "attempt-1.invariants.json"
+    },
+    {
+      "n": 2,
+      "status": "failed",
+      "retries": 0,
+      "latency_ms": 2214,
+      "trajectory": "attempt-2.trajectory.jsonl",
+      "world": "attempt-2.world.json",
+      "invariants": "attempt-2.invariants.json",
+      "diff": "attempt-2.diff.json"
+    }
+  ]
+}

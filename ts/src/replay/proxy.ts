@@ -11,8 +11,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { outsideReplay } from "./context.js";
 import { ReplayMissError } from "./errors.js";
-import { outsideReplay, toWireResponse } from "./intercept.js";
+import { toWireResponse } from "./intercept.js";
 import type { ReplaySession } from "./session.js";
 import type { WireRequest, WireResponse } from "./types.js";
 
@@ -21,6 +22,8 @@ export interface ReplayProxyOptions {
   upstream?: string;
   /** Scheme for `/__upstream/<host>/` routes. Default `https`. */
   upstreamScheme?: "https" | "http";
+  /** Do not keep the process alive for this proxy (the in-process `node:http` proxy sets it). Default false. */
+  unref?: boolean;
 }
 
 export interface ReplayProxy {
@@ -49,7 +52,7 @@ const HOP_BY_HOP = new Set([
 export function resolveUpstream(
   rawPath: string,
   headerBase: string | undefined,
-  options: Required<ReplayProxyOptions>,
+  options: Required<Omit<ReplayProxyOptions, "unref">>,
 ): URL {
   if (headerBase !== undefined && headerBase !== "") return joinBase(headerBase, rawPath);
   if (rawPath.startsWith(ROUTE_PREFIX)) {
@@ -76,7 +79,7 @@ async function readBody(req: IncomingMessage): Promise<Uint8Array | null> {
 
 /** Start a proxy on 127.0.0.1 with an ephemeral port, served by `session`. */
 export async function startReplayProxy(session: ReplaySession, options: ReplayProxyOptions = {}): Promise<ReplayProxy> {
-  const resolved: Required<ReplayProxyOptions> = {
+  const resolved: Required<Omit<ReplayProxyOptions, "unref">> = {
     upstream: options.upstream ?? "https://api.anthropic.com",
     upstreamScheme: options.upstreamScheme ?? "https",
   };
@@ -126,7 +129,9 @@ export async function startReplayProxy(session: ReplaySession, options: ReplayPr
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());
   });
+  if (options.unref) server.unref();
   const { port } = server.address() as AddressInfo;
+  session.allowOwnPort(port);
   const url = `http://127.0.0.1:${port}`;
   return {
     url,

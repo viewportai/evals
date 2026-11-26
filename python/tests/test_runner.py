@@ -201,13 +201,17 @@ def test_memory_store_judgments_written() -> None:
 
     from viewportai.evals import fake_judge
 
-    store = MemoryFixtureStore(
-        {"evals/__fixtures__/c.fixture.json": {"id": "c", "runs": [{"trajectory": {"events": [], "output": "x"}}]}}
+    def agent(prompt: str) -> str:
+        return "x"
+
+    store = MemoryFixtureStore({})
+    cfg = resolve_config(
+        agent=agent,
+        judges={"default": fake_judge([JudgeVerdict(passed=True, score=0.9)])},
     )
-    cfg = resolve_config(judges={"default": fake_judge([JudgeVerdict(passed=True, score=0.9)])})
     v = run_case(
         case(expect={"output": {"judge": {"rubric": "ok"}}}),
-        RunOptions(config=cfg, mode="rescore", store=store, ci=False),
+        RunOptions(config=cfg, mode="record", store=store, ci=True),
     )
     assert v["status"] == "pass"
     assert v["runs"][0]["assertions"][0]["score"] == 0.9

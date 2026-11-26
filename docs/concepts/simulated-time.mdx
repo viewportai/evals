@@ -32,7 +32,13 @@ Pass the clock to `trace()`. With `patch="timers"`, code that does not take a cl
   vitest fake timers are on.
 - **Python**: the running event loop's time (`asyncio.sleep`, `wait_for`, `call_later`), and `time.sleep` called
   from a worker thread. `time.time` and `datetime.now` follow through `time-machine` (the `viewport-evals[clock]`
-  extra; process-global, so such scopes run one at a time). uvloop is not supported.
+  extra; without it, wall patching warns once and does nothing). uvloop is not supported.
+
+Scopes may overlap and run concurrently (`Promise.all`, `asyncio.gather`). Each global is replaced once, while any
+scope needs it, and restored exactly when the last one exits, in any order. Every read dispatches to the clock of the
+current async context (AsyncLocalStorage, ContextVar), so each scope sees its own time and code outside every scope
+sees real time. One exception in Python: an event loop has a single timeline, so concurrent `patch="timers"` scopes
+on one loop must share a clock; a second clock is `evals.clock_unsupported`.
 
 The default, `patch="wall"`, patches only wall-clock reads; `patch=False` patches nothing. In pytest, the `clock`
 fixture gives each test a simulated clock.

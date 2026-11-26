@@ -6,6 +6,7 @@ Transport-neutral: interceptors (httpx, the proxy) turn their traffic into a ``W
 
 from __future__ import annotations
 
+import base64
 import copy
 import threading
 from collections import deque
@@ -17,6 +18,7 @@ from ._types import (
     Exchange,
     ExchangeResponse,
     Redactor,
+    ReplayBlocked,
     ReplayMiss,
     ReplayMode,
     ServedResponse,
@@ -25,19 +27,25 @@ from ._types import (
     WireResponse,
 )
 from .diff import JsonDiff, diff_json
-from .errors import ReplayMissError, ReplayUnusedError
-from .key import JsonValue, match_key, to_json_text
+from .errors import ReplayBlockedError, ReplayMissError, ReplayUnusedError
+from .key import JsonValue, match_key, stable_json
 from .normalize import (
     DEFAULT_HOSTS,
     DEFAULT_IGNORE,
+    Egress,
     NormalizedRequest,
-    decode_utf8,
-    host_matcher,
+    decode_utf8_strict,
+    egress_decision,
+    host_port_matcher,
+    is_loopback,
+    is_textual_type,
+    json_numbers_lossless,
     mask_json,
     mask_secrets,
     normalize_request,
     parse_json,
     remove_path,
+    url_port,
 )
 from .sse import format_sse_event, parse_sse
 
@@ -77,13 +85,21 @@ class ReplaySession:
         mode: ReplayMode,
         exchanges: Iterable[Exchange] = (),
         hosts: Sequence[str] = (),
+        allow_hosts: Sequence[str] = (),
         ignore: Sequence[str] = (),
         redact: Redactor | None = None,
     ) -> None:
         if mode not in _MODES:
             raise ValueError(f"ReplaySession: mode must be one of {', '.join(_MODES)}; got {mode!r}")
         self.mode: ReplayMode = mode
-        self._match_host = host_matcher([*DEFAULT_HOSTS, *hosts])
+        self._hosts: list[str] = [*DEFAULT_HOSTS, *hosts]
+        self._match_provider = host_port_matcher(self._hosts)
+        self._allow_hosts: tuple[str, ...] = tuple(allow_hosts)
+        self._match_allow = host_port_matcher(self._allow_hosts, loopback_alias=True)
+        self._open_scopes = 0
+        self._closed = False
+        self._own_ports: set[int] = set()
+        self._blocked: list[ReplayBlocked] = []
         self._ignore: tuple[str, ...] = (*DEFAULT_IGNORE, *ignore)
         self._redact = redact
         self._lock = threading.Lock()
@@ -114,6 +130,50 @@ class ReplaySession:
             return list(self._misses)
 
     @property
+    def blocked(self) -> list[ReplayBlocked]:
+        """Connections strict replay refused. Any entry fails the run, even when the agent caught the error."""
+        with self._lock:
+            return list(self._blocked)
+
+    @property
+    def allow_hosts(self) -> tuple[str, ...]:
+        """The hosts strict replay lets through."""
+        return self._allow_hosts
+
+    def allow_own_port(self, port: int) -> None:
+        """Let connections to this loopback port through: the session's own replay proxy."""
+        with self._lock:
+            self._own_ports.add(port)
+
+    @property
+    def has_own_proxy(self) -> bool:
+        """True when a replay proxy serves this session (child processes then keep 127.0.0.1 reachable)."""
+        return bool(self._own_ports)
+
+    @property
+    def closed(self) -> bool:
+        """True once every scope this session opened has ended. Its late traffic is refused."""
+        return self._closed
+
+    def open(self) -> None:
+        """A scope opened (``replay_scope`` calls this)."""
+        with self._lock:
+            self._open_scopes += 1
+            self._closed = False
+
+    def release(self) -> None:
+        """A scope ended. When the last one ends the session closes."""
+        with self._lock:
+            self._open_scopes = max(0, self._open_scopes - 1)
+            if self._open_scopes == 0:
+                self._closed = True
+
+    @property
+    def strict(self) -> bool:
+        """True in ``replay`` mode: nothing without a recording reaches the network."""
+        return self.mode == "replay"
+
+    @property
     def recorded_count(self) -> int:
         """Real provider calls made through this session. Anything above zero spent money."""
         return self._recorded_count
@@ -126,7 +186,48 @@ class ReplaySession:
 
     def matches(self, url: httpx.URL) -> bool:
         """Whether an interceptor should hand this URL over. Non-provider hosts and ``passthrough`` stay live."""
-        return self.mode != "passthrough" and self._match_host(url)
+        return self.egress(url.host, url_port(url)) == "serve"
+
+    def egress(self, host: str, port: int) -> Egress:
+        """What to do with a connection to ``host:port``: serve it here, let it through, or block it."""
+        # After its scope ends a recording session has nowhere to store an exchange, and a strict one must not leak.
+        if self._closed and self.mode != "passthrough":
+            return "block"
+        if self.mode == "passthrough":
+            return "allow"
+        if is_loopback(host) and port in self._own_ports:
+            return "allow"
+        return egress_decision(host, port, self._match_provider, self._match_allow, self.strict)
+
+    def add_host(self, host_or_url: str | httpx.URL) -> None:
+        """Record and replay this host too (a ``wrap()``ed client registers its base URL host).
+
+        Accepts a host pattern or a URL; a no-op for hosts already covered.
+        """
+        text = str(host_or_url)
+        if "://" in text:
+            import httpx as _httpx  # noqa: PLC0415
+
+            try:
+                url = _httpx.URL(text)
+            except Exception:  # a malformed base URL registers nothing
+                return
+            host = url.host if url.port is None else f"{url.host}:{url.port}"
+        else:
+            host = text
+        with self._lock:
+            if not host or host in self._hosts:
+                return
+            self._hosts.append(host)
+            self._match_provider = host_port_matcher(self._hosts)
+
+    def block(self, host: str, port: int, transport: str) -> ReplayBlockedError:
+        """Count a refused connection and return the error to raise in the caller."""
+        bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+        error = ReplayBlockedError(bare, port, transport, after_scope=self._closed)
+        with self._lock:
+            self._blocked.append(ReplayBlocked(bare, port, transport, error.message))
+        return error
 
     def assert_consumed(self) -> None:
         """Raise ``ReplayUnusedError`` when recorded exchanges were never requested."""
@@ -173,12 +274,14 @@ class ReplaySession:
         return prepared, None
 
     def _finish(self, prepared: _Prepared, wire: WireResponse) -> ServedResponse:
-        exchange = self._to_exchange(prepared, wire)
+        keep = self.mode != "passthrough" and not is_transient_status(wire.status)
+        exchange = self._to_exchange(prepared, wire) if keep else None
         with self._lock:
             self._recorded_count += 1
-            if self.mode != "passthrough" and not is_transient_status(wire.status):
+            if exchange is not None:
                 self._exchanges.append(exchange)
-        return serve(exchange, replayed=False)
+        # The caller gets exactly what the provider sent; only the stored copy is masked and normalized.
+        return serve_wire(wire)
 
     def _enqueue(self, key: str, index: int) -> None:
         self._queues.setdefault(key, deque()).append(index)
@@ -201,21 +304,7 @@ class ReplaySession:
         return match_key(method=exchange["method"], host=exchange["host"], path=exchange["path"], body=body)
 
     def _to_exchange(self, prepared: _Prepared, wire: WireResponse) -> Exchange:
-        content_type = wire.headers.get("content-type")
-        response: ExchangeResponse = {"status": wire.status}
-        if content_type is not None:
-            response["headers"] = {"content-type": content_type}
-        if content_type is not None and content_type.lower().startswith("text/event-stream"):
-            events = parse_sse(decode_utf8(wire.body))
-            for e in events:
-                if "data" in e:
-                    e["data"] = mask_secrets(e["data"])
-            response["events"] = events
-        elif wire.body:
-            text = decode_utf8(wire.body)
-            ok, parsed = parse_json(text)
-            # A JSON string literal is stored as its raw text, so "a string body is served verbatim" holds.
-            response["body"] = mask_secrets(text) if not ok or isinstance(parsed, str) else mask_json(parsed)
+        response = stored_response(wire)
         req = prepared.request
         exchange: Exchange = {
             "key": prepared.key,
@@ -268,9 +357,101 @@ class ReplaySession:
         return ReplayMissError("\n".join(lines), diff=tuple(best.lines), **ident)
 
 
+def decide_egress(sessions: Sequence[ReplaySession], host: str, port: int, *, own: bool) -> Egress:
+    """What a connection from the current context may do, given the sessions that govern it.
+
+    Its own session's answer, or for a context with no session, ``allow`` only when some open strict session allows
+    the host. Session-less traffic is never served.
+    """
+    if not sessions:
+        return "allow"
+    if own:
+        return sessions[0].egress(host, port)
+    return "allow" if any(s.egress(host, port) == "allow" for s in sessions) else "block"
+
+
+def refuse(sessions: Sequence[ReplaySession], host: str, port: int, transport: str) -> ReplayBlockedError:
+    """Count a refused connection on every governing session (so each running case fails) and return the error."""
+    errors = [s.block(host, port, transport) for s in sessions]
+    return errors[0]
+
+
+def stored_response(wire: WireResponse) -> ExchangeResponse:
+    """The stored form of an upstream response, masked.
+
+    SSE as events; a UTF-8 text body as JSON when every number survives a round trip, else as its raw text; anything
+    else as base64 with ``encoding: "base64"``. Only ``content-type`` is kept. The TypeScript twin is
+    ``storedResponse``; spec/conformance/replay/storage.yaml pins both.
+    """
+    content_type = wire.headers.get("content-type")
+    response: ExchangeResponse = {"status": wire.status}
+    if content_type is not None:
+        response["headers"] = {"content-type": content_type}
+    if not wire.body:
+        return response
+    text = decode_utf8_strict(wire.body) if is_textual_type(content_type) else None
+    if text is None:
+        response["body"] = base64.b64encode(wire.body).decode("ascii")
+        response["encoding"] = "base64"
+    elif content_type is not None and content_type.lower().startswith("text/event-stream"):
+        events = parse_sse(text)
+        for e in events:
+            if "data" in e:
+                e["data"] = mask_secrets(e["data"])
+        response["events"] = events
+    else:
+        ok, parsed = parse_json(text)
+        # A JSON string literal, or JSON whose numbers would change in a round trip, is stored as its raw text, so a
+        # string body is always served verbatim.
+        lossy = ok and parsed is not None and not json_numbers_lossless(text)
+        response["body"] = mask_secrets(text) if not ok or isinstance(parsed, str) or lossy else mask_json(parsed)
+    return response
+
+
+_HOP_BY_HOP = frozenset(
+    {"connection", "content-encoding", "content-length", "keep-alive", "transfer-encoding", "trailer", "upgrade"}
+)
+
+
+def serve_wire(wire: WireResponse) -> ServedResponse:
+    """A live upstream response, served untouched.
+
+    Every header but the hop-by-hop and encoding ones (the body is already decoded), and the exact bytes, split at
+    SSE event boundaries for streams so consumers see events arrive.
+    """
+    headers = {k: v for k, v in wire.headers.items() if k not in _HOP_BY_HOP}
+    sse = wire.headers.get("content-type", "").lower().startswith("text/event-stream")
+    chunks = _split_events(wire.body) if sse else ([wire.body] if wire.body else [])
+    return ServedResponse(status=wire.status, headers=headers, chunks=chunks, replayed=False)
+
+
+def _split_events(body: bytes) -> list[bytes]:
+    """Split SSE bytes after each blank line (``\\n\\n`` or ``\\r\\n\\r\\n``), keeping every byte."""
+    out: list[bytes] = []
+    start = 0
+    i = 0
+    n = len(body)
+    while i + 1 < n:
+        if body[i] == 10 and body[i + 1] == 10:
+            out.append(body[start : i + 2])
+            start = i + 2
+            i += 2
+        elif body[i : i + 4] == b"\r\n\r\n":
+            out.append(body[start : i + 4])
+            start = i + 4
+            i += 4
+        else:
+            i += 1
+    if start < n:
+        out.append(body[start:])
+    return out
+
+
 def _default_content_type(response: ExchangeResponse) -> str:
     if "events" in response:
         return "text/event-stream; charset=utf-8"
+    if response.get("encoding") == "base64":
+        return "application/octet-stream"
     if isinstance(response.get("body"), str):
         return "text/plain; charset=utf-8"
     return "application/json"
@@ -290,6 +471,8 @@ def serve(exchange: Exchange, *, replayed: bool) -> ServedResponse:
         chunks = [format_sse_event(e).encode("utf-8") for e in response["events"]]
     elif "body" in response:
         body = response["body"]
-        text = body if isinstance(body, str) else to_json_text(body)
-        chunks = [text.encode("utf-8")]
+        if response.get("encoding") == "base64" and isinstance(body, str):
+            chunks = [base64.b64decode(body)]
+        else:
+            chunks = [(body if isinstance(body, str) else stable_json(body)).encode("utf-8")]
     return ServedResponse(status=response["status"], headers=headers, chunks=chunks, replayed=replayed)

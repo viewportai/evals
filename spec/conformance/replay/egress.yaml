@@ -1,0 +1,26 @@
+description: >-
+  What a replay session does with a connection to host:port (session.egress): serve it from the recording (a provider host), allow it through, or block it. Only strict replay (mode replay) blocks.
+vectors:
+  - { name: default provider is served, op: egress, mode: replay, host: api.openai.com, port: 443, expected: serve }
+  - { name: new default provider is served, op: egress, mode: replay, host: openrouter.ai, port: 443, expected: serve }
+  - { name: wildcard provider is served, op: egress, mode: replay, host: bedrock-runtime.eu-west-1.amazonaws.com, port: 443, expected: serve }
+  - { name: two-label wildcard, op: egress, mode: replay, host: my-ep.eastus2.models.ai.azure.com, port: 443, expected: serve }
+  - { name: wildcard needs a label, op: egress, mode: replay, host: openai.azure.com, port: 443, expected: block }
+  - { name: unknown host is blocked, op: egress, mode: replay, host: example.com, port: 443, expected: block }
+  - { name: loopback is blocked by default, op: egress, mode: replay, host: 127.0.0.1, port: 8080, expected: block }
+  - { name: localhost allows loopback addresses, op: egress, mode: replay, allow_hosts: [ localhost ], host: 127.0.0.1, port: 8080, expected: allow }
+  - { name: localhost allows ipv6 loopback, op: egress, mode: replay, allow_hosts: [ localhost ], host: "::1", port: 8080, expected: allow }
+  - { name: localhost allows bracketed ipv6 loopback, op: egress, mode: replay, allow_hosts: [ localhost ], host: "[::1]", port: 8080, expected: allow }
+  - { name: an address pattern does not alias, op: egress, mode: replay, allow_hosts: [ 127.0.0.1 ], host: localhost, port: 8080, expected: block }
+  - { name: allow with a port matches that port, op: egress, mode: replay, allow_hosts: [ "tools.internal:8443" ], host: tools.internal, port: 8443, expected: allow }
+  - { name: allow with a port blocks other ports, op: egress, mode: replay, allow_hosts: [ "tools.internal:8443" ], host: tools.internal, port: 443, expected: block }
+  - { name: allow wildcard port, op: egress, mode: replay, allow_hosts: [ "tools.internal:*" ], host: tools.internal, port: 9, expected: allow }
+  - { name: allow wildcard host, op: egress, mode: replay, allow_hosts: [ "*.svc.local" ], host: db.svc.local, port: 5432, expected: allow }
+  - { name: extra provider host is served, op: egress, mode: replay, hosts: [ llm.example.com ], host: llm.example.com, port: 443, expected: serve }
+  - { name: provider host with port, op: egress, mode: replay, hosts: [ "127.0.0.1:4000" ], host: 127.0.0.1, port: 4000, expected: serve }
+  - { name: provider host with port blocks other ports, op: egress, mode: replay, hosts: [ "127.0.0.1:4000" ], host: 127.0.0.1, port: 4001, expected: block }
+  - { name: host matching is case-insensitive, op: egress, mode: replay, host: API.OpenAI.com, port: 443, expected: serve }
+  - { name: record never blocks, op: egress, mode: record, host: example.com, port: 443, expected: allow }
+  - { name: record serves providers, op: egress, mode: record, host: api.anthropic.com, port: 443, expected: serve }
+  - { name: auto never blocks, op: egress, mode: auto, host: example.com, port: 443, expected: allow }
+  - { name: passthrough allows providers too, op: egress, mode: passthrough, host: api.openai.com, port: 443, expected: allow }

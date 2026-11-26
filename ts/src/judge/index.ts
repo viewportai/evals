@@ -1,7 +1,7 @@
 /**
  * Judges grade values for `judge` matchers (`output: { judge: { rubric: "..." } }`). A Judge is core's
  * `(request) => Promise<{ passed, score?, reason? }>`. Viewport Evals never calls a model on its own: `llmJudge`
- * builds a judge from any completion function you give it, and verdicts are cached in fixtures so CI never pays.
+ * builds a judge from any completion function you give it, and verdicts are cached in fixtures so replay never pays.
  */
 import { formatValue, type Judge, type JudgeRequest, type JudgeVerdict, stableJson } from "@viewportai/core";
 import { ViewportEvalsError } from "../errors.js";

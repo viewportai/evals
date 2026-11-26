@@ -154,6 +154,15 @@ describe("viewport-evals ui server", () => {
     expect((await get(port, "/results/index.json", { Host: `evil.test:${port}` })).status).toBe(403);
     expect((await get(port, "/results/index.json", { Host: "127.0.0.1:1" })).status).toBe(403);
     expect((await get(port, "/results/index.json", { Host: `LOCALHOST:${port}` })).status).toBe(200);
+    // Whitespace around a field value is not part of it (RFC 9110 5.5): both languages read the same Host. A bad
+    // target is answered 400 once the Host passes, 403 when it does not.
+    for (const pad of [" ", "\t", " \t "])
+      expect(
+        await raw(port, `GET /%ff HTTP/1.1\r\nHost:${pad}127.0.0.1:${port}${pad}\r\nConnection: close\r\n\r\n`),
+      ).toMatch(/^HTTP\/1\.1 400/);
+    expect(await raw(port, `GET /%ff HTTP/1.1\r\nHost: 127.0.0.1 :${port}\r\nConnection: close\r\n\r\n`)).toMatch(
+      /^HTTP\/1\.1 403/,
+    );
     expect(await raw(port, "GET /results/index.json HTTP/1.0\r\n\r\n")).toMatch(/^HTTP\/1\.1 403/);
     const post = await get(port, "/results/index.json", {}, "POST");
     expect(post.status).toBe(405);

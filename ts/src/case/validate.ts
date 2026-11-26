@@ -503,9 +503,8 @@ const optionProps = (): Record<string, Check> => ({
   clock,
   allow_empty: bool,
   replay: object({
-    props: { tools: enumOf("recorded"), on_miss: enumOf("error", "world", "live") },
-    required: ["tools"],
-    hints: { onMiss: "on_miss", miss: "on_miss" },
+    props: { tools: enumOf("recorded"), on_miss: enumOf("error", "world", "live"), allow_hosts: names },
+    hints: { onMiss: "on_miss", miss: "on_miss", allowHosts: "allow_hosts", allow: "allow_hosts" },
   }),
 });
 const CASE_HINTS = {

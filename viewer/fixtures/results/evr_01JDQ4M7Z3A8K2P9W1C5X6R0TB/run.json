@@ -1,0 +1,37 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/run/v1.json",
+  "id": "evr_01JDQ4M7Z3A8K2P9W1C5X6R0TB",
+  "status": "passed",
+  "started_at": "2026-11-24T16:40:12.000Z",
+  "ended_at": "2026-11-24T16:40:21.400Z",
+  "duration_ms": 9400,
+  "mode": "replay",
+  "ci": false,
+  "tool": {
+    "package": "@viewportai/evals",
+    "version": "0.1.0",
+    "language": "typescript"
+  },
+  "git": {
+    "sha": "3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a3f",
+    "branch": "main",
+    "dirty": false
+  },
+  "config": {
+    "file": "viewport.config.ts",
+    "sha256": "276a358b83ff1b962c17e7fa946db2f523d190c0c4fdaf7256175ba93f254ca7"
+  },
+  "cases": 4,
+  "counts": {
+    "pass": 4,
+    "fail": 0,
+    "error": 0,
+    "skip": 0,
+    "xfail": 0,
+    "xpass": 0
+  },
+  "ok": true,
+  "recorded": 0,
+  "report": "report.json",
+  "cases_index": "index.json"
+}

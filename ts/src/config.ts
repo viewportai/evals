@@ -18,7 +18,7 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Judge } from "@viewportai/core";
+import type { Judge, Trajectory } from "@viewportai/core";
 import type { ChatMessage } from "./case/types.js";
 import { ConfigError } from "./errors.js";
 import type { AssertionPlugin } from "./expect/evaluate.js";
@@ -74,8 +74,15 @@ export interface ReplayOptions {
   hosts?: readonly string[];
   /** Dotted request-body paths to ignore when matching (volatile fields). */
   ignore?: readonly string[];
-  /** Runs on every exchange before it is written. */
+  /** Runs on every exchange before it is written, after the built-in secret masks. */
   redact?: (exchange: Exchange) => Exchange;
+  /** Runs on every trajectory before it is written to a fixture, after the built-in secret masks. */
+  redactTrajectory?: (trajectory: Trajectory) => Trajectory;
+  /**
+   * Hosts strict replay lets through: your own tool services, a local database. Everything else without a recording
+   * fails the case with `evals.replay_blocked`, loopback included (`localhost` also covers 127.0.0.0/8 and ::1).
+   */
+  allowHosts?: readonly string[];
 }
 
 export interface EvalsConfig {
@@ -85,8 +92,13 @@ export interface EvalsConfig {
   agents?: Record<string, Agent>;
   /** Case globs. Default `evals/**\/*.yaml`. */
   cases?: string | string[];
-  /** Default mode. Default: `replay` under `CI=true`, else `auto`. */
+  /**
+   * Default mode. Default: `replay` under `CI=true`, else `auto`. Under CI a mode that calls models (auto, record,
+   * live) is ignored with a warning unless `ciOverride` is true.
+   */
   mode?: Mode;
+  /** Let `mode` apply under CI even when it calls models. Prints a warning on every such run. */
+  ciOverride?: boolean;
   /** USD per million tokens, merged over the bundled table. */
   pricing?: Record<string, ModelPrice>;
   /** Assertion plugins for YAML `use:`. */
@@ -130,6 +142,10 @@ export interface ResolvedConfig {
   cases: string[];
   /** Set when the file or the environment chose a mode; otherwise the runner's default applies. */
   mode?: Mode;
+  /** Where `mode` came from. */
+  modeSource?: "env" | "file";
+  /** `ciOverride` from the file. */
+  ciOverride: boolean;
   prices: PriceTable;
   assertions: Readonly<Record<string, AssertionPlugin>>;
   judges: Readonly<Record<string, Judge>>;
@@ -155,12 +171,13 @@ const KEYS: Readonly<Record<keyof EvalsConfig, string>> = {
   agents: "an object of agent functions",
   cases: "a glob or a list of globs",
   mode: `one of ${MODE_VALUES.join(", ")}`,
+  ciOverride: "true or false",
   pricing: "an object of { input, output, cache_read?, cache_write? } per model",
   assertions: "an object of assertion plugins",
   judges: "an object of judge functions",
   fixturesDir: "a directory path",
   concurrency: "a positive integer",
-  replay: "{ hosts?, ignore?, redact? }",
+  replay: "{ hosts?, allowHosts?, ignore?, redact?, redactTrajectory? }",
   instrument: "true, false or a list of adapter slugs",
   acceptHeadroom: "a number >= 0",
   resultsDir: "a directory path",
@@ -177,6 +194,7 @@ const CHECKS: Readonly<Record<keyof EvalsConfig, (v: unknown) => boolean>> = {
   agents: isFnRecord,
   cases: (v) => typeof v === "string" || isStringList(v),
   mode: (v) => (MODE_VALUES as readonly unknown[]).includes(v),
+  ciOverride: (v) => typeof v === "boolean",
   pricing: (v) =>
     isPlainObject(v) &&
     Object.values(v).every((p) => isPlainObject(p) && typeof p.input === "number" && typeof p.output === "number"),
@@ -187,8 +205,10 @@ const CHECKS: Readonly<Record<keyof EvalsConfig, (v: unknown) => boolean>> = {
   replay: (v) =>
     isPlainObject(v) &&
     (v.hosts === undefined || isStringList(v.hosts)) &&
+    (v.allowHosts === undefined || isStringList(v.allowHosts)) &&
     (v.ignore === undefined || isStringList(v.ignore)) &&
-    (v.redact === undefined || typeof v.redact === "function"),
+    (v.redact === undefined || typeof v.redact === "function") &&
+    (v.redactTrajectory === undefined || typeof v.redactTrajectory === "function"),
   instrument: (v) => typeof v === "boolean" || isStringList(v),
   acceptHeadroom: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
   resultsDir: (v) => typeof v === "string" && v !== "",
@@ -275,6 +295,7 @@ export function resolveConfig(
     assertions: config.assertions ?? {},
     judges: config.judges ?? {},
     concurrency: fromEnv.concurrency ?? config.concurrency ?? 4,
+    ciOverride: config.ciOverride === true,
     replay: config.replay ?? {},
     instrument: fromEnv.instrument ?? config.instrument ?? true,
     acceptHeadroom: config.acceptHeadroom ?? 0.2,
@@ -287,7 +308,10 @@ export function resolveConfig(
     rootDir,
   };
   const mode = fromEnv.mode ?? config.mode;
-  if (mode !== undefined) r.mode = mode;
+  if (mode !== undefined) {
+    r.mode = mode;
+    r.modeSource = fromEnv.mode !== undefined ? "env" : "file";
+  }
   if (config.agent) r.defaultAgent = config.agent;
   if (fromEnv.fixturesDir !== undefined) r.fixturesDir = resolve(cwd, fromEnv.fixturesDir);
   else if (config.fixturesDir !== undefined) r.fixturesDir = resolve(rootDir, config.fixturesDir);

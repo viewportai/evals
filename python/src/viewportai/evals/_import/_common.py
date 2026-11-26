@@ -31,6 +31,30 @@ class ImportedTrace(TypedDict):
     trajectory: dict[str, Any]
 
 
+MAX_IMPORT_DEPTH = 128
+"""How deep imported JSON may nest. Real traces stay far below it; past it the converters would overflow the stack."""
+
+# A string (to its closing quote, or to the end when unterminated, as a torn line is) or one bracket.
+_STRUCTURE = re.compile(r'"(?:[^"\\]|\\[\s\S]?)*(?:"|\Z)|[\[\]{}]')
+
+
+def json_depth(text: str) -> int:
+    """The deepest nesting of objects and arrays in JSON text (strings skipped), counted without parsing so a hostile
+    document cannot overflow the stack first. Stops counting once past ``MAX_IMPORT_DEPTH``."""
+    depth = deepest = 0
+    for m in _STRUCTURE.finditer(text):
+        c = m.group()
+        if c in "[{":
+            depth += 1
+            if depth > deepest:
+                deepest = depth
+                if deepest > MAX_IMPORT_DEPTH:
+                    break
+        elif c in "]}":
+            depth -= 1
+    return deepest
+
+
 def obj(v: object) -> Json:
     return dict(v) if isinstance(v, Mapping) else {}  # pyright: ignore[reportUnknownArgumentType]
 

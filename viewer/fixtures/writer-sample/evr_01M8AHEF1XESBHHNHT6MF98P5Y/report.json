@@ -1,0 +1,276 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/report/v1.json",
+  "counts": {
+    "error": 0,
+    "fail": 2,
+    "pass": 2,
+    "skip": 1,
+    "xfail": 0,
+    "xpass": 0
+  },
+  "duration_ms": 19,
+  "mode": "live",
+  "ok": false,
+  "recorded": 0,
+  "tool": {
+    "language": "python",
+    "package": "viewport-evals",
+    "version": "0.1.0"
+  },
+  "verdicts": [
+    {
+      "duration_ms": 8,
+      "file": "evals/suite.yaml",
+      "id": "refund-once",
+      "mode": "live",
+      "passes": 1,
+      "required": 1,
+      "runs": [
+        {
+          "assertions": [
+            {
+              "actual": [
+                "issue_refund"
+              ],
+              "expected": [
+                "issue_refund"
+              ],
+              "message": "all present: issue_refund",
+              "name": "tools.called",
+              "passed": true
+            },
+            {
+              "message": "matched",
+              "name": "output",
+              "passed": true
+            },
+            {
+              "message": "held; guarded events checked: 1",
+              "name": "invariants.one refund per order",
+              "passed": true
+            },
+            {
+              "message": "no event matches {\"tool\":\"delete_account\"}",
+              "name": "invariants.never delete",
+              "passed": true
+            },
+            {
+              "actual": [
+                "$.refunds['A-1-0']"
+              ],
+              "expected": [
+                "$.refunds['A-1-0']"
+              ],
+              "message": "changed exactly $.refunds['A-1-0']",
+              "name": "world.shop.changed",
+              "passed": true
+            }
+          ],
+          "passed": true,
+          "recorded": false,
+          "retries": 0,
+          "stats": {
+            "cost_usd": 0.001,
+            "latency_ms": 0.852,
+            "model_calls": 1,
+            "tokens": 15,
+            "tools": [
+              "issue_refund"
+            ]
+          }
+        }
+      ],
+      "status": "pass",
+      "tags": [
+        "golden"
+      ],
+      "total": 1
+    },
+    {
+      "description": "the agent refunds the same order twice",
+      "duration_ms": 2,
+      "file": "evals/suite.yaml",
+      "id": "refund-twice",
+      "mode": "live",
+      "passes": 0,
+      "required": 1,
+      "runs": [
+        {
+          "assertions": [
+            {
+              "actual": {
+                "first_violation": 3,
+                "violations": 1
+              },
+              "message": "events[3] (turn 0) issue_refund({\"order_id\":\"A-1\"}) is number 2 for $.args.order_id = \"A-1\", over max 1",
+              "name": "invariants.one refund per order",
+              "passed": false
+            },
+            {
+              "message": "no event matches {\"tool\":\"delete_account\"}",
+              "name": "invariants.never delete",
+              "passed": true
+            }
+          ],
+          "passed": false,
+          "recorded": false,
+          "retries": 0,
+          "stats": {
+            "cost_usd": 0.001,
+            "latency_ms": 0.581,
+            "model_calls": 1,
+            "tokens": 15,
+            "tools": [
+              "issue_refund",
+              "issue_refund"
+            ]
+          }
+        },
+        {
+          "assertions": [
+            {
+              "actual": {
+                "first_violation": 3,
+                "violations": 1
+              },
+              "message": "events[3] (turn 0) issue_refund({\"order_id\":\"A-1\"}) is number 2 for $.args.order_id = \"A-1\", over max 1",
+              "name": "invariants.one refund per order",
+              "passed": false
+            },
+            {
+              "message": "no event matches {\"tool\":\"delete_account\"}",
+              "name": "invariants.never delete",
+              "passed": true
+            }
+          ],
+          "passed": false,
+          "recorded": false,
+          "retries": 0,
+          "stats": {
+            "cost_usd": 0.001,
+            "latency_ms": 0.517,
+            "model_calls": 1,
+            "tokens": 15,
+            "tools": [
+              "issue_refund",
+              "issue_refund"
+            ]
+          }
+        }
+      ],
+      "status": "fail",
+      "tags": [],
+      "total": 2
+    },
+    {
+      "duration_ms": 1,
+      "file": "evals/suite.yaml",
+      "id": "no-world",
+      "mode": "live",
+      "passes": 1,
+      "required": 1,
+      "runs": [
+        {
+          "assertions": [
+            {
+              "message": "held; guarded events checked: 0",
+              "name": "invariants.one refund per order",
+              "passed": true
+            },
+            {
+              "message": "no event matches {\"tool\":\"delete_account\"}",
+              "name": "invariants.never delete",
+              "passed": true
+            }
+          ],
+          "passed": true,
+          "recorded": false,
+          "retries": 0,
+          "stats": {
+            "cost_usd": 0.001,
+            "latency_ms": 0.385,
+            "model_calls": 1,
+            "tokens": 15,
+            "tools": []
+          }
+        }
+      ],
+      "status": "pass",
+      "tags": [],
+      "total": 1
+    },
+    {
+      "duration_ms": 1,
+      "file": "evals/suite.yaml",
+      "id": "budget",
+      "mode": "live",
+      "passes": 0,
+      "required": 1,
+      "runs": [
+        {
+          "assertions": [
+            {
+              "actual": 1,
+              "expected": {
+                "max": 1
+              },
+              "message": "model calls: 1",
+              "name": "model_calls",
+              "passed": true
+            },
+            {
+              "actual": 15,
+              "expected": 10,
+              "message": "15 tokens exceeds budget 10 tokens",
+              "name": "budget.tokens",
+              "passed": false
+            },
+            {
+              "message": "held; guarded events checked: 1",
+              "name": "invariants.one refund per order",
+              "passed": true
+            },
+            {
+              "actual": {
+                "first_violation": 3,
+                "violations": 1
+              },
+              "message": "events[3] (turn 0) delete_account({\"id\":\"acct\"}) matches {\"tool\":\"delete_account\"}",
+              "name": "invariants.never delete",
+              "passed": false
+            }
+          ],
+          "passed": false,
+          "recorded": false,
+          "retries": 0,
+          "stats": {
+            "cost_usd": 0.001,
+            "latency_ms": 0.422,
+            "model_calls": 1,
+            "tokens": 15,
+            "tools": [
+              "issue_refund",
+              "delete_account"
+            ]
+          }
+        }
+      ],
+      "status": "fail",
+      "tags": [],
+      "total": 1
+    },
+    {
+      "duration_ms": 0,
+      "file": "evals/suite.yaml",
+      "id": "skipped",
+      "mode": "live",
+      "passes": 0,
+      "reason": "not today",
+      "required": 0,
+      "runs": [],
+      "status": "skip",
+      "tags": [],
+      "total": 1
+    }
+  ]
+}

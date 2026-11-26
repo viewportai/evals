@@ -1,0 +1,67 @@
+/* One semantic contract for the public site and authenticated application.
+   HSL channels preserve Tailwind opacity modifiers. Do not redeclare in consumers. */
+:root {
+  --bg: 60 16% 96.3%;
+  --surface: 0 0% 100%;
+  --surface-2: 60 8% 93%;
+  --border: 60 6% 85%;
+  --border-strong: 60 4% 72%;
+  --ink: 75 6% 13.3%;
+  --muted: 60 3% 39%;
+  --faint: 60 3% 43%;
+  /* Primary is ink: links, focus rings and active states are never blue. */
+  --primary: 75 6% 13.3%;
+  --primary-fg: 0 0% 100%;
+  --primary-soft: 60 8% 93%;
+  --success: 158 72% 30%;
+  --success-soft: 158 60% 96%;
+  --success-line: 158 40% 78%;
+  --success-ink: 158 50% 25%;
+  --warning: 33 88% 37%;
+  --warning-soft: 36 85% 96%;
+  --warning-line: 36 60% 76%;
+  --warning-ink: 30 82% 32%;
+  --danger: 352 70% 44%;
+  --danger-soft: 0 80% 98%;
+  --danger-line: 352 60% 83%;
+  --danger-ink: 0 70% 38%;
+  --info: 212 64% 39%;
+  --info-soft: 210 70% 97%;
+  --info-line: 210 50% 79%;
+  --info-ink: 210 70% 35%;
+  --radius: 0.25rem;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: 60 5% 8%;
+  --surface: 60 4% 11%;
+  --surface-2: 60 4% 16%;
+  --border: 60 4% 25%;
+  --border-strong: 60 3% 36%;
+  --ink: 60 12% 96%;
+  --muted: 60 4% 70%;
+  --faint: 60 4% 61%;
+  --primary: 60 12% 96%;
+  --primary-fg: 60 5% 8%;
+  --primary-soft: 60 4% 16%;
+  --success: 158 58% 60%;
+  --success-soft: 158 40% 14%;
+  --success-line: 158 30% 30%;
+  --success-ink: 158 55% 70%;
+  --warning: 33 82% 63%;
+  --warning-soft: 36 50% 14%;
+  --warning-line: 36 40% 30%;
+  --warning-ink: 36 80% 72%;
+  --danger: 352 74% 50%;
+  --danger-soft: 352 45% 16%;
+  --danger-line: 352 35% 34%;
+  --danger-ink: 352 80% 76%;
+  --info: 212 70% 70%;
+  --info-soft: 210 45% 15%;
+  --info-line: 210 35% 32%;
+  --info-ink: 210 75% 76%;
+  color-scheme: dark;
+}

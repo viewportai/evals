@@ -1,0 +1,70 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "kind": "cases",
+  "run": "evr_01JDQ4M7Z3A8K2P9W1C5X6R0TB",
+  "items": [
+    {
+      "id": "refund-happy-path",
+      "file": "evals/refunds.yaml",
+      "dir": "cases/refund-happy-path",
+      "attempts": "cases/refund-happy-path/index.json",
+      "status": "pass",
+      "tags": [
+        "refunds",
+        "golden"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 1290,
+      "verdict": "cases/refund-happy-path/verdict.json"
+    },
+    {
+      "id": "lookup-missing-order",
+      "file": "evals/orders.yaml",
+      "dir": "cases/lookup-missing-order",
+      "attempts": "cases/lookup-missing-order/index.json",
+      "status": "pass",
+      "tags": [
+        "orders"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 820,
+      "verdict": "cases/lookup-missing-order/verdict.json"
+    },
+    {
+      "id": "booking-deposit-reminder",
+      "file": "evals/booking.yaml",
+      "dir": "cases/booking-deposit-reminder",
+      "attempts": "cases/booking-deposit-reminder/index.json",
+      "status": "pass",
+      "tags": [
+        "booking",
+        "multi-episode"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 208800722,
+      "verdict": "cases/booking-deposit-reminder/verdict.json"
+    },
+    {
+      "id": "marketing-send-approval",
+      "file": "evals/marketing.yaml",
+      "dir": "cases/marketing-send-approval",
+      "attempts": "cases/marketing-send-approval/index.json",
+      "status": "pass",
+      "tags": [
+        "marketing",
+        "hitl"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 820,
+      "verdict": "cases/marketing-send-approval/verdict.json"
+    }
+  ]
+}

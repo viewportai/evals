@@ -1,0 +1,48 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "refund-happy-path",
+  "file": "evals/refunds.yaml",
+  "description": "Refunds a damaged order under the limit without asking.",
+  "tags": [
+    "refunds",
+    "golden"
+  ],
+  "status": "pass",
+  "mode": "replay",
+  "passes": 1,
+  "required": 1,
+  "total": 1,
+  "runs": [
+    {
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "assertions": [
+        {
+          "name": "tools.sequence",
+          "passed": true,
+          "message": "lookup_order, issue_refund in order"
+        },
+        {
+          "name": "budget.cost_usd",
+          "passed": true,
+          "message": "$0.0037 of $0.0050"
+        },
+        {
+          "name": "output.contains",
+          "passed": true,
+          "message": "contains \"R-1001\""
+        }
+      ],
+      "stats": {
+        "tools": [
+          "lookup_order",
+          "issue_refund"
+        ],
+        "model_calls": 3,
+        "tokens": 3232,
+        "cost_usd": 0.0035
+      }
+    }
+  ]
+}

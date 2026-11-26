@@ -159,5 +159,6 @@ messages:
   verdict.fixture_stale: "fixture is stale ({reason}); re-record with --rerecord"
   verdict.nothing_captured: "no model calls were captured; is an adapter installed for your stack?{hint}"
   verdict.recording_miss: "a model request did not match the recording: {diff}"
+  verdict.replay_blocked: "replay blocked {targets}; replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)"
   verdict.judgment_missing: "no cached judge verdict for {judge}; run locally with --mode auto to record it"
   verdict.runs_summary: "{passes}/{total} runs passed (need {required})"

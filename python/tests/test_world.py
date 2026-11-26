@@ -178,6 +178,23 @@ async def test_results_are_copies() -> None:
     assert w.state["orders"]["A-1001"]["status"] == "delivered"
 
 
+async def test_the_commit_is_a_copy_so_a_kept_draft_cannot_edit_the_state() -> None:
+    counter = world("counter", state={"n": 0})
+    kept: list[dict[str, Any]] = []
+
+    @counter.tool
+    def bump(state: dict[str, Any]) -> None:
+        """Add one."""
+        state["n"] += 1
+        kept.append(state)
+
+    w = counter.create()
+    await w.tool("bump").execute({})
+    kept[0]["n"] = 99
+    assert w.state["n"] == 1
+    assert w.changed == ["$.n"]
+
+
 async def test_world_error_rolls_back_and_reaches_the_model() -> None:
     w = make_shop().create()
     with with_sink(lambda e: None), pytest.raises(WorldError) as err:

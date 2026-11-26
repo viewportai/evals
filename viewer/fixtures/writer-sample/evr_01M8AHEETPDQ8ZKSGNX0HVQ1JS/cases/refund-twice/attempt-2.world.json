@@ -1,0 +1,46 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/world/v1.json",
+  "worlds": {
+    "shop": {
+      "after": {
+        "open": false,
+        "refunds": {
+          "A-1-0": {
+            "amount": 1.5,
+            "order_id": "A-1"
+          },
+          "A-1-1": {
+            "amount": 1.5,
+            "order_id": "A-1"
+          }
+        }
+      },
+      "before": {
+        "open": false,
+        "refunds": {}
+      },
+      "changes": [
+        {
+          "after": {
+            "amount": 1.5,
+            "order_id": "A-1"
+          },
+          "event": 2,
+          "op": "add",
+          "path": "$.refunds['A-1-0']",
+          "tool_call": 1
+        },
+        {
+          "after": {
+            "amount": 1.5,
+            "order_id": "A-1"
+          },
+          "event": 4,
+          "op": "add",
+          "path": "$.refunds['A-1-1']",
+          "tool_call": 3
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "kind": "attempts",
+  "run": "evr_01JDR9P2D7F4G6J8K0N3Q5S7VW",
+  "case": "refund-happy-path",
+  "items": [
+    {
+      "n": 1,
+      "status": "passed",
+      "retries": 0,
+      "latency_ms": 1290,
+      "trajectory": "attempt-1.trajectory.jsonl"
+    }
+  ]
+}

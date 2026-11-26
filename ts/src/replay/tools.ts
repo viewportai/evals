@@ -38,12 +38,52 @@ export interface ToolMiss {
 
 interface Recorded {
   key: string;
+  name: string;
+  args: unknown;
+  /** The recorded args hold a secret marker, so they also match by wildcard (see `matchesMasked`). */
+  masked: boolean;
   result?: unknown;
   error?: ErrorInfo;
   used: boolean;
 }
 
 const keyOf = (name: string, args: unknown): string => `${name}\u0000${canonicalJson(args ?? {})}`;
+
+/** Core's marker for a `writeOnly` argument in a recorded tool call: `[redacted hmac:<12 hex>]`. */
+const SECRET_MARKER = /^\[redacted hmac:[0-9a-f]{12}\]$/;
+
+const holdsMarker = (v: unknown): boolean =>
+  typeof v === "string"
+    ? SECRET_MARKER.test(v)
+    : Array.isArray(v)
+      ? v.some(holdsMarker)
+      : v !== null && typeof v === "object" && Object.values(v).some(holdsMarker);
+
+/**
+ * Whether live arguments match recorded ones in which secrets were masked. A marker matches any present live value
+ * at its position: the HMAC key is random per process unless VIEWPORT_REDACT_KEY is set, and derived per tenant,
+ * so a live value cannot be masked the same way reliably. Everything else must be equal.
+ */
+export function matchesMasked(recorded: unknown, live: unknown): boolean {
+  if (typeof recorded === "string" && SECRET_MARKER.test(recorded)) return live !== undefined && live !== null;
+  if (Array.isArray(recorded)) {
+    return (
+      Array.isArray(live) && live.length === recorded.length && recorded.every((r, i) => matchesMasked(r, live[i]))
+    );
+  }
+  if (recorded !== null && typeof recorded === "object") {
+    if (live === null || typeof live !== "object" || Array.isArray(live)) return false;
+    const rk = Object.keys(recorded).filter((k) => (recorded as Record<string, unknown>)[k] !== undefined);
+    const lk = Object.keys(live).filter((k) => (live as Record<string, unknown>)[k] !== undefined);
+    if (rk.length !== lk.length) return false;
+    return rk.every(
+      (k) =>
+        Object.hasOwn(live, k) &&
+        matchesMasked((recorded as Record<string, unknown>)[k], (live as Record<string, unknown>)[k]),
+    );
+  }
+  return canonicalJson(recorded ?? null) === canonicalJson(live ?? null);
+}
 
 /** An error rebuilt from a recorded `ErrorInfo`: its `name` is the recorded type, so the call records the same. */
 function recordedError(e: ErrorInfo): Error {
@@ -73,6 +113,9 @@ export class ToolServer {
       .filter((e): e is ToolCallEvent => e.type === "tool_call")
       .map((e) => ({
         key: keyOf(e.tool_name, e.args),
+        name: e.tool_name,
+        args: e.args ?? {},
+        masked: holdsMarker(e.args),
         ...(e.error ? { error: e.error } : { result: e.result }),
         used: false,
       }));
@@ -81,7 +124,9 @@ export class ToolServer {
   /** The next unused recorded call with this name and arguments, or undefined. */
   take(name: string, args: unknown): { result?: unknown; error?: ErrorInfo } | undefined {
     const key = keyOf(name, args);
-    const hit = this.#calls.find((c) => !c.used && c.key === key);
+    const hit = this.#calls.find(
+      (c) => !c.used && (c.key === key || (c.masked && c.name === name && matchesMasked(c.args, args ?? {}))),
+    );
     if (!hit) return undefined;
     hit.used = true;
     return hit.error ? { error: hit.error } : { result: hit.result };

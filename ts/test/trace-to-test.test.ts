@@ -419,3 +419,30 @@ describe("tool stubs", () => {
     await expect(withToolServer(none, () => foreign.execute({}))).rejects.toThrow(/no world has a tool/);
   });
 });
+
+describe("import nesting limit", () => {
+  const traj = (args: string) => `{"output":"x","events":[{"type":"tool_call","tool_name":"t","args":{"a":${args}}}]}`;
+  const deep = (n: number) => "[".repeat(n) + "]".repeat(n);
+
+  it("refuses JSON nested deeper than 128 levels instead of overflowing the stack", () => {
+    for (const text of [traj(deep(5000)), `${traj(deep(5000))}\n${traj("1")}`]) {
+      let err: unknown;
+      try {
+        parseTraces(text, "deep.json");
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toMatchObject({
+        code: "evals.import_invalid",
+        message: "deep.json: JSON nested deeper than 128 levels",
+      });
+    }
+  });
+
+  it("counts only structure: 128 levels and brackets inside strings are fine", () => {
+    // The document wraps the value in 4 levels: {events:[{args:{a: ...}}]}.
+    expect(parseTraces(traj(deep(124)), "ok.json")).toHaveLength(1);
+    expect(() => parseTraces(traj(deep(125)), "x.json")).toThrow(/nested deeper than 128 levels/);
+    expect(parseTraces(traj(JSON.stringify(`${"[{".repeat(500)}\\"`)), "s.json")).toHaveLength(1);
+  });
+});

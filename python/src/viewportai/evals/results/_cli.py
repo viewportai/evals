@@ -32,6 +32,7 @@ Options:
   --port <n>        port (default {DEFAULT_UI_PORT}; 0 picks a free one)
   --open            open the viewer in the browser
   --bundle <dir>    serve this viewer build: its index.html for every route, its files under /_viewer/
+                    (default: the viewer shipped in this package)
   --config <path>   pyproject.toml with [tool.viewport.evals]
 """
 
@@ -43,6 +44,19 @@ class UsageError(Exception):
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         raise UsageError(message)
+
+
+NO_BUNDLE_HINT = "viewer bundle not found, serving a plain run list; run `make build` or pass --bundle <dir>\n"
+"""Printed when no viewer ships with this install (a source checkout before ``make build``)."""
+
+SHIPPED_BUNDLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_viewer")
+"""Where the wheel ships the viewer bundle: package data copied in by ``scripts/copy-viewer.mjs``."""
+
+
+def shipped_bundle(path: str | None = None) -> str | None:
+    """The viewer bundle shipped in the wheel (``results/_viewer``), or None when this install has none."""
+    path = SHIPPED_BUNDLE if path is None else path
+    return path if os.path.isfile(os.path.join(path, "index.html")) else None
 
 
 def results_dir_of(directory: str | None, config: str | None, io: CliIo) -> str:
@@ -87,6 +101,19 @@ def results_command(args: Sequence[str], io: CliIo) -> int:
     return 0
 
 
+def _bundle_of(flag: str | None, io: CliIo) -> str | None:
+    """``--bundle``, else the shipped bundle, else None (the placeholder page) with a one-line hint."""
+    if flag is not None:
+        bundle = os.path.abspath(os.path.join(io.cwd, flag))
+        if not os.path.isfile(os.path.join(bundle, "index.html")):
+            raise UsageError(f"--bundle: no index.html in {bundle}")
+        return bundle
+    shipped = shipped_bundle()
+    if shipped is None:
+        io.stderr.write(NO_BUNDLE_HINT)
+    return shipped
+
+
 def ui_command(args: Sequence[str], io: CliIo, *, stop: threading.Event | None = None) -> int:
     """Serve until ctrl+c, or until ``stop`` is set (tests and embedding hosts)."""
     p = _Parser(prog="viewport-evals ui", usage=UI_HELP, add_help=False)
@@ -107,11 +134,7 @@ def ui_command(args: Sequence[str], io: CliIo, *, stop: threading.Event | None =
         if not ns.port.isdigit() or int(ns.port) > 65535:
             raise UsageError(f'--port must be 0 to 65535, got "{ns.port}"')
         port = int(ns.port)
-    bundle: str | None = None
-    if ns.bundle is not None:
-        bundle = os.path.abspath(os.path.join(io.cwd, ns.bundle))
-        if not os.path.isfile(os.path.join(bundle, "index.html")):
-            raise UsageError(f"--bundle: no index.html in {bundle}")
+    bundle = _bundle_of(ns.bundle, io)
     directory = results_dir_of(ns.positionals[0] if ns.positionals else None, ns.config, io)
     try:
         server = ResultsServer(directory, port=port, bundle=bundle)

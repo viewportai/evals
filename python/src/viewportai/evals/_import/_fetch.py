@@ -14,7 +14,7 @@ import httpx
 
 from .._errors import ViewportEvalsError
 from ._braintrust import braintrust_traces
-from ._common import arr, obj, str_
+from ._common import MAX_IMPORT_DEPTH, arr, json_depth, obj, str_
 from ._langfuse import langfuse_traces
 from ._langsmith import langsmith_traces
 
@@ -61,6 +61,10 @@ def _get_json(client: httpx.Client, method: str, url: str, headers: dict[str, st
         raise _failed(f"{method} {url}: {err}") from err
     if res.status_code >= 300:
         raise _failed(f"{method} {url}: HTTP {res.status_code}: {res.text[:200]}")
+    if json_depth(res.text) > MAX_IMPORT_DEPTH:
+        raise ViewportEvalsError(
+            "evals.import_invalid", f"{method} {url}: JSON nested deeper than {MAX_IMPORT_DEPTH} levels"
+        )
     try:
         return json.loads(res.text)
     except ValueError as err:

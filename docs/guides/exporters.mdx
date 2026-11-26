@@ -35,8 +35,9 @@ name, never random, so re-exporting a run overwrites its scores instead of dupli
 
 ## Failure handling
 
-Requests are batched (100 items), and retried on network errors, 408, 429 and 5xx (three attempts). A failed export
-prints one line and never changes the verdicts or the exit code, so an observability outage cannot block a merge.
+Requests are batched (100 items), and retried on network errors, timeouts, 408, 429 and 5xx (three attempts). Each
+attempt has a total deadline of 30 seconds, from connecting to reading the whole response; set `timeoutMs` /
+`timeout_ms` on the reporter to change it. A failed export prints one line and never changes the verdicts or the exit code, so an observability outage cannot block a merge.
 A missing key is reported the same way. Pass `--strict-export` to fail the run with `evals.export_failed` instead.
 
 Python and TypeScript send byte-identical requests, pinned by golden files in `spec/exporters/`.

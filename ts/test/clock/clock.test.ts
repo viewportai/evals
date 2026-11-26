@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isoTimestamp, parseDuration, ViewportError } from "@viewportai/core";
 import { loadYaml } from "@viewportai/core/yaml";
 import { describe, expect, it } from "vitest";
-import { SimulatedClock, simulatedClock } from "../../src/clock/index.js";
+import { runOnClock, SimulatedClock, simulatedClock } from "../../src/clock/index.js";
 
 const DIR = join(import.meta.dirname, "..", "..", "..", "spec", "conformance", "clock");
 
@@ -165,5 +165,131 @@ describe("trace on a simulated clock", () => {
         { clock, fixture: false, instrument: false, allowEmpty: true },
       ),
     ).rejects.toMatchObject({ code: "evals.simulated_time_exceeded" });
+  });
+});
+
+describe("overlapping simulated scopes", () => {
+  const RealDate = globalThis.Date;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const restored = () => {
+    expect(globalThis.Date).toBe(RealDate);
+    expect(globalThis.setTimeout).toBe(realSetTimeout);
+    expect(globalThis.clearTimeout).toBe(realClearTimeout);
+    expect(globalThis.setInterval).toBe(realSetInterval);
+  };
+  const gate = () => {
+    let open = () => {};
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    return { open, opened };
+  };
+
+  it("restores the real globals when scopes exit A then B, and B keeps its clock after A exits", async () => {
+    const a = simulatedClock("2026-01-01T00:00:00Z");
+    const b = simulatedClock("2030-01-01T00:00:00Z");
+    const ga = gate();
+    const gb = gate();
+    const pa = runOnClock(
+      a,
+      async () => {
+        await ga.opened;
+        return Date.now();
+      },
+      "timers",
+    );
+    const pb = runOnClock(
+      b,
+      async () => {
+        await gb.opened;
+        const at = Date.now();
+        await new Promise((r) => setTimeout(r, 60_000));
+        return [at, Date.now()];
+      },
+      "timers",
+    );
+    ga.open();
+    expect(await pa).toBe(a.start);
+    expect(Date).not.toBe(RealDate);
+    gb.open();
+    expect(await pb).toEqual([b.start, b.start + 60_000]);
+    restored();
+    expect(Math.abs(Date.now() - performance.timeOrigin - performance.now())).toBeLessThan(5000);
+  });
+
+  it("runs concurrent scopes on their own clocks (Promise.all)", async () => {
+    const clocks = [simulatedClock("2026-01-01T00:00:00Z"), simulatedClock("2031-06-01T00:00:00Z")];
+    const seen = await Promise.all(
+      clocks.map((clock, i) =>
+        runOnClock(
+          clock,
+          async () => {
+            const out: number[] = [];
+            for (let step = 0; step < 3; step++) {
+              await new Promise((r) => setTimeout(r, (i + 1) * 3_600_000));
+              out.push(Date.now() - clock.start, new Date().getTime() - clock.start);
+            }
+            return out;
+          },
+          "timers",
+        ),
+      ),
+    );
+    expect(seen).toEqual([
+      [3_600_000, 3_600_000, 7_200_000, 7_200_000, 10_800_000, 10_800_000],
+      [7_200_000, 7_200_000, 14_400_000, 14_400_000, 21_600_000, 21_600_000],
+    ]);
+    restored();
+  });
+
+  it("keeps a wall-only scope on real timers while a timers scope runs beside it", async () => {
+    const a = simulatedClock("2026-01-01T00:00:00Z");
+    const b = simulatedClock("2030-01-01T00:00:00Z");
+    const t0 = performance.now();
+    const [wallOnly] = await Promise.all([
+      runOnClock(a, async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        return Date.now();
+      }),
+      runOnClock(b, () => new Promise((r) => setTimeout(r, 86_400_000)), "timers"),
+    ]);
+    expect(wallOnly).toBe(a.start);
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(15);
+    restored();
+  });
+
+  it("restores manual patches released out of order, and code outside any scope reads the latest one", () => {
+    const a = simulatedClock("2026-01-01T00:00:00Z");
+    const b = simulatedClock("2030-01-01T00:00:00Z");
+    const pa = a.patch({ timers: true });
+    const pb = b.patch({ timers: true });
+    expect(Date.now()).toBe(b.start);
+    pa.restore();
+    expect(Date.now()).toBe(b.start);
+    pb.restore();
+    pb.restore();
+    restored();
+  });
+
+  it("gives simulated timers a handle with the Node timer methods", async () => {
+    const clock = simulatedClock();
+    const p = clock.patch({ timers: true });
+    try {
+      let fired = false;
+      const handle = setTimeout(() => {
+        fired = true;
+      }, 1000);
+      expect(handle.unref().ref().hasRef()).toBe(true);
+      expect(typeof +handle).toBe("number");
+      await clock.advance(1000);
+      expect(fired).toBe(true);
+      const real = realSetTimeout(() => {}, 1);
+      clearTimeout(real);
+    } finally {
+      p.restore();
+    }
+    restored();
   });
 });

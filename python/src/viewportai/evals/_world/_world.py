@@ -413,7 +413,8 @@ class WorldInstance:
                 self._fault(tool_name, tool_call_id, err)
                 raise
             changes = diff_state(self._state, draft)
-            self._state = draft
+            # Commit a copy: a handler that kept `draft` (a closure, a task) must not edit the committed state later.
+            self._state = copy_json(draft)
             if changes:
                 call: WorldCall = {"tool": tool_name, "changes": changes}
                 if tool_call_id is not None:

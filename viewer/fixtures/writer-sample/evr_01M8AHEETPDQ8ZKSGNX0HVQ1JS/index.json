@@ -1,0 +1,74 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "items": [
+    {
+      "attempts": "cases/refund-once/index.json",
+      "dir": "cases/refund-once",
+      "duration_ms": 5,
+      "file": "evals/suite.yaml",
+      "id": "refund-once",
+      "passes": 1,
+      "required": 1,
+      "status": "pass",
+      "tags": [
+        "golden"
+      ],
+      "total": 1,
+      "verdict": "cases/refund-once/verdict.json"
+    },
+    {
+      "attempts": "cases/refund-twice/index.json",
+      "dir": "cases/refund-twice",
+      "duration_ms": 5,
+      "file": "evals/suite.yaml",
+      "id": "refund-twice",
+      "passes": 0,
+      "required": 1,
+      "status": "fail",
+      "tags": [],
+      "total": 2,
+      "verdict": "cases/refund-twice/verdict.json"
+    },
+    {
+      "attempts": "cases/no-world/index.json",
+      "dir": "cases/no-world",
+      "duration_ms": 3,
+      "file": "evals/suite.yaml",
+      "id": "no-world",
+      "passes": 1,
+      "required": 1,
+      "status": "pass",
+      "tags": [],
+      "total": 1,
+      "verdict": "cases/no-world/verdict.json"
+    },
+    {
+      "attempts": "cases/budget/index.json",
+      "dir": "cases/budget",
+      "duration_ms": 2,
+      "file": "evals/suite.yaml",
+      "id": "budget",
+      "passes": 0,
+      "required": 1,
+      "status": "fail",
+      "tags": [],
+      "total": 1,
+      "verdict": "cases/budget/verdict.json"
+    },
+    {
+      "attempts": "cases/skipped/index.json",
+      "dir": "cases/skipped",
+      "duration_ms": 0,
+      "file": "evals/suite.yaml",
+      "id": "skipped",
+      "passes": 0,
+      "required": 0,
+      "status": "skip",
+      "tags": [],
+      "total": 1,
+      "verdict": "cases/skipped/verdict.json"
+    }
+  ],
+  "kind": "cases",
+  "run": "evr_01M8AHEETPDQ8ZKSGNX0HVQ1JS"
+}

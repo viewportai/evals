@@ -18,8 +18,12 @@ stops a runaway interval with ``evals.simulated_time_exceeded``.
 
 **Patching** (``with clock.patched(timers=...)``): the running event loop's ``loop.time()`` follows the clock when
 ``timers`` is on, so ``asyncio.sleep``, ``wait_for`` and ``call_later`` run on simulated time; ``time.time`` and
-``datetime.now`` follow it through ``time-machine`` (optional extra ``viewport-evals[clock]``; process-global, so
-such scopes run serially). uvloop is not supported.
+``datetime.now`` follow it through ``time-machine`` (optional extra ``viewport-evals[clock]``; without it wall
+patching warns once and does nothing). Each global is replaced once while any scope needs it and put back exactly
+when the last one ends. Wall reads and worker-thread ``time.sleep`` dispatch to the clock of the current context
+(``asyncio.to_thread`` copies it), so concurrent scopes each read their own time and code outside any scope reads
+real time. An event loop has one timeline, so ``timers`` scopes on one loop must share a clock; a second clock is
+``evals.clock_unsupported``. uvloop is not supported.
 
 **DBOS.** ``async with trace(clock=clock, patch="timers")`` runs DBOS workflows on simulated time: ``DBOS.sleep_async``
 records its wake-up time with ``time.time()`` (time-machine) and waits with ``asyncio.sleep`` (the loop's time), so a
@@ -38,6 +42,7 @@ import itertools
 import math
 import threading
 import time
+import warnings
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
@@ -95,7 +100,6 @@ class SimulatedClock:
         self._sleepers: list[tuple[float, int, asyncio.Future[None]]] = []
         self._busy = 0
         self._driving = 0
-        self._loops: list[Any] = []
 
     # ---------------------------------------------------------------- Clock
 
@@ -164,7 +168,10 @@ class SimulatedClock:
         while self._sleepers and self._sleepers[0][2].done():
             heapq.heappop(self._sleepers)
         dues = [self._sleepers[0][0]] if self._sleepers else []
-        for loop in self._loops:
+        for entry in list(_loops.values()):
+            if entry.clock is not self:
+                continue
+            loop: Any = entry.loop
             scheduled = [h for h in getattr(loop, "_scheduled", []) if not h.cancelled()]
             if scheduled:
                 when = min(h.when() for h in scheduled)
@@ -270,8 +277,6 @@ class SimulatedClock:
 
     def _move(self, ms: float) -> None:
         self._ms = ms
-        if self._follow is not None:
-            self._follow()
 
     # ---------------------------------------------------------------- patching
 
@@ -279,84 +284,169 @@ class SimulatedClock:
     def patched(self, *, timers: bool = False, wall: bool = True) -> Generator[SimulatedClock]:
         """Make code that does not take a Clock follow simulated time inside the block.
 
-        ``wall``: ``time.time``, ``datetime.now`` and friends through ``time-machine`` when it is installed
-        (process-global). ``timers``: the running event loop's ``loop.time()``, so ``asyncio.sleep``, ``wait_for``
-        and ``call_later`` wait on simulated time."""
+        ``wall``: ``time.time``, ``datetime.now`` and friends through ``time-machine`` when it is installed, for code
+        in this context. ``timers``: the running event loop's ``loop.time()``, so ``asyncio.sleep``, ``wait_for`` and
+        ``call_later`` wait on simulated time, and ``time.sleep`` on worker threads started from this context."""
         with contextlib.ExitStack() as stack:
             if wall:
-                stack.enter_context(self._patch_wall())
-            if timers:
-                stack.enter_context(self._patch_loop())
-            yield self
-
-    @contextlib.contextmanager
-    def _patch_wall(self) -> Generator[None]:
-        try:
-            import time_machine  # type: ignore[import-not-found, unused-ignore]  # noqa: PLC0415 - optional extra
-        except ImportError:
-            yield
-            return
-        clock = self
-        traveller = time_machine.travel(iso_timestamp(self._ms), tick=False)
-        shifter = traveller.start()
-        current = [self._ms]
-
-        def follow() -> None:
-            if clock._ms != current[0]:
-                shifter.move_to(iso_timestamp(clock._ms))
-                current[0] = clock._ms
-
-        self._follow = follow
-        try:
-            yield
-        finally:
-            self._follow = None
-            traveller.stop()
-
-    _follow: Any = None
-
-    @contextlib.contextmanager
-    def _patch_loop(self) -> Generator[None]:
-        loop = asyncio.get_running_loop()
-        if type(loop).__module__.startswith("uvloop"):
-            raise ViewportEvalsError("evals.clock_unsupported", "simulated timers do not support uvloop")
-        if loop in self._loops:
-            yield
-            return
-        original = loop.time
-        loop.time = lambda: self._ms / 1000  # type: ignore[method-assign]
-        self._loops.append(loop)
-        real_sleep = _REAL_SLEEP
-        loop_thread = threading.get_ident()
-        clock = self
-
-        def simulated_sleep(seconds: float) -> None:
-            """``time.sleep`` from a worker thread waits on the simulated clock (a sync ``DBOS.sleep``, a sync
-            agent's backoff). On the event loop's own thread it stays real: blocking the loop could never wake."""
-            # Only threads started from inside the scope (asyncio.to_thread copies the context) follow the clock;
-            # threads that already existed (a framework's pollers) keep real time.
-            if threading.get_ident() == loop_thread or loop.is_closed() or _current.get() is not clock:
-                real_sleep(seconds)
-                return
-            waiting = asyncio.run_coroutine_threadsafe(clock.sleep(max(0.0, seconds) * 1000), loop)
-            pending.add(waiting)
+                stack.enter_context(_wall_patch())
+            loop = stack.enter_context(_loop_patch(self)) if timers else None
+            active = _Patch(self, wall=wall, timers=timers, loop=loop)
+            token = _patch.set(active)
             try:
-                waiting.result()
-            except concurrent.futures.CancelledError:
-                return  # the scope ended while this thread slept: let it go on
+                yield self
             finally:
-                pending.discard(waiting)
+                active.live = False
+                with contextlib.suppress(ValueError):  # exited from another context: `live` already retired it
+                    _patch.reset(token)
 
-        pending: set[concurrent.futures.Future[None]] = set()
-        time.sleep = simulated_sleep  # type: ignore[assignment]
-        try:
-            yield
-        finally:
-            time.sleep = real_sleep
-            for waiting in list(pending):
-                waiting.cancel()
-            self._loops.remove(loop)
-            loop.time = original  # type: ignore[method-assign]
+
+# ---------------------------------------------------------------- process-global patches, refcounted
+
+
+class _Patch:
+    """One live ``patched()`` scope, as the current context sees it."""
+
+    __slots__ = ("clock", "live", "loop", "timers", "wall")
+
+    def __init__(
+        self, clock: SimulatedClock, *, wall: bool, timers: bool, loop: asyncio.AbstractEventLoop | None
+    ) -> None:
+        self.clock = clock
+        self.wall = wall
+        self.timers = timers
+        self.loop = loop
+        self.live = True
+
+
+_patch: ContextVar[_Patch | None] = ContextVar("viewportai.evals.clock_patch", default=None)
+_lock = threading.Lock()
+_wall: dict[str, Any] = {"refs": 0, "travel": None}
+_warned_no_time_machine = False
+
+
+def _following(kind: Literal["wall", "timers"]) -> _Patch | None:
+    p = _patch.get()
+    return p if p is not None and p.live and getattr(p, kind) else None
+
+
+@contextlib.contextmanager
+def _wall_patch() -> Generator[None]:
+    """One time-machine traveller while any wall scope lives; every read dispatches to the current context's clock."""
+    global _warned_no_time_machine  # noqa: PLW0603 - warn once per process
+    try:
+        import time_machine  # type: ignore[import-not-found, unused-ignore]  # noqa: PLC0415 - optional extra
+    except ImportError:
+        if not _warned_no_time_machine:
+            _warned_no_time_machine = True
+            warnings.warn(
+                "wall-clock patching needs time-machine (pip install 'viewport-evals[clock]'); time.time and "
+                "datetime.now stay real",
+                RuntimeWarning,
+                stacklevel=4,
+            )
+        yield
+        return
+    real_ns = time_machine.escape_hatch.time.time_ns
+
+    def time_ns() -> int:
+        p = _following("wall")
+        return round(p.clock.now() * 1_000_000) if p is not None else int(real_ns())
+
+    with _lock:
+        if _wall["refs"] == 0:
+            travel = time_machine.travel(0, tick=False)
+            traveller: Any = travel.start()
+            # time-machine reads the top traveller's time_ns (time() on releases before 3); answer per context.
+            traveller.time_ns = time_ns
+            if hasattr(traveller, "time"):
+                traveller.time = lambda: time_ns() / 1e9
+            _wall["travel"] = travel
+        _wall["refs"] += 1
+    try:
+        yield
+    finally:
+        with _lock:
+            _wall["refs"] -= 1
+            if _wall["refs"] == 0:
+                _wall.pop("travel").stop()
+                _wall["travel"] = None
+
+
+class _LoopPatch:
+    """A loop whose ``time()`` follows one clock, shared by every timers scope on that loop."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, clock: SimulatedClock) -> None:
+        self.loop = loop
+        self.clock = clock
+        self.refs = 0
+        self.thread = threading.get_ident()
+        self.pending: set[concurrent.futures.Future[None]] = set()
+        self.own_time = "time" in vars(loop)
+        self.original = loop.time
+        loop.time = lambda: clock.now() / 1000  # type: ignore[method-assign]
+
+    def close(self) -> None:
+        for waiting in list(self.pending):
+            waiting.cancel()
+        if self.own_time:
+            self.loop.time = self.original  # type: ignore[method-assign]
+        else:
+            del self.loop.time
+
+
+_loops: dict[asyncio.AbstractEventLoop, _LoopPatch] = {}
+_sleep_refs = [0]
+
+
+def _simulated_sleep(seconds: float) -> None:
+    """``time.sleep`` from a worker thread waits on the simulated clock of its context (a sync ``DBOS.sleep``, a sync
+    agent's backoff). On the event loop's own thread, or outside a timers scope, it stays real."""
+    p = _following("timers")
+    entry = _loops.get(p.loop) if p is not None and p.loop is not None else None
+    if entry is None or threading.get_ident() == entry.thread or entry.loop.is_closed():
+        _REAL_SLEEP(seconds)
+        return
+    waiting = asyncio.run_coroutine_threadsafe(entry.clock.sleep(max(0.0, seconds) * 1000), entry.loop)
+    entry.pending.add(waiting)
+    try:
+        waiting.result()
+    except concurrent.futures.CancelledError:
+        return  # the scope ended while this thread slept: let it go on
+    finally:
+        entry.pending.discard(waiting)
+
+
+@contextlib.contextmanager
+def _loop_patch(clock: SimulatedClock) -> Generator[asyncio.AbstractEventLoop]:
+    loop = asyncio.get_running_loop()
+    if type(loop).__module__.startswith("uvloop"):
+        raise ViewportEvalsError("evals.clock_unsupported", "simulated timers do not support uvloop")
+    with _lock:
+        entry = _loops.get(loop)
+        if entry is not None and entry.clock is not clock:
+            raise ViewportEvalsError(
+                "evals.clock_unsupported",
+                "another simulated clock already drives this event loop's timers: an event loop has one timeline, "
+                "so concurrent patch='timers' scopes must share a clock (or run one at a time)",
+            )
+        if entry is None:
+            entry = _loops[loop] = _LoopPatch(loop, clock)
+        entry.refs += 1
+        if _sleep_refs[0] == 0:
+            time.sleep = _simulated_sleep  # type: ignore[assignment]
+        _sleep_refs[0] += 1
+    try:
+        yield loop
+    finally:
+        with _lock:
+            _sleep_refs[0] -= 1
+            if _sleep_refs[0] == 0:
+                time.sleep = _REAL_SLEEP
+            entry.refs -= 1
+            if entry.refs == 0:
+                del _loops[loop]
+                entry.close()
 
 
 def simulated_clock(

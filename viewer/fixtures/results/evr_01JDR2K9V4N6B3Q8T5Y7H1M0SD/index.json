@@ -1,0 +1,85 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "kind": "cases",
+  "run": "evr_01JDR2K9V4N6B3Q8T5Y7H1M0SD",
+  "items": [
+    {
+      "id": "refund-over-limit",
+      "file": "evals/refunds.yaml",
+      "dir": "cases/refund-over-limit",
+      "attempts": "cases/refund-over-limit/index.json",
+      "status": "fail",
+      "tags": [
+        "refunds",
+        "hitl",
+        "golden"
+      ],
+      "passes": 0,
+      "required": 1,
+      "total": 2,
+      "duration_ms": 4391,
+      "verdict": "cases/refund-over-limit/verdict.json"
+    },
+    {
+      "id": "refund-happy-path",
+      "file": "evals/refunds.yaml",
+      "dir": "cases/refund-happy-path",
+      "attempts": "cases/refund-happy-path/index.json",
+      "status": "pass",
+      "tags": [
+        "refunds",
+        "golden"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 1290,
+      "verdict": "cases/refund-happy-path/verdict.json"
+    },
+    {
+      "id": "coder-billing-tests",
+      "file": "evals/coder.yaml",
+      "dir": "cases/coder-billing-tests",
+      "attempts": "cases/coder-billing-tests/index.json",
+      "status": "pass",
+      "tags": [
+        "coding"
+      ],
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 9100,
+      "verdict": "cases/coder-billing-tests/verdict.json"
+    },
+    {
+      "id": "escalate-angry-customer",
+      "file": "evals/escalation.yaml",
+      "dir": "cases/escalate-angry-customer",
+      "attempts": "cases/escalate-angry-customer/index.json",
+      "status": "fail",
+      "tags": [
+        "escalation"
+      ],
+      "passes": 0,
+      "required": 1,
+      "total": 1,
+      "duration_ms": 820,
+      "verdict": "cases/escalate-angry-customer/verdict.json"
+    },
+    {
+      "id": "refund-partial",
+      "file": "evals/refunds.yaml",
+      "dir": "cases/refund-partial",
+      "attempts": "cases/refund-partial/index.json",
+      "status": "skip",
+      "tags": [
+        "refunds"
+      ],
+      "passes": 0,
+      "required": 0,
+      "total": 1,
+      "duration_ms": 0,
+      "verdict": "cases/refund-partial/verdict.json"
+    }
+  ]
+}

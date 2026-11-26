@@ -22,7 +22,7 @@ npx @viewportai/evals run          # one-off, without installing
 
 | Flag | Does |
 |---|---|
-| `--mode <mode>` | `auto`, `replay`, `record`, `rescore` or `live`. Default: `replay` under `CI`, else `auto` |
+| `--mode <mode>` | `auto`, `replay`, `record`, `rescore` or `live`. Default: `replay` under `CI`, else `auto`. Under `CI`, a mode that calls models prints one warning |
 | `--rerecord` | same as `--mode record` |
 | `--tag <tag>` | only cases with this tag; repeatable |
 | `--exclude-tag <tag>` | skip cases with this tag; repeatable |
@@ -133,7 +133,7 @@ directories. Safe while other runs write: the runs index is rewritten under its 
 | `VIEWPORT_EVALS_INSTRUMENT` | `true`, `false`, or adapter slugs, comma-separated |
 | `VIEWPORT_EVALS_RESULTS_DIR` | the results directory |
 | `VIEWPORT_EVALS_MODELS` | the model matrix, comma-separated |
-| `CI` | when set (and not `false`), the default mode is `replay` and missing fixtures fail |
+| `CI` | when set (and not `false` or `0`), the default mode is `replay`, missing fixtures fail, and a config `mode` that calls models is ignored unless `ci_override` / `ciOverride` is set |
 | `GITHUB_ACTIONS` | when `true`, the `github` reporter is added |
 | `NO_COLOR` | plain output |
 

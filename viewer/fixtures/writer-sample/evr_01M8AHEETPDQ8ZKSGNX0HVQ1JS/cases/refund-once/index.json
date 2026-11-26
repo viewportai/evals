@@ -1,0 +1,17 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "case": "refund-once",
+  "items": [
+    {
+      "invariants": "attempt-1.invariants.json",
+      "latency_ms": 1.347,
+      "n": 1,
+      "retries": 0,
+      "status": "passed",
+      "trajectory": "attempt-1.trajectory.jsonl",
+      "world": "attempt-1.world.json"
+    }
+  ],
+  "kind": "attempts",
+  "run": "evr_01M8AHEETPDQ8ZKSGNX0HVQ1JS"
+}

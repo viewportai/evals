@@ -1,0 +1,11 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/invariants/v1.json",
+  "results": [
+    {
+      "name": "approval before any send",
+      "passed": true,
+      "message": "1 guarded event, each preceded by an approved approval",
+      "violations": []
+    }
+  ]
+}

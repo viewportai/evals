@@ -13,6 +13,7 @@ export type EvalsErrorCode =
   | "evals.fixture_stale"
   | "evals.fixture_invalid"
   | "evals.recording_miss"
+  | "evals.replay_blocked"
   | "evals.nothing_captured"
   | "evals.judgment_missing"
   | "evals.plugin_not_found"

@@ -74,6 +74,11 @@
       "type": "integer",
       "description": "Runs that called a model and wrote a fixture."
     },
+    "blocked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Live connections strict replay refused, summed over verdicts. Above zero means some case tried to reach the network without a recording; each such case is an error (evals.replay_blocked)."
+    },
     "verdicts": {
       "type": "array",
       "items": {

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/invariants/v1.json",
+  "results": [
+    {
+      "message": "held; guarded events checked: 1",
+      "name": "one refund per order",
+      "passed": true,
+      "violations": []
+    },
+    {
+      "message": "no event matches {\"tool\":\"delete_account\"}",
+      "name": "never delete",
+      "passed": true,
+      "violations": []
+    }
+  ]
+}

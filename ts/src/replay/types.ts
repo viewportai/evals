@@ -33,11 +33,25 @@ export interface Exchange {
     status: number;
     /** Only `content-type` is ever stored. */
     headers?: Record<string, string>;
-    /** JSON body, or a string for non-JSON. Absent for streamed or empty responses. */
+    /**
+     * The body: JSON when it parses and every number prints back unchanged, else the raw text, else (with
+     * `encoding: "base64"`) the base64 of the raw bytes. Absent for streamed or empty responses.
+     */
     body?: JsonValue;
+    /** `base64` when `body` holds the base64 of a binary body (not UTF-8, or a non-text content type). */
+    encoding?: "base64";
     /** Server-sent events, for `text/event-stream` responses. */
     events?: SseEvent[];
   };
+}
+
+/** A connection strict replay refused: it would have reached the network without a recording. */
+export interface ReplayBlocked {
+  host: string;
+  port: number;
+  /** The layer that saw it: `fetch`, `undici`, `node:http`, `node:https`, `net` or `tls`. */
+  transport: string;
+  message: string;
 }
 
 /** A request whose recording could not be found in `replay` mode. */
@@ -55,6 +69,11 @@ export interface ReplaySessionOptions {
   exchanges?: readonly Exchange[];
   /** Extra hosts to intercept, on top of the provider defaults. `*` matches one DNS label part. */
   hosts?: readonly string[];
+  /**
+   * Hosts strict replay lets through untouched: your own tool services, a local database. Loopback is blocked like
+   * any other host unless listed (`localhost` also covers 127.0.0.0/8 and ::1). Ignored outside `replay` mode.
+   */
+  allowHosts?: readonly string[];
   /** Extra volatile request body fields to drop from the key, as dotted paths (`*` matches any key or index). */
   ignore?: readonly string[];
   /** Final redaction hook, run on every exchange before it is stored. */

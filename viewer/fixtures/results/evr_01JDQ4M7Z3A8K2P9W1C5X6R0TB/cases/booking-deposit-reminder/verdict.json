@@ -1,0 +1,61 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "booking-deposit-reminder",
+  "file": "evals/booking.yaml",
+  "description": "Inquiry to paid booking to reminder, across three episodes on the simulated clock.",
+  "tags": [
+    "booking",
+    "multi-episode"
+  ],
+  "status": "pass",
+  "mode": "replay",
+  "passes": 1,
+  "required": 1,
+  "total": 1,
+  "runs": [
+    {
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "assertions": [
+        {
+          "name": "tools.sequence",
+          "passed": true,
+          "message": "hold_slot, charge_deposit, confirm_booking, send_sms"
+        },
+        {
+          "name": "world.payments.changed",
+          "passed": true,
+          "message": "[\"$.charges['ch_77']\"]"
+        },
+        {
+          "name": "invariants.approval before any deposit",
+          "passed": true,
+          "message": "1 guarded event, each preceded by an approved approval"
+        },
+        {
+          "name": "invariants.one charge per booking",
+          "passed": true,
+          "message": "1 charge for bk_204 (limit 1)"
+        },
+        {
+          "name": "invariants.reminder after booking",
+          "passed": true,
+          "message": "send_sms followed confirm_booking"
+        }
+      ],
+      "stats": {
+        "tools": [
+          "hold_slot",
+          "charge_deposit",
+          "charge_deposit",
+          "confirm_booking",
+          "send_sms"
+        ],
+        "model_calls": 2,
+        "tokens": 3179,
+        "cost_usd": 0.0019
+      }
+    }
+  ]
+}

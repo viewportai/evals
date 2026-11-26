@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import math
 import os
 import sys
@@ -19,6 +20,7 @@ import httpx
 from viewportai.core import iso_timestamp, stable_json
 
 from .._errors import ViewportEvalsError
+from .._replay.redact import redact_payload
 from ._format import Writer, headline
 
 if TYPE_CHECKING:
@@ -167,36 +169,63 @@ def _chunks(items: Sequence[Any]) -> list[Sequence[Any]]:
 # ---------------------------------------------------------------- HTTP with retries
 
 
+EXPORT_TIMEOUT_MS = 30_000.0
+"""Default per-request timeout: a stalled backend must not hang the run."""
+
+
 @dataclass(slots=True)
 class Http:
     base_url: str
     headers: Mapping[str, str]
     transport: httpx.BaseTransport | None = None
     sleep: Callable[[float], None] = time.sleep
-    timeout: float = 30.0
+    timeout_ms: float = EXPORT_TIMEOUT_MS
     _client: httpx.Client | None = field(default=None, repr=False)
 
     def post(self, path: str, body: object) -> Any:
         if self._client is None:
-            self._client = httpx.Client(timeout=self.timeout, transport=self.transport)
-        data = stable_json(body).encode("utf-8")
+            self._client = httpx.Client(timeout=self.timeout_ms / 1000, transport=self.transport)
+        # Every string is masked (keys, tokens, URL credentials) before it leaves the process, as fixtures are.
+        data = stable_json(redact_payload(body)).encode("utf-8")
         headers = {"content-type": "application/json", **self.headers}
         url = self.base_url.rstrip("/") + path
         last: str = ""
         for attempt in range(len(RETRY_WAITS_MS) + 1):
             try:
-                r = self._client.post(url, content=data, headers=headers)
+                status, content = self._post_once(url, data, headers)
             except httpx.HTTPError as err:
                 last = f"{type(err).__name__}: {err}"
             else:
-                if r.status_code < 300:
-                    return r.json() if r.content else {}
-                last = f"HTTP {r.status_code}: {r.text[:200]}"
-                if r.status_code not in (408, 429) and r.status_code < 500:
+                if status < 300:
+                    return json.loads(content) if content else {}
+                last = f"HTTP {status}: {content.decode('utf-8', errors='replace')[:200]}"
+                if status not in (408, 429) and status < 500:
                     break
             if attempt < len(RETRY_WAITS_MS):
                 self.sleep(RETRY_WAITS_MS[attempt] / 1000)
         raise ViewportEvalsError("evals.export_failed", f"POST {path}: {last}")
+
+    def _post_once(self, url: str, data: bytes, headers: Mapping[str, str]) -> tuple[int, bytes]:
+        """One attempt under a total deadline of ``timeout_ms``, body included, like the TS exporter's signal.
+
+        Every network wait is bounded by the time left, and the deadline is checked after each chunk, so a server
+        that drips its response cannot stretch one attempt past the deadline by more than one read.
+        """
+        assert self._client is not None
+        deadline = time.monotonic() + self.timeout_ms / 1000
+
+        def left() -> float:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpx.ReadTimeout(f"no complete response within {self.timeout_ms:g}ms")
+            return remaining
+
+        with self._client.stream("POST", url, content=data, headers=headers, timeout=httpx.Timeout(left())) as r:
+            chunks: list[bytes] = []
+            for chunk in r.iter_bytes():
+                chunks.append(chunk)
+                left()
+            return r.status_code, b"".join(chunks)
 
     def close(self) -> None:
         if self._client is not None:
@@ -215,6 +244,8 @@ class ExportOptions:
     now: Callable[[], int] | None = None
     transport: httpx.BaseTransport | None = None
     sleep: Callable[[float], None] = time.sleep
+    timeout_ms: float = EXPORT_TIMEOUT_MS
+    """Total deadline per request attempt in milliseconds, body included; retried like any transient failure."""
 
 
 def _now_ms() -> int:
@@ -242,6 +273,9 @@ class Exporter:
     def configured(self) -> str | None:
         """Why the exporter cannot run (a missing key), or None."""
         return None
+
+    def _http(self, base: str, headers: Mapping[str, str]) -> Http:
+        return Http(base, headers, self.opts.transport, self.opts.sleep, self.opts.timeout_ms)
 
     def send(self, cases: list[Case], run_id: str, report: Mapping[str, Any]) -> str:
         raise NotImplementedError
@@ -324,7 +358,7 @@ class Langfuse(Exporter):
         base = env.get("LANGFUSE_BASE_URL") or env.get("LANGFUSE_HOST") or "https://cloud.langfuse.com"
         token = base64.b64encode(f"{env['LANGFUSE_PUBLIC_KEY']}:{env['LANGFUSE_SECRET_KEY']}".encode()).decode()
         headers = {"authorization": f"Basic {token}", "x-langfuse-ingestion-version": "4"}
-        http = Http(base, headers, self.opts.transport, self.opts.sleep)
+        http = self._http(base, headers)
         try:
             for chunk in _chunks(cases):
                 spans: list[Json] = []
@@ -389,9 +423,7 @@ class Braintrust(Exporter):
     def send(self, cases: list[Case], run_id: str, report: Mapping[str, Any]) -> str:
         env = self.opts.env
         base = env.get("BRAINTRUST_API_URL") or "https://api.braintrust.dev"
-        http = Http(
-            base, {"authorization": f"Bearer {env['BRAINTRUST_API_KEY']}"}, self.opts.transport, self.opts.sleep
-        )
+        http = self._http(base, {"authorization": f"Bearer {env['BRAINTRUST_API_KEY']}"})
         project = env.get("BRAINTRUST_PROJECT") or SOURCE
         try:
             pid = http.post("/v1/project", {"name": project})["id"]
@@ -446,7 +478,7 @@ class LangSmith(Exporter):
     def send(self, cases: list[Case], run_id: str, report: Mapping[str, Any]) -> str:
         env = self.opts.env
         base = env.get("LANGSMITH_ENDPOINT") or "https://api.smith.langchain.com"
-        http = Http(base, {"x-api-key": str(self._key())}, self.opts.transport, self.opts.sleep)
+        http = self._http(base, {"x-api-key": str(self._key())})
         project = env.get("LANGSMITH_PROJECT") or SOURCE
         try:
             session = http.post("/api/v2/sessions?upsert=true", {"name": project, "type": "PROJECT"})["id"]
@@ -505,7 +537,7 @@ class Phoenix(Exporter):
         env = self.opts.env
         base = env.get("PHOENIX_BASE_URL") or env.get("PHOENIX_COLLECTOR_ENDPOINT") or "http://localhost:6006"
         key = env.get("PHOENIX_API_KEY")
-        http = Http(base, {"authorization": f"Bearer {key}"} if key else {}, self.opts.transport, self.opts.sleep)
+        http = self._http(base, {"authorization": f"Bearer {key}"} if key else {})
         project = env.get("PHOENIX_PROJECT_NAME") or SOURCE
         try:
             spans: list[Json] = []
@@ -597,6 +629,7 @@ def _options(kw: Mapping[str, Any]) -> ExportOptions:
         now=kw.get("now"),
         transport=kw.get("transport"),
         sleep=kw.get("sleep") or time.sleep,
+        timeout_ms=kw.get("timeout_ms") or EXPORT_TIMEOUT_MS,
     )
 
 

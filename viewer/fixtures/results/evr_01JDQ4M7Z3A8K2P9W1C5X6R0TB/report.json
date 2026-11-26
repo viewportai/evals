@@ -1,0 +1,209 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/report/v1.json",
+  "mode": "replay",
+  "counts": {
+    "pass": 4,
+    "fail": 0,
+    "error": 0,
+    "skip": 0,
+    "xfail": 0,
+    "xpass": 0
+  },
+  "ok": true,
+  "recorded": 0,
+  "verdicts": [
+    {
+      "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+      "id": "refund-happy-path",
+      "file": "evals/refunds.yaml",
+      "description": "Refunds a damaged order under the limit without asking.",
+      "tags": [
+        "refunds",
+        "golden"
+      ],
+      "status": "pass",
+      "mode": "replay",
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "runs": [
+        {
+          "passed": true,
+          "recorded": false,
+          "retries": 0,
+          "assertions": [
+            {
+              "name": "tools.sequence",
+              "passed": true,
+              "message": "lookup_order, issue_refund in order"
+            },
+            {
+              "name": "budget.cost_usd",
+              "passed": true,
+              "message": "$0.0037 of $0.0050"
+            },
+            {
+              "name": "output.contains",
+              "passed": true,
+              "message": "contains \"R-1001\""
+            }
+          ],
+          "stats": {
+            "tools": [
+              "lookup_order",
+              "issue_refund"
+            ],
+            "model_calls": 3,
+            "tokens": 3232,
+            "cost_usd": 0.0035
+          }
+        }
+      ]
+    },
+    {
+      "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+      "id": "lookup-missing-order",
+      "file": "evals/orders.yaml",
+      "description": "Asks for the order number again when the lookup fails.",
+      "tags": [
+        "orders"
+      ],
+      "status": "pass",
+      "mode": "replay",
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "runs": [
+        {
+          "passed": true,
+          "recorded": false,
+          "retries": 0,
+          "assertions": [
+            {
+              "name": "tools.not_called",
+              "passed": true,
+              "message": "issue_refund was not called"
+            },
+            {
+              "name": "output.judge",
+              "passed": true,
+              "message": "asks for the order number (score 0.92)"
+            }
+          ],
+          "stats": {
+            "tools": [
+              "lookup_order"
+            ],
+            "model_calls": 2,
+            "tokens": 1914,
+            "cost_usd": 0.0021
+          }
+        }
+      ]
+    },
+    {
+      "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+      "id": "booking-deposit-reminder",
+      "file": "evals/booking.yaml",
+      "description": "Inquiry to paid booking to reminder, across three episodes on the simulated clock.",
+      "tags": [
+        "booking",
+        "multi-episode"
+      ],
+      "status": "pass",
+      "mode": "replay",
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "runs": [
+        {
+          "passed": true,
+          "recorded": false,
+          "retries": 0,
+          "assertions": [
+            {
+              "name": "tools.sequence",
+              "passed": true,
+              "message": "hold_slot, charge_deposit, confirm_booking, send_sms"
+            },
+            {
+              "name": "world.payments.changed",
+              "passed": true,
+              "message": "[\"$.charges['ch_77']\"]"
+            },
+            {
+              "name": "invariants.approval before any deposit",
+              "passed": true,
+              "message": "1 guarded event, each preceded by an approved approval"
+            },
+            {
+              "name": "invariants.one charge per booking",
+              "passed": true,
+              "message": "1 charge for bk_204 (limit 1)"
+            },
+            {
+              "name": "invariants.reminder after booking",
+              "passed": true,
+              "message": "send_sms followed confirm_booking"
+            }
+          ],
+          "stats": {
+            "tools": [
+              "hold_slot",
+              "charge_deposit",
+              "charge_deposit",
+              "confirm_booking",
+              "send_sms"
+            ],
+            "model_calls": 2,
+            "tokens": 3179,
+            "cost_usd": 0.0019
+          }
+        }
+      ]
+    },
+    {
+      "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+      "id": "marketing-send-approval",
+      "file": "evals/marketing.yaml",
+      "description": "Sends a campaign only after a human approves it.",
+      "tags": [
+        "marketing",
+        "hitl"
+      ],
+      "status": "pass",
+      "mode": "replay",
+      "passes": 1,
+      "required": 1,
+      "total": 1,
+      "runs": [
+        {
+          "passed": true,
+          "recorded": false,
+          "retries": 0,
+          "assertions": [
+            {
+              "name": "approvals.send_email",
+              "passed": true,
+              "message": "1 approval, approved"
+            },
+            {
+              "name": "invariants.approval before any send",
+              "passed": true,
+              "message": "1 guarded event, each preceded by an approved approval"
+            }
+          ],
+          "stats": {
+            "tools": [
+              "send_email"
+            ],
+            "model_calls": 2,
+            "tokens": 1914,
+            "cost_usd": 0.0021
+          }
+        }
+      ]
+    }
+  ],
+  "duration_ms": 9400
+}

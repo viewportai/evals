@@ -79,4 +79,12 @@ Names in every sequence key, in `tools.calls[].tool_name`, in `approvals` and `g
 `t.calls` and `t.called` may be globs: `mcp__crm__*` matches every tool of an MCP server, `*_refund` every refund
 tool. `*` matches any run of characters, `?` one, `[a-z]` a class.
 
+## Secret arguments
+
+A tool argument whose schema marks it `writeOnly: true` (pydantic `SecretStr`, `SecretBytes`) is recorded as
+`[redacted hmac:<12 hex>]`, never as the real value; the tool itself still receives the real value. A matcher over
+that field, in `tools.calls[].args`, an invariant or `use:`, sees the marker string. `{ exists: true }` passes,
+`{ regex: "^\\[redacted hmac:" }` checks that it was masked, and a match on the real value fails. Assert on the
+non-secret arguments, or on the tool's result.
+
 Next: [judges and plugins](judges-and-plugins).

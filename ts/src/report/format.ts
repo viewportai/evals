@@ -53,9 +53,16 @@ export function runsText(v: Verdict): string {
     : "";
 }
 
-/** `recorded 2 runs: this called real models and spent tokens`, or undefined when nothing was recorded. */
-export const recordedText = (r: Report): string | undefined =>
-  r.recorded > 0 ? `recorded ${plural(r.recorded, "run")}: this called real models and spent tokens` : undefined;
+/**
+ * `recorded 2 runs: this called real models and spent tokens`, then `replay blocked 1 live connection` when strict
+ * replay refused any; undefined when neither happened.
+ */
+export const recordedText = (r: Report): string | undefined => {
+  const parts: string[] = [];
+  if (r.recorded > 0) parts.push(`recorded ${plural(r.recorded, "run")}: this called real models and spent tokens`);
+  if ((r.blocked ?? 0) > 0) parts.push(`replay blocked ${plural(r.blocked, "live connection")}`);
+  return parts.length ? parts.join("; ") : undefined;
+};
 
 export interface FailedRun {
   /** 1-based. */

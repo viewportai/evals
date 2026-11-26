@@ -481,3 +481,27 @@ def test_stubs_on_miss_live_and_world() -> None:
     }
     with pytest.raises(ViewportError, match="no world has a tool"):
         asyncio.run(call(ToolServer({"events": []}, on_miss="world")))
+
+
+def _traj(args: str) -> str:
+    return '{"output":"x","events":[{"type":"tool_call","tool_name":"t","args":{"a":' + args + "}}]}"
+
+
+def _deep(n: int) -> str:
+    return "[" * n + "]" * n
+
+
+def test_import_refuses_json_nested_deeper_than_128_levels() -> None:
+    for text in (_traj(_deep(5000)), _traj(_deep(5000)) + "\n" + _traj("1")):
+        with pytest.raises(ViewportError) as err:
+            parse_traces(text, "deep.json")
+        assert err.value.code == "evals.import_invalid"
+        assert str(err.value.message) == "deep.json: JSON nested deeper than 128 levels"
+
+
+def test_import_nesting_counts_only_structure() -> None:
+    # The document wraps the value in 4 levels: {events:[{args:{a: ...}}]}.
+    assert len(parse_traces(_traj(_deep(124)), "ok.json")) == 1
+    with pytest.raises(ViewportError, match="nested deeper than 128 levels"):
+        parse_traces(_traj(_deep(125)), "x.json")
+    assert len(parse_traces(_traj(json.dumps("[{" * 500 + '\\"')), "s.json")) == 1

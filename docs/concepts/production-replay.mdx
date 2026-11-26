@@ -39,6 +39,15 @@ A production trace has no HTTP exchanges to replay, and your tools call systems 
 arguments, in recorded order, each recorded call serving once. Model calls are not in the trace, so the first local
 run records them like any other run, and CI replays that recording.
 
+Secret arguments are recorded masked: core writes a value the tool's input schema marks `writeOnly: true` (pydantic
+`SecretStr` and `SecretBytes` emit that) as `[redacted hmac:<12 hex>]`, and import keeps that marker as it is. When
+matching, a recorded marker matches any present live value at that position, and every other argument must still
+be equal. Comparing masked to masked is not reliable: the HMAC key is random per process unless
+`VIEWPORT_REDACT_KEY` is set, and it is derived per tenant. So two calls that differ only in a secret argument are
+served in recorded order. Core supports a stable key: set the same `VIEWPORT_REDACT_KEY` when recording and the
+markers for one secret stay identical across runs (fixtures diff cleanly), but replay still matches them as
+wildcards.
+
 Tools are served when they run through the stub: world tools are stubbed automatically; wrap your own tools with
 `stub_tools` / `stubTools`. Outside a replaying run, wrapped tools execute as usual. **Limitation in 0.1:** a tool
 that is not wrapped runs for real, even in a replaying case.

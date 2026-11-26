@@ -312,7 +312,8 @@ export class WorldInstance<S extends object = Record<string, unknown>> {
       throw err;
     }
     const changes = diffState(this.#state, draft);
-    this.#state = draft;
+    // Commit a copy: a handler that kept `draft` (a closure, a timer) must not edit the committed state later.
+    this.#state = copyJson(draft);
     if (changes.length > 0) {
       const call: WorldCall = { tool: def.name, changes };
       if (toolCallId !== undefined) call.tool_call_id = toolCallId;

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "file": "evals/suite.yaml",
+  "id": "budget",
+  "mode": "live",
+  "passes": 0,
+  "required": 1,
+  "runs": [
+    {
+      "assertions": [
+        {
+          "actual": 1,
+          "expected": {
+            "max": 1
+          },
+          "message": "model calls: 1",
+          "name": "model_calls",
+          "passed": true
+        },
+        {
+          "actual": 15,
+          "expected": 10,
+          "message": "15 tokens exceeds budget 10 tokens",
+          "name": "budget.tokens",
+          "passed": false
+        },
+        {
+          "message": "held; guarded events checked: 1",
+          "name": "invariants.one refund per order",
+          "passed": true
+        },
+        {
+          "actual": {
+            "first_violation": 3,
+            "violations": 1
+          },
+          "message": "events[3] (turn 0) delete_account({\"id\":\"acct\"}) matches {\"tool\":\"delete_account\"}",
+          "name": "invariants.never delete",
+          "passed": false
+        }
+      ],
+      "passed": false,
+      "recorded": false,
+      "retries": 0,
+      "stats": {
+        "cost_usd": 0.001,
+        "model_calls": 1,
+        "tokens": 15,
+        "tools": [
+          "issue_refund",
+          "delete_account"
+        ]
+      }
+    }
+  ],
+  "status": "fail",
+  "tags": [],
+  "total": 1
+}

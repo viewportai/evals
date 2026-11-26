@@ -135,11 +135,14 @@ export interface BaselineExpect {
   cost_usd?: { max_increase: number | `${number}%` };
 }
 
-/** `replay:` serve tool calls from the recorded (imported) trajectory. */
+/** `replay:` serve tool calls from the recorded (imported) trajectory, and let chosen hosts through strict replay. */
 export interface ReplayToolsSpec {
-  tools: "recorded";
+  /** Serve tool results from the fixture's imported trajectory. */
+  tools?: "recorded";
   /** A call the recording never made. Default `error` (`evals.replay_tool_miss`). */
   on_miss?: "error" | "world" | "live";
+  /** Hosts this case may reach in strict replay (its own tool services), on top of the config's `allowHosts`. */
+  allow_hosts?: string[];
 }
 
 export interface ChatMessage {

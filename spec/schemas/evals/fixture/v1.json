@@ -96,7 +96,11 @@
                       }
                     },
                     "body": {
-                      "description": "JSON body, or a string for non-JSON."
+                      "description": "The response body: JSON when it parses and every number prints back unchanged; otherwise the raw text (served byte for byte); with encoding base64, the base64 of a binary body."
+                    },
+                    "encoding": {
+                      "const": "base64",
+                      "description": "Set when body is the base64 of the raw bytes: a non-text content type, or bytes that are not UTF-8. Replay serves the decoded bytes."
                     },
                     "events": {
                       "type": "array",

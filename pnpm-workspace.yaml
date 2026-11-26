@@ -1,5 +1,6 @@
 packages:
   - ts
+  - viewer
   - examples/ts/*
 # Until @viewportai/core is published, it resolves to the sibling checkout (FOUNDATIONS 10.1).
 overrides:

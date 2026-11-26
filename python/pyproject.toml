@@ -15,7 +15,7 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Typing :: Typed",
 ]
-dependencies = ["viewport-core>=0.1.0", "pydantic>=2.7", "httpx>=0.27"]
+dependencies = ["viewport-core>=0.1.0", "pydantic>=2.7", "httpx>=0.27", "ruamel.yaml>=0.18.6"]
 
 [project.optional-dependencies]
 langgraph = ["langchain-core>=1.8", "langgraph>=1.2"]
@@ -43,6 +43,10 @@ Issues = "https://github.com/viewportai/evals/issues"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+# The viewer bundle is gitignored build output (scripts/copy-viewer.mjs); ship it in the sdist and the wheel anyway.
+artifacts = ["src/viewportai/evals/results/_viewer/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/viewportai"]
 
@@ -59,6 +63,7 @@ dev = [
   "mypy>=1.13",
   "dbos>=3.7",
   "pydantic-evals>=1.0",
+  "boto3>=1.44.12",
 ]
 
 [tool.pytest.ini_options]

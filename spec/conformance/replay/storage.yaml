@@ -1,0 +1,279 @@
+description: >-
+  How an upstream response is stored in a fixture exchange (storedResponse / stored_response), what replay serves back (serve), and that the live caller got the upstream bytes untouched (serveWire / serve_wire).
+vectors:
+  - name: canonical json is stored parsed and masked
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"a": 1, "b": [true, null], "k": "sk-proj-abcdefghijklmnopqrstuv"}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJhIjoxLCJiIjpbdHJ1ZSxudWxsXSwiayI6IltSRURBQ1RFRF0ifQ==
+        headers:
+          content-type: application/json
+      stored:
+        body:
+          a: 1
+          b:
+            - true
+            - null
+          k: "[REDACTED]"
+        headers:
+          content-type: application/json
+        status: 200
+  - name: a float written 1.0 keeps the raw text
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"temperature": 1.0}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJ0ZW1wZXJhdHVyZSI6IDEuMH0=
+        headers:
+          content-type: application/json
+      stored:
+        body: '{"temperature": 1.0}'
+        headers:
+          content-type: application/json
+        status: 200
+  - name: an integer past 2^53 keeps the raw text
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"id": 12345678901234567890}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJpZCI6IDEyMzQ1Njc4OTAxMjM0NTY3ODkwfQ==
+        headers:
+          content-type: application/json
+      stored:
+        body: '{"id": 12345678901234567890}'
+        headers:
+          content-type: application/json
+        status: 200
+  - name: exponent notation keeps the raw text
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '[1e5]' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: WzFlNV0=
+        headers:
+          content-type: application/json
+      stored:
+        body: "[1e5]"
+        headers:
+          content-type: application/json
+        status: 200
+  - name: numbers inside strings do not count
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"s": "1.0 and 12345678901234567890", "n": 0.5}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJuIjowLjUsInMiOiIxLjAgYW5kIDEyMzQ1Njc4OTAxMjM0NTY3ODkwIn0=
+        headers:
+          content-type: application/json
+      stored:
+        body:
+          n: 0.5
+          s: 1.0 and 12345678901234567890
+        headers:
+          content-type: application/json
+        status: 200
+  - name: a real token is masked in storage only
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"auth": "Bearer abcdefgh12345678", "x": 1.0}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJhdXRoIjogIkJlYXJlciBbUkVEQUNURURdIiwgIngiOiAxLjB9
+        headers:
+          content-type: application/json
+      stored:
+        body: '{"auth": "Bearer [REDACTED]", "x": 1.0}'
+        headers:
+          content-type: application/json
+        status: 200
+  - name: a placeholder token is stored as is
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"hint": "Bearer YOUR_API_KEY_HERE"}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJoaW50IjoiQmVhcmVyIFlPVVJfQVBJX0tFWV9IRVJFIn0=
+        headers:
+          content-type: application/json
+      stored:
+        body:
+          hint: Bearer YOUR_API_KEY_HERE
+        headers:
+          content-type: application/json
+        status: 200
+  - name: a json string literal is stored as raw text
+    op: store
+    response: { status: 200, headers: { content-type: application/json }, body_text: '"hello"' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: ImhlbGxvIg==
+        headers:
+          content-type: application/json
+      stored:
+        body: '"hello"'
+        headers:
+          content-type: application/json
+        status: 200
+  - name: plain text
+    op: store
+    response: { status: 200, headers: { content-type: text/plain; charset=utf-8 }, body_text: "just text" }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: anVzdCB0ZXh0
+        headers:
+          content-type: text/plain; charset=utf-8
+      stored:
+        body: just text
+        headers:
+          content-type: text/plain; charset=utf-8
+        status: 200
+  - name: no content type and text bytes
+    op: store
+    response: { status: 200, body_text: '{"ok": true}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJvayI6dHJ1ZX0=
+        headers:
+          content-type: application/json
+      stored:
+        body:
+          ok: true
+        status: 200
+  - name: binary audio is stored as base64 and replayed exactly
+    op: store
+    response: { status: 200, headers: { content-type: audio/mpeg }, body_base64: "//uQZAAP8ADDKID+AAE=" }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: //uQZAAP8ADDKID+AAE=
+        headers:
+          content-type: audio/mpeg
+      stored:
+        body: //uQZAAP8ADDKID+AAE=
+        encoding: base64
+        headers:
+          content-type: audio/mpeg
+        status: 200
+  - name: invalid utf-8 under a text type is stored as base64
+    op: store
+    response: { status: 200, headers: { content-type: text/plain }, body_base64: "aGkgwyggdGhlcmU=" }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: aGkgwyggdGhlcmU=
+        headers:
+          content-type: text/plain
+      stored:
+        body: aGkgwyggdGhlcmU=
+        encoding: base64
+        headers:
+          content-type: text/plain
+        status: 200
+  - name: image bytes that happen to be utf-8 are still binary
+    op: store
+    response: { status: 200, headers: { content-type: image/png }, body_text: "abc" }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: YWJj
+        headers:
+          content-type: image/png
+      stored:
+        body: YWJj
+        encoding: base64
+        headers:
+          content-type: image/png
+        status: 200
+  - name: no content type and invalid utf-8
+    op: store
+    response: { status: 200, body_base64: "/w==" }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: /w==
+        headers:
+          content-type: application/octet-stream
+      stored:
+        body: /w==
+        encoding: base64
+        status: 200
+  - name: vendor json type is text
+    op: store
+    response: { status: 400, headers: { content-type: application/problem+json }, body_text: '{"title": "bad"}' }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: eyJ0aXRsZSI6ImJhZCJ9
+        headers:
+          content-type: application/problem+json
+      stored:
+        body:
+          title: bad
+        headers:
+          content-type: application/problem+json
+        status: 400
+  - name: server-sent events are stored as masked events
+    op: store
+    response:
+      {
+        status: 200,
+        headers: { content-type: text/event-stream },
+        body_text: "event: a
+
+          data: {\"x\":1.0}
+
+
+          event: b
+
+          data: sk-proj-abcdefghijklmnopqrstuv
+
+          \n"
+      }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: ZXZlbnQ6IGEKZGF0YTogeyJ4IjoxLjB9CgpldmVudDogYgpkYXRhOiBbUkVEQUNURURdCgo=
+        headers:
+          content-type: text/event-stream
+      stored:
+        events:
+          - data: '{"x":1.0}'
+            event: a
+          - data: "[REDACTED]"
+            event: b
+        headers:
+          content-type: text/event-stream
+        status: 200
+  - name: empty body
+    op: store
+    response: { status: 204 }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: ""
+        headers: {}
+      stored:
+        status: 204
+  - name: a utf-8 bom is kept in text
+    op: store
+    response: { status: 200, headers: { content-type: text/plain }, body_base64: "77u/aGk=" }
+    expected:
+      live_untouched: true
+      replayed:
+        body_base64: 77u/aGk=
+        headers:
+          content-type: text/plain
+      stored:
+        body: "\uFEFFhi"
+        headers:
+          content-type: text/plain
+        status: 200

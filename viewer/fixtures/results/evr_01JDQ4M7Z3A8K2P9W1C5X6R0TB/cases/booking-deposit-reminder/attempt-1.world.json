@@ -1,0 +1,108 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/world/v1.json",
+  "worlds": {
+    "calendar": {
+      "before": {
+        "holds": {},
+        "bookings": {}
+      },
+      "after": {
+        "holds": {},
+        "bookings": {
+          "bk_204": {
+            "slot": "2026-11-28T10:00",
+            "service": "full_detail",
+            "deposit": "ch_77"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "$.holds['hold_9']",
+          "after": {
+            "slot": "2026-11-28T10:00",
+            "service": "full_detail"
+          },
+          "event": 3,
+          "tool_call": 2
+        },
+        {
+          "op": "remove",
+          "path": "$.holds['hold_9']",
+          "before": {
+            "slot": "2026-11-28T10:00",
+            "service": "full_detail"
+          },
+          "event": 13,
+          "tool_call": 12
+        },
+        {
+          "op": "add",
+          "path": "$.bookings['bk_204']",
+          "after": {
+            "slot": "2026-11-28T10:00",
+            "service": "full_detail",
+            "deposit": "ch_77"
+          },
+          "event": 13,
+          "tool_call": 12
+        }
+      ]
+    },
+    "inbox": {
+      "before": {
+        "outbox": []
+      },
+      "after": {
+        "outbox": [
+          {
+            "to": "+1 718 555 0142",
+            "channel": "sms",
+            "message_id": "sms_311"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "$.outbox[0]",
+          "after": {
+            "to": "+1 718 555 0142",
+            "channel": "sms",
+            "message_id": "sms_311"
+          },
+          "event": 19,
+          "tool_call": 18
+        }
+      ]
+    },
+    "payments": {
+      "before": {
+        "charges": {}
+      },
+      "after": {
+        "charges": {
+          "ch_77": {
+            "amount": 50,
+            "booking_id": "bk_204",
+            "status": "succeeded"
+          }
+        }
+      },
+      "changes": [
+        {
+          "op": "add",
+          "path": "$.charges['ch_77']",
+          "after": {
+            "amount": 50,
+            "booking_id": "bk_204",
+            "status": "succeeded"
+          },
+          "event": 10,
+          "tool_call": 9
+        }
+      ]
+    }
+  }
+}

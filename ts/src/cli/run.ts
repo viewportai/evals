@@ -7,6 +7,7 @@ import { loadConfig, type ResolvedConfig } from "../config.js";
 import { combineReporters, prettyReporter, reporterFor } from "../report/index.js";
 import { type ResultsReporter, resultsEnabled, resultsReporter } from "../report/results/reporter.js";
 import type { Reporter } from "../report/types.js";
+import { resolveMode } from "../run/mode.js";
 import { defaultMode, isCi, MODES, type Mode, type Report, runCases } from "../run/runner.js";
 import { acceptPlaceholders } from "./accept.js";
 import { parse, positiveInt } from "./args.js";
@@ -95,17 +96,27 @@ export function selectCases(
 }
 
 function modeOf(values: Values, config: ResolvedConfig, io: CliIo): Mode {
+  let flag: Mode | undefined;
   if (values.rerecord) {
     if (values.mode !== undefined && values.mode !== "record")
       throw new UsageError("--rerecord means --mode record; drop one");
-    return "record";
-  }
-  if (values.mode !== undefined) {
+    flag = "record";
+  } else if (values.mode !== undefined) {
     if (!(MODES as readonly string[]).includes(values.mode))
       throw new UsageError(`--mode must be one of ${MODES.join(", ")}, got "${values.mode}"`);
-    return values.mode as Mode;
+    flag = values.mode as Mode;
   }
-  return config.mode ?? defaultMode({ ...io.env, VIEWPORT_EVALS_MODE: undefined });
+  const env =
+    io.env.VIEWPORT_EVALS_MODE === undefined || io.env.VIEWPORT_EVALS_MODE === "" ? undefined : defaultMode(io.env);
+  const { mode, warning } = resolveMode({
+    flag,
+    env,
+    config: config.modeSource === "file" ? config.mode : undefined,
+    ciOverride: config.ciOverride,
+    ci: isCi(io.env),
+  });
+  if (warning !== undefined) io.stderr.write(`${warning}\n`);
+  return mode;
 }
 
 /** The reporters for a run: the requested ones (default pretty), plus github under GitHub Actions. */

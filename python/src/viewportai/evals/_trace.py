@@ -59,7 +59,7 @@ from ._invariants.evaluate import Violation, assert_invariants, find_violations
 from ._invariants.load import ResolveResult, invariant_list, resolve_expect_invariants
 from ._messages import msg
 from ._pricing import ModelPrice, PriceTable, merge_prices, trajectory_cost
-from ._replay import ReplaySession, replay_scope
+from ._replay import ReplaySession, blocked_targets, mask_trajectory, replay_scope
 from ._run.runner import default_mode
 from ._trajectory import approval_requests, gated_events, latency_ms, token_totals, within
 from .clock import ClockPatch, Driver, SimulatedClock
@@ -254,6 +254,7 @@ class Trace:
                 mode=session_mode,
                 exchanges=(run or {}).get("exchanges") or [],
                 hosts=r.hosts if r else (),
+                allow_hosts=r.allow_hosts if r else (),
                 ignore=r.ignore if r else (),
                 redact=r.redact if r else None,
             )
@@ -317,6 +318,11 @@ class Trace:
             data["attributes"] = {**(data.get("attributes") or {}), "viewport.evals.clock": "simulated"}
         data["events"] = dedupe_events(data["events"])
         self._final = data
+        if self._session is not None and self._session.blocked:
+            raise ViewportEvalsError(
+                "evals.replay_blocked",
+                msg("verdict.replay_blocked", {"targets": blocked_targets(self._session.blocked)}),
+            )
         if self._session is not None and self._session.misses:
             if self._missing_fixture and self._target is not None:
                 raise FixtureError("evals.fixture_missing", msg("verdict.fixture_missing", {"path": self._target.path}))
@@ -352,7 +358,8 @@ class Trace:
         runs: list[Any] = list(base.get("runs") or [])
         while len(runs) <= self._index:
             runs.append(None)
-        runs[self._index] = {"exchanges": list(self._session.exchanges), "trajectory": data}
+        hook = self._replay.redact_trajectory if self._replay else None
+        runs[self._index] = {"exchanges": list(self._session.exchanges), "trajectory": mask_trajectory(data, hook)}
         self._store.write(
             self._target.path,
             {

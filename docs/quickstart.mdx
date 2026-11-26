@@ -74,8 +74,9 @@ PASS refund-happy-path  3ms
 ## Record once, replay forever
 
 You do not choose a mode for everyday work. Locally the default is `auto`: a test or case with a recording replays
-it, one without calls the model and records. Under `CI=true` the default is `replay`, which never calls a model and
-fails on a missing fixture.
+it, one without calls the model and records. Under `CI=true` the default is `replay`, which serves model calls from the
+fixture, refuses connections it has no recording for (for the transports listed in
+[replay fails closed](concepts/modes-and-fixtures#replay-fails-closed)), and fails on a missing fixture.
 
 ```sh
 pytest                                   # first local run records __fixtures__/<test file>/<test>.fixture.json
@@ -90,8 +91,9 @@ rescore example.
 
 ## Gate CI
 
-Run the suite in your pull request workflow with no secrets. `CI=true` selects `replay`, so a pull request can never
-spend money or flake on a model, and the exit code fails the check:
+Run the suite in your pull request workflow with no secrets. `CI=true` selects `replay`: model responses come from
+the fixtures, a connection with no recording errors the case instead of going live, and the exit code fails the
+check ([what replay enforces](concepts/modes-and-fixtures#replay-fails-closed)):
 
 ```sh
 uv run viewport-evals run --reporter junit=reports/evals.xml

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "order-status",
+  "file": "evals/orders.yaml",
+  "description": "Answers an order status question.",
+  "tags": [
+    "orders"
+  ],
+  "status": "pass",
+  "mode": "replay",
+  "passes": 1,
+  "required": 1,
+  "total": 1,
+  "runs": [
+    {
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "assertions": [
+        {
+          "name": "tools.sequence",
+          "passed": true,
+          "message": "lookup_order"
+        }
+      ],
+      "stats": {
+        "tools": [
+          "lookup_order"
+        ],
+        "model_calls": 2,
+        "tokens": 1914,
+        "cost_usd": 0.0021
+      }
+    }
+  ]
+}

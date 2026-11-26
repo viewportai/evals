@@ -1,0 +1,15 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "kind": "attempts",
+  "run": "evr_01JDR2K9V4N6B3Q8T5Y7H1M0SD",
+  "case": "escalate-angry-customer",
+  "items": [
+    {
+      "n": 1,
+      "status": "failed",
+      "retries": 0,
+      "latency_ms": 820,
+      "trajectory": "attempt-1.trajectory.jsonl"
+    }
+  ]
+}

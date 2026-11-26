@@ -15,6 +15,7 @@ served once wrapped with ``stub_tools``. Until core has a scope-level tool serve
 
 from __future__ import annotations
 
+import re
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
@@ -52,6 +53,10 @@ class ToolMiss:
 @dataclass(slots=True)
 class _Recorded:
     key: str
+    name: str = ""
+    args: object = None
+    masked: bool = False
+    """The recorded args hold a secret marker, so they also match by wildcard (see ``matches_masked``)."""
     result: object = None
     error: Mapping[str, Any] | None = None
     used: bool = False
@@ -59,6 +64,44 @@ class _Recorded:
 
 def _key(name: str, args: object) -> str:
     return f"{name}\0{canonical_json({} if args is None else args)}"
+
+
+_SECRET_MARKER = re.compile(r"\[redacted hmac:[0-9a-f]{12}\]")
+"""Core's marker for a ``writeOnly`` argument in a recorded tool call."""
+
+
+def _holds_marker(v: object) -> bool:
+    if isinstance(v, str):
+        return _SECRET_MARKER.fullmatch(v) is not None
+    if isinstance(v, list):
+        return any(_holds_marker(x) for x in cast("list[object]", v))
+    if isinstance(v, dict):
+        return any(_holds_marker(x) for x in cast("dict[str, object]", v).values())
+    return False
+
+
+def matches_masked(recorded: object, live: object) -> bool:
+    """Whether live arguments match recorded ones in which secrets were masked.
+
+    A marker matches any present live value at its position: the HMAC key is random per process unless
+    VIEWPORT_REDACT_KEY is set, and derived per tenant, so a live value cannot be masked the same way reliably.
+    Everything else must be equal. Same rule as the TS twin.
+    """
+    if isinstance(recorded, str) and _SECRET_MARKER.fullmatch(recorded):
+        return live is not None
+    if isinstance(recorded, list):
+        rl = cast("list[object]", recorded)
+        if not isinstance(live, list):
+            return False
+        ll = cast("list[object]", live)
+        return len(ll) == len(rl) and all(matches_masked(r, x) for r, x in zip(rl, ll, strict=True))
+    if isinstance(recorded, dict):
+        rd = cast("dict[str, object]", recorded)
+        if not isinstance(live, dict):
+            return False
+        ld = cast("dict[str, object]", live)
+        return set(rd) == set(ld) and all(matches_masked(rd[k], ld[k]) for k in rd)
+    return canonical_json(recorded) == canonical_json(live)
 
 
 @dataclass
@@ -83,6 +126,9 @@ class ToolServer:
                 self._calls.append(
                     _Recorded(
                         key=_key(str(e.get("tool_name")), e.get("args")),
+                        name=str(e.get("tool_name")),
+                        args={} if e.get("args") is None else e.get("args"),
+                        masked=_holds_marker(e.get("args")),
                         result=None if err else e.get("result"),
                         error=err,
                     )
@@ -91,8 +137,9 @@ class ToolServer:
     def take(self, name: str, args: object) -> _Recorded | None:
         """The next unused recorded call with this name and arguments, or None."""
         key = _key(name, args)
+        live: object = {} if args is None else args
         for c in self._calls:
-            if not c.used and c.key == key:
+            if not c.used and (c.key == key or (c.masked and c.name == name and matches_masked(c.args, live))):
                 c.used = True
                 return c
         return None

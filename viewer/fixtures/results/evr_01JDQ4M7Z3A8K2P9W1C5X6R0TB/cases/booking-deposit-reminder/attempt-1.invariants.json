@@ -1,0 +1,23 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/invariants/v1.json",
+  "results": [
+    {
+      "name": "approval before any deposit",
+      "passed": true,
+      "message": "1 guarded event, each preceded by an approved approval",
+      "violations": []
+    },
+    {
+      "name": "one charge per booking",
+      "passed": true,
+      "message": "1 charge for bk_204 (limit 1)",
+      "violations": []
+    },
+    {
+      "name": "reminder after booking",
+      "passed": true,
+      "message": "send_sms followed confirm_booking",
+      "violations": []
+    }
+  ]
+}

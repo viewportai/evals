@@ -178,6 +178,75 @@ vectors:
       tags: []
       total: 1
 
+  - name: an earlier-listed event later in time still counts (out of order fails closed)
+    expect:
+      invariants:
+        - { name: one send per hour, each: { tool: send }, limit: { max: 1, per: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T02:00:00.000Z" }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T01:59:00.000Z" }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                first_violation: 2
+                violations: 1
+              message: events[2] send() is number 2 in the last 1h, over max 1
+              name: invariants.one send per hour
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: fail
+      tags: []
+      total: 1
+
+  - name: an out-of-order event more than per away does not count
+    expect:
+      invariants:
+        - { name: one send per hour, each: { tool: send }, limit: { max: 1, per: 1h } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T11:00:00.001Z" }
+          - { type: tool_call, tool_name: send, started_at: "2026-11-25T10:00:00.000Z" }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 2"
+              name: invariants.one send per hour
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - send
+              - send
+      status: pass
+      tags: []
+      total: 1
+
   - name: window end is inclusive (same millisecond counts), offsets and fractions normalize
     expect:
       invariants:

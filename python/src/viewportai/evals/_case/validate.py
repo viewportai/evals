@@ -600,9 +600,8 @@ def _option_props() -> dict[str, Check]:
         "clock": _clock,
         "allow_empty": _bool,
         "replay": _object(
-            {"tools": _enum_of("recorded"), "on_miss": _enum_of("error", "world", "live")},
-            required=["tools"],
-            hints={"onMiss": "on_miss", "miss": "on_miss"},
+            {"tools": _enum_of("recorded"), "on_miss": _enum_of("error", "world", "live"), "allow_hosts": _names},
+            hints={"onMiss": "on_miss", "miss": "on_miss", "allowHosts": "allow_hosts", "allow": "allow_hosts"},
         ),
     }
 

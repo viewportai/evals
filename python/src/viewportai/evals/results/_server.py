@@ -246,7 +246,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self) -> None:  # noqa: PLR0911 - one return per route, mirrors server.ts
         port = cast("tuple[str, int]", self.server.server_address)[1]
-        host = (self.headers.get("Host") or "").lower()
+        # Whitespace around a field value is not part of it (RFC 9110 5.5); Node's parser drops it the same way.
+        host = (self.headers.get("Host") or "").strip(" \t").lower()
         if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             self._fail(403, "forbidden_host")
             return

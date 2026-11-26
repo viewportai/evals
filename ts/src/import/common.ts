@@ -23,6 +23,30 @@ export type Json = Record<string, unknown>;
 export const SOURCE_KEY = "viewport.evals.import.source";
 export const TRACE_KEY = "viewport.evals.import.trace_id";
 
+/** How deep imported JSON may nest. Real traces stay far below it; past it the converters would overflow the stack. */
+export const MAX_IMPORT_DEPTH = 128;
+
+/**
+ * The deepest nesting of objects and arrays in JSON text (strings skipped), counted without parsing so a hostile
+ * document cannot overflow the stack first. Stops counting once past `MAX_IMPORT_DEPTH`.
+ */
+export function jsonDepth(text: string): number {
+  let depth = 0;
+  let max = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++;
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x5b || c === 0x7b) {
+      if (++depth > max && (max = depth) > MAX_IMPORT_DEPTH) return max;
+    } else if (c === 0x5d || c === 0x7d) depth--;
+  }
+  return max;
+}
+
 export const obj = (v: unknown): Json => (isPlainObject(v) ? v : {});
 export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const str = (v: unknown): string | undefined =>

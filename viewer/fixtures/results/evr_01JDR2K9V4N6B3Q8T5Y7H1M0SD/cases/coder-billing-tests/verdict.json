@@ -1,0 +1,44 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "coder-billing-tests",
+  "file": "evals/coder.yaml",
+  "description": "Coding agent fixes the billing tests. Large outputs arrive truncated.",
+  "tags": [
+    "coding"
+  ],
+  "status": "pass",
+  "mode": "auto",
+  "passes": 1,
+  "required": 1,
+  "total": 1,
+  "runs": [
+    {
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "assertions": [
+        {
+          "name": "tools.contains",
+          "passed": true,
+          "message": "Read, Bash"
+        },
+        {
+          "name": "output.contains",
+          "passed": true,
+          "message": "contains \"tests pass\""
+        }
+      ],
+      "stats": {
+        "tools": [
+          "Read",
+          "Bash",
+          "Write",
+          "Bash"
+        ],
+        "model_calls": 0,
+        "tokens": 0,
+        "cost_usd": 0
+      }
+    }
+  ]
+}

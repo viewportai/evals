@@ -22,7 +22,7 @@ import { otlpSpans, trajectoriesFromSpans } from "../otel/index.js";
 import { maskJson, REDACTED } from "../replay/normalize.js";
 import { isPlainObject } from "../util.js";
 import { braintrustTraces, isBraintrust } from "./braintrust.js";
-import { type ImportedTrace, obj } from "./common.js";
+import { type ImportedTrace, jsonDepth, MAX_IMPORT_DEPTH, obj } from "./common.js";
 import { type FetchLike, fetchTraces, VENDORS, type Vendor } from "./fetch.js";
 import { isLangfuse, langfuseTraces } from "./langfuse.js";
 import { isLangsmith, langsmithTraces } from "./langsmith.js";
@@ -88,6 +88,7 @@ function jsonLines(text: string, name: string): unknown[] {
 function readText(text: string, name: string): { records?: TrajectoryRecord[]; traces?: ImportedTrace[] } {
   const trimmed = text.trim();
   if (trimmed === "") throw fail(`${name}: empty file`);
+  if (jsonDepth(trimmed) > MAX_IMPORT_DEPTH) throw fail(`${name}: JSON nested deeper than ${MAX_IMPORT_DEPTH} levels`);
   let whole: unknown;
   let parsed = false;
   try {
@@ -171,9 +172,13 @@ export const DEFAULT_REDACT_KEYS: readonly string[] = [
   "set-cookie",
 ];
 
+/** Core's marker for a `writeOnly` tool argument: already redacted, and kept so tool stubs can still match it. */
+const isMarker = (v: unknown): boolean => typeof v === "string" && /^\[redacted hmac:[0-9a-f]{12}\]$/.test(v);
+
 /**
  * A redacted copy: values under any key in `keys` (plus the defaults, compared case-insensitively) become
- * `[REDACTED]`, and API-key and bearer shapes in every string are masked, as fixtures are.
+ * `[REDACTED]`, except core secret markers, which stay as they are; API-key and bearer shapes in every string are
+ * masked, as fixtures are.
  */
 export function redactTrajectory(t: Trajectory, keys: readonly string[] = []): Trajectory {
   const drop = new Set([...DEFAULT_REDACT_KEYS, ...keys].map((k) => k.toLowerCase()));
@@ -181,7 +186,8 @@ export function redactTrajectory(t: Trajectory, keys: readonly string[] = []): T
     if (Array.isArray(v)) return v.map(walk);
     if (isPlainObject(v)) {
       const out: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(v)) out[k] = drop.has(k.toLowerCase()) ? REDACTED : walk(x);
+      // A core secret marker ([redacted hmac:...]) is already redacted and stays as is, so stubs still match it.
+      for (const [k, x] of Object.entries(v)) out[k] = drop.has(k.toLowerCase()) && !isMarker(x) ? REDACTED : walk(x);
       return out;
     }
     return v;

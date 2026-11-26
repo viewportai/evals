@@ -38,7 +38,10 @@ class ExchangeResponse(TypedDict):
     headers: NotRequired[dict[str, str]]
     """Only ``content-type`` is ever stored."""
     body: NotRequired[JsonValue]
-    """JSON body, or a string for non-JSON. Absent for streamed or empty responses."""
+    """The body: JSON when it parses and every number prints back unchanged, else the raw text, else (with
+    ``encoding: "base64"``) the base64 of the raw bytes. Absent for streamed or empty responses."""
+    encoding: NotRequired[Literal["base64"]]
+    """``base64`` when ``body`` holds the base64 of a binary body (not UTF-8, or a non-text content type)."""
     events: NotRequired[list[SseEvent]]
     """Server-sent events, for ``text/event-stream`` responses."""
 
@@ -54,6 +57,17 @@ class Exchange(TypedDict):
     """Path plus query string, with credential query parameters redacted."""
     request: ExchangeRequest
     response: ExchangeResponse
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayBlocked:
+    """A connection strict replay refused: it would have reached the network without a recording."""
+
+    host: str
+    port: int
+    transport: str
+    """The layer that saw it: ``httpx``, ``httpx2`` or ``socket``."""
+    message: str
 
 
 @dataclass(frozen=True, slots=True)

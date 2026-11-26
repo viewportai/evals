@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2] / "spec" / "conformance"
 
 def expected_by_id() -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for kind in ("verdicts", "runner", "worlds", "diff", "import"):
+    for kind in ("verdicts", "runner", "worlds", "diff", "import", "replay"):
         for p in sorted((ROOT / kind).rglob("*.yaml")):
             rel = p.relative_to(ROOT).as_posix()
             vectors: list[dict[str, Any]] = load_yaml(p.read_text(encoding="utf-8")).value.get("vectors") or []

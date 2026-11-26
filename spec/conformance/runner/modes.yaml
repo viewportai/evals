@@ -174,6 +174,39 @@ vectors:
         status: pass
         tags: []
         total: 1
+  - name: CI set to "0" is outside CI, so replay tolerates a stale fixture
+    mode: replay
+    env: { CI: "0" }
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
   - name: an unknown agent is an error naming what is registered
     mode: live
     case: { id: v, input: x, agent: billing, expect: { output: ok } }
@@ -297,7 +330,39 @@ vectors:
         status: error
         tags: []
         total: 1
-  - name: rescore outside CI calls the judge for a new rubric and caches it
+  - name: live in CI calls the judge on a cache miss
+    mode: live
+    env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes, threshold: 0.7 } } } }
+    judge: [ { passed: true, score: 0.9, reason: says sorry } ]
+    agent:
+      - { output: "Sorry about that.", events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+                score: 0.9
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: rescore never calls the judge; a new rubric is judgment_missing
     mode: rescore
     case: { id: v, input: x, expect: { output: { judge: { rubric: mentions the refund id } } } }
     judge: [ { passed: false, score: 0.1, reason: no id } ]
@@ -307,40 +372,15 @@ vectors:
     agent: []
     expected:
       calls: 0
-      fixture:
-        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
-        id: v
-        judgments:
-          sha256:581a982f8df2a44a2defdab48f35f9b907a12ed767ff42d74990bccde2bb6e34:
-            judge: default
-            passed: false
-            reason: no id
-            score: 0.1
-        runs:
-          - error: null
-            events:
-              - model_call
-            output: Sorry about that.
-      fixture_written: true
+      fixture_written: false
       verdict:
+        error:
+          code: evals.judgment_missing
+          message: no cached judge verdict for default; run locally with --mode auto to record it
         id: v
         passes: 0
         required: 1
-        runs:
-          - assertions:
-              - message: 'output: judge "default" failed (score 0.1): no id'
-                name: output
-                passed: false
-                score: 0.1
-            passed: false
-            recorded: false
-            retries: 0
-            stats:
-              cost_usd: null
-              latency_ms: 0
-              model_calls: 1
-              tokens: 0
-              tools: []
-        status: fail
+        runs: []
+        status: error
         tags: []
         total: 1

@@ -199,3 +199,126 @@ async def test_core_tool_calls_hold_the_clock() -> None:
         await r
     assert t.tool_names == ["slow_lookup"]
     assert fired == [clock.start + 1000]
+
+
+# ---------------------------------------------------------------- overlapping and concurrent scopes
+
+
+def _restored(loop: asyncio.AbstractEventLoop) -> None:
+    import time_machine
+
+    assert "time" not in vars(loop)
+    assert time.sleep.__name__ == "sleep"
+    assert time_machine.traveller_stack == []
+    assert datetime.now(UTC).year > 2020
+
+
+async def test_overlapping_wall_scopes_exit_out_of_order_and_each_reads_its_own_clock() -> None:
+    from viewportai.evals import trace
+
+    a = simulated_clock("2001-01-01T00:00:00Z")
+    b = simulated_clock("2002-06-01T00:00:00Z")
+    gate_a, gate_b = asyncio.Event(), asyncio.Event()
+    a_inside = asyncio.Event()
+
+    async def scope(clock: SimulatedClock, gate: asyncio.Event, entered: asyncio.Event | None) -> list[str]:
+        async with trace(clock=clock, fixture=False, allow_empty=True, instrument=False):
+            if entered is not None:
+                entered.set()
+            seen = [datetime.now(UTC).isoformat()[:10]]
+            await gate.wait()
+            seen.append(datetime.fromtimestamp(time.time(), UTC).isoformat()[:10])
+            return seen
+
+    ta = asyncio.create_task(scope(a, gate_a, a_inside))
+    await a_inside.wait()
+    tb = asyncio.create_task(scope(b, gate_b, None))
+    await asyncio.sleep(0)
+    gate_a.set()
+    assert await ta == ["2001-01-01", "2001-01-01"]
+    assert datetime.now(UTC).year > 2020  # outside any scope: real time, even while b runs
+    gate_b.set()
+    assert await tb == ["2002-06-01", "2002-06-01"]
+    _restored(asyncio.get_running_loop())
+
+
+async def test_concurrent_wall_scopes_with_gather() -> None:
+    clocks = [simulated_clock("2001-01-01T00:00:00Z"), simulated_clock("2003-03-03T00:00:00Z")]
+
+    async def read(clock: SimulatedClock) -> list[str]:
+        out: list[str] = []
+        with clock.patched():
+            for _ in range(3):
+                out.append(datetime.now(UTC).isoformat()[:10])
+                await asyncio.sleep(0)
+        return out
+
+    assert await asyncio.gather(*(read(c) for c in clocks)) == [["2001-01-01"] * 3, ["2003-03-03"] * 3]
+    _restored(asyncio.get_running_loop())
+
+
+async def test_timer_scopes_sharing_a_clock_exit_out_of_order() -> None:
+    from viewportai.evals import trace
+
+    clock = simulated_clock()
+    first_done = asyncio.Event()
+
+    async def first() -> None:
+        async with trace(clock=clock, patch="timers", fixture=False, allow_empty=True, instrument=False):
+            await asyncio.sleep(60)
+
+    async def second() -> float:
+        async with trace(clock=clock, patch="timers", fixture=False, allow_empty=True, instrument=False):
+            await first_done.wait()
+            t0 = time.perf_counter()
+            await asyncio.sleep(3600)  # still simulated after the first scope ended
+            await asyncio.to_thread(time.sleep, 3600)
+            assert time.perf_counter() - t0 < 2
+            return clock.now()
+
+    task = asyncio.create_task(second())
+    await first()
+    first_done.set()
+    assert await task >= clock.start + 7_200_000
+    _restored(asyncio.get_running_loop())
+
+
+async def test_timer_scopes_on_different_clocks_are_refused_on_one_loop() -> None:
+    from viewportai.evals import trace
+
+    a, b = simulated_clock(), simulated_clock()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold() -> None:
+        async with trace(clock=a, patch="timers", fixture=False, allow_empty=True, instrument=False):
+            entered.set()
+            await release.wait()
+
+    task = asyncio.create_task(hold())
+    await entered.wait()
+    with pytest.raises(ViewportError) as err:
+        async with trace(clock=b, patch="timers", fixture=False, allow_empty=True, instrument=False):
+            pass
+    assert err.value.code == "evals.clock_unsupported"
+    release.set()
+    await task
+    _restored(asyncio.get_running_loop())
+
+
+def test_wall_patching_without_time_machine_warns_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from viewportai.evals import clock as clock_module
+
+    monkeypatch.setitem(sys.modules, "time_machine", None)
+    monkeypatch.setattr(clock_module, "_warned_no_time_machine", False)
+    c = simulated_clock("2001-01-01T00:00:00Z")
+    with pytest.warns(RuntimeWarning, match="time-machine"), c.patched():
+        assert datetime.now(UTC).year > 2020
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with c.patched():
+            pass

@@ -29,6 +29,7 @@ import {
   textOf,
   usageOf,
 } from "../capture/index.js";
+import { registerClientHost } from "../replay/context.js";
 
 export interface WrapOptions {
   /** Deliver events here instead of the ambient `trace()` scope. */
@@ -176,12 +177,13 @@ function observeMessageStream(stream: object, params: unknown, rec: Recorder, ti
   );
 }
 
-function patchCreate(resource: unknown, rec: Recorder): void {
+function patchCreate(resource: unknown, rec: Recorder, onCall: () => void): void {
   if (!isRecord(resource) && typeof resource !== "object") return;
   const r = resource as { create?: Fn };
   if (typeof r.create !== "function" || !patchOnce(r, "anthropic.create")) return;
   const original = r.create;
   r.create = function create(this: unknown, params: unknown, ...rest: unknown[]) {
+    onCall();
     rec.request(params);
     const timer = startTimer();
     const promise = original.call(this, params, ...rest) as Unwrappable;
@@ -205,8 +207,10 @@ function patchCreate(resource: unknown, rec: Recorder): void {
 export function wrap<C extends object>(client: C, options: WrapOptions = {}): C {
   if (!patchOnce(client, "anthropic.client")) return client;
   const rec = new Recorder(options.sink ? { sink: options.sink } : {});
-  const c = client as { messages?: unknown; beta?: { messages?: unknown } };
-  patchCreate(c.messages, rec);
-  patchCreate(c.beta?.messages, rec);
+  const c = client as { messages?: unknown; beta?: { messages?: unknown }; baseURL?: unknown };
+  // A client pointed at a gateway or a regional endpoint records and replays without a `replay.hosts` entry.
+  const onCall = () => registerClientHost(c.baseURL);
+  patchCreate(c.messages, rec, onCall);
+  patchCreate(c.beta?.messages, rec, onCall);
   return client;
 }

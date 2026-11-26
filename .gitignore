@@ -22,3 +22,7 @@ python/.docs/
 examples/ts/.docs/
 python/.wheel-check/
 .viewport/
+
+# viewer bundle copied into both packages at build time (scripts/copy-viewer.mjs)
+ts/viewer/
+python/src/viewportai/evals/results/_viewer/

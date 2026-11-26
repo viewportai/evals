@@ -5,8 +5,17 @@
   "environment": "production",
   "release": "support-agent@2026.11.18",
   "tags": ["support", "refunds"],
-  "input": { "messages": [{ "role": "user", "content": "Order LT-4810 came with a cracked kettle. Can you refund it?" }] },
-  "output": { "messages": [{ "role": "assistant", "content": "I refunded $54.00 for the cracked kettle on order LT-4810 (refund RE-1). It will reach your card in 3 to 5 days." }] },
+  "input": {
+    "messages": [{ "role": "user", "content": "Order LT-4810 came with a cracked kettle. Can you refund it?" }]
+  },
+  "output": {
+    "messages": [
+      {
+        "role": "assistant",
+        "content": "I refunded $54.00 for the cracked kettle on order LT-4810 (refund RE-1). It will reach your card in 3 to 5 days."
+      }
+    ]
+  },
   "observations": [
     {
       "id": "obs-graph",
@@ -16,7 +25,9 @@
       "endTime": "2026-11-20T14:02:15.840Z",
       "parentObservationId": null,
       "level": "DEFAULT",
-      "input": { "messages": [{ "role": "user", "content": "Order LT-4810 came with a cracked kettle. Can you refund it?" }] }
+      "input": {
+        "messages": [{ "role": "user", "content": "Order LT-4810 came with a cracked kettle. Can you refund it?" }]
+      }
     },
     {
       "id": "obs-model-1",

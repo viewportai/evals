@@ -24,7 +24,8 @@ from ._expect.evaluate import PLUGIN_REGISTRY
 from ._expect.plugins import AssertionPlugin, Outcome
 from ._fixture import MemoryFixtureStore, case_hash, format_fixture, judgment_key, parse_fixture
 from ._import._conformance import run_import_vector
-from ._run.runner import RunOptions, Verdict, arun_case, named_error
+from ._replay._conformance import run_replay_vector
+from ._run.runner import RunOptions, Verdict, arun_case, is_ci, named_error
 from ._world._conformance import CONFORMANCE_WORLDS, run_world_vector
 from .clock import current_simulated_clock
 from .judges import fake_judge
@@ -200,9 +201,7 @@ async def _runner_vector(v: Mapping[str, Any]) -> object:
     config = resolve_config(
         agent=agent, assertions=CONFORMANCE_PLUGINS, judges=_judges(v.get("judge")), worlds=CONFORMANCE_WORLDS
     )
-    env: Mapping[str, str] = v.get("env") or {}
-    ci_env = env.get("CI")
-    ci = ci_env is not None and ci_env not in ("", "false")
+    ci = is_ci(v.get("env") or {})
     verdict = await arun_case(
         LoadedCase(c, "conformance/v.yaml", 0),
         RunOptions(config=config, mode=v["mode"], store=store, ci=ci, clock=FROZEN),
@@ -273,7 +272,7 @@ async def run_conformance(root: str | Path) -> list[dict[str, Any]]:
 
 async def _run_conformance(base: Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for kind in ("verdicts", "runner", "worlds", "diff", "import"):
+    for kind in ("verdicts", "runner", "worlds", "diff", "import", "replay"):
         for path in sorted(_files(base / kind, ".yaml"), key=lambda p: _rel(base, p)):
             rel = _rel(base, path)
             file: Mapping[str, Any] = load_yaml(path.read_text(encoding="utf-8"), file=rel).value
@@ -283,6 +282,8 @@ async def _run_conformance(base: Path) -> list[dict[str, Any]]:
                     output: object = run_diff_vector(v)
                 elif kind == "import":
                     output = run_import_vector(path, v)
+                elif kind == "replay":
+                    output = run_replay_vector(v)
                 else:
                     output = await (
                         _verdict_vector(file, v)

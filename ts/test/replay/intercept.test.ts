@@ -137,13 +137,25 @@ describe("withReplay over globalThis.fetch", () => {
     expect(chunks).toEqual(SSE_EVENTS.map((e) => `event: ${e.event}\ndata: ${e.data}\n\n`));
   });
 
-  it("leaves non-provider hosts alone in every mode", async () => {
-    const player = new ReplaySession({ mode: "replay", exchanges: [] });
+  it("lets non-provider hosts through outside strict replay", async () => {
+    for (const mode of ["record", "auto", "passthrough"] as const) {
+      const s = new ReplaySession({ mode, exchanges: [] });
+      const before = up.seen.length;
+      const body = await withReplay(s, async () => (await fetch(`${up.url}/v1/text`)).text());
+      expect(body).toBe("just text");
+      expect(up.seen.length).toBe(before + 1);
+      expect(s.exchanges).toEqual([]);
+      expect(s.blocked).toEqual([]);
+    }
+  });
+
+  it("lets a host in allowHosts through strict replay", async () => {
+    const player = new ReplaySession({ mode: "replay", exchanges: [], allowHosts: ["localhost"] });
     const before = up.seen.length;
     const body = await withReplay(player, async () => (await fetch(`${up.url}/v1/text`)).text());
     expect(body).toBe("just text");
     expect(up.seen.length).toBe(before + 1);
-    expect(player.exchanges).toEqual([]);
+    expect(player.blocked).toEqual([]);
   });
 
   it("isolates concurrent scopes", async () => {

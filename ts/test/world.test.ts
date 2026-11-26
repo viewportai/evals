@@ -126,6 +126,23 @@ describe("world instances", () => {
     expect(w.state.orders["A-1001"]?.status).toBe("delivered");
   });
 
+  it("commits a copy of the draft, so a handler that keeps it cannot edit the state later", async () => {
+    let kept: { n: number } | undefined;
+    const counter = defineWorld<{ n: number }>({ name: "counter", state: { n: 0 } }).tool(
+      "bump",
+      { description: "Add one.", input_schema: { type: "object" } },
+      (state) => {
+        state.n++;
+        kept = state;
+      },
+    );
+    const w = counter.create();
+    await w.tool("bump").execute({});
+    (kept as { n: number }).n = 99;
+    expect(w.state.n).toBe(1);
+    expect(w.changed).toEqual(["$.n"]);
+  });
+
   it("rolls back a WorldError and emits nothing; the error is the model's to read", async () => {
     const w = shop.create();
     const { events } = await capture(async () => {

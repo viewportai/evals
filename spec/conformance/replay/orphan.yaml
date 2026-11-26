@@ -1,0 +1,9 @@
+description: >-
+  A connection from a context with no session (a thread, a timer armed before the scope, a worker) while strict scopes are open (decideEgress / decide_egress): allowed only when some open strict session allows the host, never served, and counted on every open strict session when blocked.
+vectors:
+  - { name: no strict scope open, op: orphan, sessions: [], host: example.com, port: 443, expected: { blocked: [], egress: allow } }
+  - { name: an open strict scope blocks it, op: orphan, sessions: [ { allow_hosts: [] } ], host: example.com, port: 443, expected: { blocked: [ 1 ], egress: block } }
+  - { name: a provider host is not served without a session, op: orphan, sessions: [ { allow_hosts: [] } ], host: api.openai.com, port: 443, expected: { blocked: [ 1 ], egress: block } }
+  - { name: loopback follows allow_hosts, op: orphan, sessions: [ { allow_hosts: [ localhost ] } ], host: 127.0.0.1, port: 4318, expected: { blocked: [ 0 ], egress: allow } }
+  - { name: any open session's allow list lets it through, op: orphan, sessions: [ { allow_hosts: [] }, { allow_hosts: [ "collector.internal" ] } ], host: collector.internal, port: 4318, expected: { blocked: [ 0, 0 ], egress: allow } }
+  - { name: a block counts on every open strict session, op: orphan, sessions: [ { allow_hosts: [] }, { allow_hosts: [ localhost ] } ], host: example.com, port: 80, expected: { blocked: [ 1, 1 ], egress: block } }

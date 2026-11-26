@@ -1,0 +1,62 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/trajectory_diff/v1.json",
+  "baseline": {
+    "source": "imported:langfuse:tr_8f2a91c4",
+    "trajectory": "trj_01JDQ0BASE7K2M4N8P0Q3R5S7T"
+  },
+  "steps": [
+    {
+      "op": "same",
+      "tool": "lookup_order",
+      "baseline": 2,
+      "baseline_args": {
+        "order_id": "A-1001"
+      },
+      "candidate": 1
+    },
+    {
+      "op": "changed",
+      "tool": "issue_refund",
+      "baseline": 4,
+      "baseline_args": {
+        "order_id": "A-1001",
+        "amount": 42.5,
+        "reason": "damaged"
+      },
+      "args": [
+        {
+          "op": "replace",
+          "path": "$.reason",
+          "before": "damaged",
+          "after": "arrived damaged"
+        }
+      ],
+      "candidate": 3
+    }
+  ],
+  "output": {
+    "same": true
+  },
+  "deltas": {
+    "model_calls": {
+      "baseline": 3,
+      "candidate": 3,
+      "delta": 0
+    },
+    "tokens": {
+      "baseline": 2716,
+      "candidate": 2802,
+      "delta": 86
+    },
+    "cost_usd": {
+      "baseline": 0.0036,
+      "candidate": 0.0037,
+      "delta": 0.0001
+    },
+    "latency_ms": {
+      "baseline": 1310,
+      "candidate": 1288,
+      "delta": -22
+    }
+  }
+}

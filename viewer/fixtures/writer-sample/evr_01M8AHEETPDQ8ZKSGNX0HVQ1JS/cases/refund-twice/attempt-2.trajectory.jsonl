@@ -1,0 +1,6 @@
+{"$schema":"https://getviewport.com/schemas/trajectory/v1.json","id":"trj_01M8AHEEVJAS95N7NHNMGTMGJJ","input":"r:A-1 r:A-1","latency_ms":0.544,"output":"done r:A-1 r:A-1","started_at":"2026-11-25T23:42:53.810Z"}
+{"id":"evt_01M8AHEEVJAS95N7NHNMGTMGJK","model":"toy","turn":0,"type":"model_call","usage":{"cost_usd":0.001,"input_tokens":10,"output_tokens":5}}
+{"args":{"order_id":"A-1"},"id":"evt_call_0","tool_name":"issue_refund","turn":0,"type":"tool_call"}
+{"changes":[{"after":{"amount":1.5,"order_id":"A-1"},"op":"add","path":"$.refunds['A-1-0']"}],"id":"evt_world_0","parent_id":"evt_call_0","turn":0,"type":"world_change","world":"shop"}
+{"args":{"order_id":"A-1"},"id":"evt_call_1","tool_name":"issue_refund","turn":0,"type":"tool_call"}
+{"changes":[{"after":{"amount":1.5,"order_id":"A-1"},"op":"add","path":"$.refunds['A-1-1']"}],"id":"evt_world_1","parent_id":"evt_call_1","turn":0,"type":"world_change","world":"shop"}

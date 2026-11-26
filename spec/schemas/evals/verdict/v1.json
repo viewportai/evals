@@ -82,6 +82,11 @@
       },
       "description": "Why the case could not be evaluated (status error), or the skip/xfail reason."
     },
+    "blocked": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Live connections strict replay refused in the run that errored with evals.replay_blocked. Absent when nothing was blocked."
+    },
     "reason": {
       "type": "string"
     },

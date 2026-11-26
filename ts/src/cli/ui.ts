@@ -1,7 +1,8 @@
 /** `viewport-evals ui [dir]`: serve a results directory to the viewer on 127.0.0.1, read-only. */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_UI_PORT, startResultsServer } from "../report/results/server.js";
 import { parse } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
@@ -16,8 +17,27 @@ Options:
   --port <n>        port (default ${DEFAULT_UI_PORT}; 0 picks a free one)
   --open            open the viewer in the browser
   --bundle <dir>    serve this viewer build: its index.html for every route, its files under /_viewer/
+                    (default: the viewer shipped in this package)
   --config <path>   viewport.config.{ts,mts,js,mjs}
 `;
+
+/** Printed when no viewer ships with this install (a source checkout before `make build`). */
+export const NO_BUNDLE_HINT =
+  "viewer bundle not found, serving a plain run list; run `make build` or pass --bundle <dir>\n";
+
+/**
+ * The viewer bundle shipped in the npm package (`viewer/` next to its package.json), or undefined when this install
+ * has none. Walks up from `from` to the nearest package.json, so it works from `src/` and from any `dist/` chunk.
+ */
+export function shippedBundle(from: string = dirname(fileURLToPath(import.meta.url))): string | undefined {
+  for (let dir = from; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "package.json"))) {
+      const bundle = join(dir, "viewer");
+      return existsSync(join(bundle, "index.html")) ? bundle : undefined;
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
+}
 
 /** Open `url` with the platform's opener, detached. Failures are ignored: the URL is printed anyway. */
 export function openBrowser(url: string): void {
@@ -59,6 +79,9 @@ export async function uiCommand(args: readonly string[], io: CliIo): Promise<num
   if (values.bundle !== undefined) {
     bundle = resolve(io.cwd, values.bundle);
     if (!existsSync(join(bundle, "index.html"))) throw new UsageError(`--bundle: no index.html in ${bundle}`);
+  } else {
+    bundle = shippedBundle();
+    if (bundle === undefined) io.stderr.write(NO_BUNDLE_HINT);
   }
   const dir = await resultsDirOf(positionals[0], values.config, io);
   let server: Awaited<ReturnType<typeof startResultsServer>>;

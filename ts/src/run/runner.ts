@@ -58,7 +58,15 @@ import type { Invariant } from "../invariants/types.js";
 import { classifyFlake, type Flake, flakeCounts, type ModelRow, modelSummary } from "../matrix.js";
 import { msg } from "../messages.js";
 import { trajectoryCost } from "../pricing.js";
-import { ReplaySession, withReplay } from "../replay/index.js";
+import {
+  blockedTargets,
+  maskedPaths,
+  maskTrajectory,
+  outsideReplay,
+  ReplaySession,
+  warnMasked,
+  withReplay,
+} from "../replay/index.js";
 import { type ToolMiss, ToolServer, withToolServer } from "../replay/tools.js";
 import { DEFAULT_MAX_TURNS, nextMessage, simulatedMessage, type UserTurn } from "../simulate.js";
 import { dedupeEvents } from "../trace/dedupe.js";
@@ -103,6 +111,8 @@ export interface Verdict {
   total: number;
   runs: RunResult[];
   error?: { code: string; message: string };
+  /** Live connections strict replay refused (the case errors with `evals.replay_blocked`). Absent when none. */
+  blocked?: number;
   reason?: string;
   /** The model this verdict qualifies (`run --model`, `models:`): one verdict per case and model. */
   model?: string;
@@ -119,6 +129,8 @@ export interface Report {
   ok: boolean;
   /** Runs that called real models and were written to fixtures. */
   recorded: number;
+  /** Live connections strict replay refused, summed over verdicts. "recorded 0" never hides a live call. */
+  blocked: number;
   verdicts: Verdict[];
   /** The model matrix, one row per model in run order. */
   models?: ModelRow[];
@@ -626,7 +638,8 @@ function cachedJudges(config: ResolvedConfig, judgments: Record<string, Judgment
       throw new ViewportEvalsError("evals.judgment_missing", msg("verdict.judgment_missing", { judge: req.judge }));
     const judge = config.judges[req.judge];
     if (!judge) throw new ViewportError("core.judge_unavailable", `no judge named "${req.judge}" is configured`);
-    const v = await judge(req);
+    // A judge call is the harness's own traffic: strict replay in a concurrent case must not block it.
+    const v = await outsideReplay(() => judge(req));
     const j: Judgment = { judge: req.judge, passed: v.passed };
     if (v.score !== undefined) j.score = v.score;
     if (v.reason !== undefined) j.reason = v.reason;
@@ -716,8 +729,9 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
     const baselineOf = (i: number): Trajectory | undefined => importedOf(prior?.runs[i] ?? prior?.runs[0]);
 
     const judgments: Record<string, Judgment> = { ...(fixture?.judgments ?? {}) };
-    // A judgment cache miss may call the judge, except in CI and in strict replay: CI never pays for a model.
-    const mayJudge = !ci && mode !== "replay";
+    // A judgment cache miss may call the judge in modes that run the agent and may record. Replay and rescore are
+    // offline by contract and never call one. CI alone does not decide: a nightly `--mode live` job judges.
+    const mayJudge = mode !== "replay" && mode !== "rescore";
     const worlds = declaredWorlds(c, config);
     const initials = Object.fromEntries(
       Object.entries(worlds).map(([name, d]) => [name, d.world.initialState(d.seed) as unknown]),
@@ -810,6 +824,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
             mode: effective === "replay" ? "replay" : effective === "record" ? "record" : "passthrough",
             exchanges: recordedRun?.exchanges ?? [],
             ...config.replay,
+            allowHosts: [...(config.replay.allowHosts ?? []), ...(c.replay?.allow_hosts ?? [])],
           });
           const server = stubs
             ? new ToolServer(baseline ?? { events: [] }, { onMiss: c.replay?.on_miss ?? "error" })
@@ -830,6 +845,17 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
               }),
             );
           t = await (server ? withToolServer(server, run) : run());
+          if (session.blocked.length) {
+            return done({
+              status: "error",
+              error: errorVerdict(
+                "evals.replay_blocked",
+                msg("verdict.replay_blocked", { targets: blockedTargets(session.blocked) }),
+              ),
+              blocked: session.blocked.length,
+              runs,
+            });
+          }
           if (session.misses.length) {
             return done({
               status: "error",
@@ -851,15 +877,18 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
           }
           break;
         }
+        // A record run is judged on what the fixture stores, so it passes or fails exactly as its replay will.
+        const stored = effective === "record" ? maskTrajectory(t, config.replay.redactTrajectory) : t;
         if (effective === "record")
           recordedRuns.push({
             ...(baseline ? { source: "imported" as const, baseline } : {}),
             exchanges: [...session.exchanges],
-            trajectory: t,
+            trajectory: stored,
           });
         // `recorded` means real model traffic was captured (and billed), not merely that a fixture was written.
         const recorded = effective === "record" && session.exchanges.length > 0;
-        const res = await evaluateRun(t, retries, recorded, baseline);
+        const res = await evaluateRun(stored, retries, recorded, baseline);
+        if (stored !== t && "passed" in res && !res.passed) warnMasked(c.id, maskedPaths(t, stored));
         if ("error" in res) return done({ status: "error", error: res.error, runs });
         runs.push(res);
         if (res.passed) passes++;
@@ -922,9 +951,11 @@ export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): 
   });
   const counts: Record<Status, number> = { pass: 0, fail: 0, error: 0, skip: 0, xfail: 0, xpass: 0 };
   let recorded = 0;
+  let blocked = 0;
   for (const v of verdicts) {
     counts[v.status]++;
     recorded += v.runs.filter((r) => r.recorded).length;
+    blocked += v.blocked ?? 0;
   }
   const flakes = flakeCounts(verdicts);
   const report: Report = {
@@ -939,6 +970,7 @@ export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): 
     // With --repeat, a failure that passed on a re-run is flaky and does not fail the report; a regressed one does.
     ok: counts.fail - flakes.flaky === 0 && counts.error === 0 && counts.xpass === 0,
     recorded,
+    blocked,
     verdicts,
     duration_ms: Math.round(performance.now() - started),
   };

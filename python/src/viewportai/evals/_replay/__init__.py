@@ -14,6 +14,7 @@ from ._types import (
     Exchange,
     ExchangeRequest,
     ExchangeResponse,
+    ReplayBlocked,
     ReplayMiss,
     ReplayMode,
     ServedResponse,
@@ -21,10 +22,11 @@ from ._types import (
     WireRequest,
     WireResponse,
 )
-from .errors import ReplayMissError, ReplayUnusedError
+from .errors import ReplayBlockedError, ReplayMissError, ReplayUnusedError
 from .key import JsonValue, match_key, stable_json
-from .normalize import DEFAULT_HOSTS, DEFAULT_IGNORE
+from .normalize import DEFAULT_HOSTS, DEFAULT_IGNORE, mask_secrets
 from .proxy import UPSTREAM_HEADER, ReplayProxy, start_replay_proxy
+from .redact import blocked_targets, mask_trajectory, masked_paths, masked_warning, redact_payload, warn_masked
 from .session import ReplaySession, is_transient_status
 from .transport import current_session, install, replay_scope, uninstall
 
@@ -36,6 +38,8 @@ __all__ = [
     "ExchangeRequest",
     "ExchangeResponse",
     "JsonValue",
+    "ReplayBlocked",
+    "ReplayBlockedError",
     "ReplayMiss",
     "ReplayMissError",
     "ReplayMode",
@@ -46,12 +50,19 @@ __all__ = [
     "SseEvent",
     "WireRequest",
     "WireResponse",
+    "blocked_targets",
     "current_session",
     "install",
     "is_transient_status",
+    "mask_secrets",
+    "mask_trajectory",
+    "masked_paths",
+    "masked_warning",
     "match_key",
+    "redact_payload",
     "replay_scope",
     "stable_json",
     "start_replay_proxy",
     "uninstall",
+    "warn_masked",
 ]

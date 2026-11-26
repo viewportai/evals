@@ -157,7 +157,8 @@ const fail = (what) => {
   console.error(`FAIL ${what}`);
 };
 if (ts.code !== py.code) fail(`exit codes differ: typescript ${ts.code}, python ${py.code}\n${ts.err}\n${py.err}`);
-if (ts.code !== 1) fail(`expected exit 1 (refund-twice and budget fail), typescript gave ${ts.code}\n${ts.out}${ts.err}`);
+if (ts.code !== 1)
+  fail(`expected exit 1 (refund-twice and budget fail), typescript gave ${ts.code}\n${ts.out}${ts.err}`);
 
 /** Every byte-identical file of the single run under <dir>/.viewport/evals/runs, keyed by its path in the run. */
 function files(dir) {
@@ -184,7 +185,12 @@ for (const [path, text] of a) {
   b.delete(path);
 }
 for (const path of b.keys()) fail(`${path}: only in python`);
-const kinds = [...a.keys()].map((p) => p.split("/").pop().replace(/^attempt-\d+\./, ""));
+const kinds = [...a.keys()].map((p) =>
+  p
+    .split("/")
+    .pop()
+    .replace(/^attempt-\d+\./, ""),
+);
 for (const kind of ["verdict.json", "world.json", "invariants.json"])
   if (!kinds.includes(kind)) fail(`no ${kind} was compared; the suite no longer exercises it`);
 
@@ -195,4 +201,6 @@ if (failures) {
   console.error(`results-parity: ${failures} difference(s)`);
   process.exit(1);
 }
-console.log(`results-parity: ${a.size} files byte-identical (typescript + python): ${[...a.keys()].map((p) => relative("cases", p)).join(", ")}`);
+console.log(
+  `results-parity: ${a.size} files byte-identical (typescript + python): ${[...a.keys()].map((p) => relative("cases", p)).join(", ")}`,
+);

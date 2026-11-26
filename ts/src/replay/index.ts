@@ -9,16 +9,18 @@
  * ```
  */
 
-export { ReplayMissError, ReplayUnusedError } from "./errors.js";
-export { currentSession, installReplay, uninstallReplay, withReplay } from "./intercept.js";
+export { ReplayBlockedError, ReplayMissError, ReplayUnusedError } from "./errors.js";
+export { currentSession, installReplay, outsideReplay, uninstallReplay, withReplay } from "./intercept.js";
 export { matchKey, stableJson } from "./key.js";
-export { DEFAULT_HOSTS, DEFAULT_IGNORE } from "./normalize.js";
+export { DEFAULT_HOSTS, DEFAULT_IGNORE, maskSecrets } from "./normalize.js";
 export type { ReplayProxy, ReplayProxyOptions } from "./proxy.js";
 export { startReplayProxy, UPSTREAM_HEADER } from "./proxy.js";
+export { blockedTargets, maskedPaths, maskedWarning, maskTrajectory, redactPayload, warnMasked } from "./redact.js";
 export { isTransientStatus, ReplaySession } from "./session.js";
 export type {
   Exchange,
   JsonValue,
+  ReplayBlocked,
   ReplayMiss,
   ReplayMode,
   ReplaySessionOptions,

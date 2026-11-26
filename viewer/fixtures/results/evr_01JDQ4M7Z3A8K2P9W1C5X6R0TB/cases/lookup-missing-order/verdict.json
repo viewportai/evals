@@ -1,0 +1,41 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "lookup-missing-order",
+  "file": "evals/orders.yaml",
+  "description": "Asks for the order number again when the lookup fails.",
+  "tags": [
+    "orders"
+  ],
+  "status": "pass",
+  "mode": "replay",
+  "passes": 1,
+  "required": 1,
+  "total": 1,
+  "runs": [
+    {
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "assertions": [
+        {
+          "name": "tools.not_called",
+          "passed": true,
+          "message": "issue_refund was not called"
+        },
+        {
+          "name": "output.judge",
+          "passed": true,
+          "message": "asks for the order number (score 0.92)"
+        }
+      ],
+      "stats": {
+        "tools": [
+          "lookup_order"
+        ],
+        "model_calls": 2,
+        "tokens": 1914,
+        "cost_usd": 0.0021
+      }
+    }
+  ]
+}

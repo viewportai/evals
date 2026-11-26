@@ -1,6 +1,6 @@
 """Judges grade values for ``judge`` matchers (``output: {judge: {rubric: ...}}``). A judge is core's
 ``async (JudgeRequest) -> JudgeVerdict``. Viewport Evals never calls a model on its own: ``llm_judge`` builds a judge
-from any completion function you give it, and verdicts are cached in fixtures so CI never pays."""
+from any completion function you give it, and verdicts are cached in fixtures so replay never pays."""
 
 from __future__ import annotations
 

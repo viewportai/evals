@@ -34,7 +34,8 @@ import {
 } from "./fixture.js";
 import { type ImportVector, runImportVector } from "./import/conformance.js";
 import { fakeJudge } from "./judge/index.js";
-import { type Mode, runCase, type Verdict } from "./run/runner.js";
+import { type ReplayVector, runReplayVector } from "./replay/conformance.js";
+import { isCi, type Mode, runCase, type Verdict } from "./run/runner.js";
 import { CONFORMANCE_WORLDS, runWorldVector, type WorldVector } from "./world/conformance.js";
 
 export const CONFORMANCE_PLUGINS: Readonly<Record<string, AssertionPlugin>> = {
@@ -204,7 +205,7 @@ async function runRunnerVector(v: RunnerVector): Promise<unknown> {
     judges: judgesFor(v.judge),
     worlds: CONFORMANCE_WORLDS,
   });
-  const ci = v.env?.CI !== undefined && v.env.CI !== "" && v.env.CI !== "false";
+  const ci = isCi(v.env ?? {});
   const verdict = await runCase(
     { case: c, file: "conformance/v.yaml", index: 0 },
     { mode: v.mode, config, store, ci, clock: FROZEN },
@@ -301,12 +302,13 @@ export async function runConformance(root: string): Promise<VectorOutput[]> {
 
 async function runAll(root: string): Promise<VectorOutput[]> {
   const out: VectorOutput[] = [];
-  for (const kind of ["verdicts", "runner", "worlds", "diff", "import"] as const) {
+  for (const kind of ["verdicts", "runner", "worlds", "diff", "import", "replay"] as const) {
     for (const path of await yamlFiles(join(root, kind)).catch(() => [])) {
       const rel = relative(root, path).split("\\").join("/");
       const file = loadYaml(await readFile(path, "utf8"), { file: rel }).value as Record<string, unknown>;
-      for (const v of (file.vectors as Array<VerdictVector & RunnerVector & WorldVector & DiffVector & ImportVector>) ??
-        []) {
+      for (const v of (file.vectors as Array<
+        VerdictVector & RunnerVector & WorldVector & DiffVector & ImportVector & ReplayVector
+      >) ?? []) {
         const output =
           kind === "verdicts"
             ? await runVerdictVector(file, v)
@@ -316,7 +318,9 @@ async function runAll(root: string): Promise<VectorOutput[]> {
                 ? runDiffVector(v)
                 : kind === "import"
                   ? await runImportVector(path, v)
-                  : await runWorldVector(v);
+                  : kind === "replay"
+                    ? runReplayVector(v)
+                    : await runWorldVector(v);
         out.push({ id: `${rel}#${v.name}`, output, ...(v.expected !== undefined ? { expected: v.expected } : {}) });
       }
     }

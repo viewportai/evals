@@ -1,0 +1,57 @@
+description: >-
+  Blocked counting through a transport that serves recordings (fetch, undici, httpx): every refused attempt counts, retries included; allowed and served hosts never do. The verdict message names up to three distinct targets.
+vectors:
+  - name: a provider host is served, not blocked
+    op: blocked
+    attempts: [ { host: api.openai.com, port: 443, transport: fetch } ]
+    expected:
+      blocked: 0
+      message: null
+  - name: one blocked attempt
+    op: blocked
+    attempts: [ { host: example.com, port: 443, transport: fetch } ]
+    expected:
+      blocked: 1
+      message: replay blocked example.com:443 (fetch); replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)
+  - name: retries all count, the message names the target once
+    op: blocked
+    attempts:
+      - { host: example.com, port: 443, transport: fetch }
+      - { host: example.com, port: 443, transport: fetch }
+      - { host: example.com, port: 443, transport: fetch }
+    expected:
+      blocked: 3
+      message: replay blocked example.com:443 (fetch); replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)
+  - name: allowed hosts never count
+    op: blocked
+    allow_hosts: [ localhost ]
+    attempts:
+      - { host: 127.0.0.1, port: 5432, transport: net }
+      - { host: example.com, port: 80, transport: node:http }
+    expected:
+      blocked: 1
+      message: replay blocked example.com:80 (node:http); replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)
+  - name: more than three targets are summarized
+    op: blocked
+    attempts:
+      - { host: a.example.com, port: 443, transport: fetch }
+      - { host: b.example.com, port: 443, transport: socket }
+      - { host: c.example.com, port: 80, transport: node:http }
+      - { host: d.example.com, port: 443, transport: tls }
+      - { host: e.example.com, port: 443, transport: httpx }
+    expected:
+      blocked: 5
+      message: replay blocked a.example.com:443 (fetch), b.example.com:443 (socket), c.example.com:80 (node:http), and 2 more; replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)
+  - name: brackets come off ipv6 hosts
+    op: blocked
+    attempts: [ { host: "[2001:db8::1]", port: 443, transport: socket } ]
+    expected:
+      blocked: 1
+      message: replay blocked [2001:db8::1]:443 (socket); replay only serves recorded responses. Add a model provider's host to replay.hosts and re-record, or add your own service to replay.allow_hosts (or fake it)
+  - name: outside strict replay nothing is blocked
+    op: blocked
+    mode: record
+    attempts: [ { host: example.com, port: 443, transport: fetch } ]
+    expected:
+      blocked: 0
+      message: null

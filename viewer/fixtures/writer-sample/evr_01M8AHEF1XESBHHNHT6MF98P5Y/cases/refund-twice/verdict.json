@@ -1,0 +1,74 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "description": "the agent refunds the same order twice",
+  "file": "evals/suite.yaml",
+  "id": "refund-twice",
+  "mode": "live",
+  "passes": 0,
+  "required": 1,
+  "runs": [
+    {
+      "assertions": [
+        {
+          "actual": {
+            "first_violation": 3,
+            "violations": 1
+          },
+          "message": "events[3] (turn 0) issue_refund({\"order_id\":\"A-1\"}) is number 2 for $.args.order_id = \"A-1\", over max 1",
+          "name": "invariants.one refund per order",
+          "passed": false
+        },
+        {
+          "message": "no event matches {\"tool\":\"delete_account\"}",
+          "name": "invariants.never delete",
+          "passed": true
+        }
+      ],
+      "passed": false,
+      "recorded": false,
+      "retries": 0,
+      "stats": {
+        "cost_usd": 0.001,
+        "model_calls": 1,
+        "tokens": 15,
+        "tools": [
+          "issue_refund",
+          "issue_refund"
+        ]
+      }
+    },
+    {
+      "assertions": [
+        {
+          "actual": {
+            "first_violation": 3,
+            "violations": 1
+          },
+          "message": "events[3] (turn 0) issue_refund({\"order_id\":\"A-1\"}) is number 2 for $.args.order_id = \"A-1\", over max 1",
+          "name": "invariants.one refund per order",
+          "passed": false
+        },
+        {
+          "message": "no event matches {\"tool\":\"delete_account\"}",
+          "name": "invariants.never delete",
+          "passed": true
+        }
+      ],
+      "passed": false,
+      "recorded": false,
+      "retries": 0,
+      "stats": {
+        "cost_usd": 0.001,
+        "model_calls": 1,
+        "tokens": 15,
+        "tools": [
+          "issue_refund",
+          "issue_refund"
+        ]
+      }
+    }
+  ],
+  "status": "fail",
+  "tags": [],
+  "total": 2
+}

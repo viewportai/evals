@@ -204,8 +204,9 @@ World names match `[A-Za-z][A-Za-z0-9_-]*`.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `tools` | `recorded` | required. Serve tool results from the fixture's imported trajectory, by tool name plus canonical arguments, in recorded order |
+| `tools` | `recorded` | serve tool results from the fixture's imported trajectory, by tool name plus canonical arguments, in recorded order |
 | `on_miss` | `error`, `world` or `live` | a call the recording never made: fail it with `evals.replay_tool_miss` (default), run the declared world's tool, or run the real tool |
+| `allow_hosts` | list of host patterns | hosts this case may reach in strict replay (its own tool services), on top of the config's `replay.allow_hosts`. Anything else without a recording errors the case with `evals.replay_blocked`. `localhost` also covers 127.0.0.0/8 and ::1; `host:port` limits the port |
 
 ## ScriptStep
 

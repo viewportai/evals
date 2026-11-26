@@ -27,7 +27,7 @@ from .._replay.normalize import REDACTED, mask_json
 from .._util import sha256_hex
 from ..otel import otlp_spans, trajectories_from_spans
 from ._braintrust import braintrust_traces, is_braintrust
-from ._common import ImportedTrace, TraceFormat, arr, obj, parse_timestamp, prompt_of
+from ._common import MAX_IMPORT_DEPTH, ImportedTrace, TraceFormat, arr, json_depth, obj, parse_timestamp, prompt_of
 from ._fetch import VENDORS, Vendor, fetch_traces
 from ._langfuse import is_langfuse, langfuse_traces
 from ._langsmith import is_langsmith, langsmith_traces
@@ -115,6 +115,8 @@ def _read_text(text: str, name: str) -> tuple[Records | None, list[ImportedTrace
     trimmed = text.strip()
     if not trimmed:
         raise _fail(f"{name}: empty file")
+    if json_depth(trimmed) > MAX_IMPORT_DEPTH:
+        raise _fail(f"{name}: JSON nested deeper than {MAX_IMPORT_DEPTH} levels")
     try:
         whole = json.loads(trimmed)
     except ValueError:
@@ -206,10 +208,18 @@ def redact_trajectory(t: Mapping[str, Any], keys: Sequence[str] = ()) -> dict[st
         if isinstance(v, list):
             return [walk(x) for x in xs]
         if isinstance(v, Mapping):
-            return {k: REDACTED if k.lower() in drop else walk(x) for k, x in o.items()}
+            # A core secret marker ([redacted hmac:...]) is already redacted and stays as is, so stubs still match it.
+            return {k: REDACTED if k.lower() in drop and not _is_marker(x) else walk(x) for k, x in o.items()}
         return v
 
     return cast("dict[str, Any]", mask_json(cast("Any", walk(t))))
+
+
+_MARKER = re.compile(r"\[redacted hmac:[0-9a-f]{12}\]")
+
+
+def _is_marker(v: object) -> bool:
+    return isinstance(v, str) and _MARKER.fullmatch(v) is not None
 
 
 def sample_traces(traces: Sequence[ImportedTrace], n: int) -> list[ImportedTrace]:

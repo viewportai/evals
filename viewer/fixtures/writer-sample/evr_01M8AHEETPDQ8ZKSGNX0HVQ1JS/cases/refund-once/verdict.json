@@ -1,0 +1,67 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "file": "evals/suite.yaml",
+  "id": "refund-once",
+  "mode": "live",
+  "passes": 1,
+  "required": 1,
+  "runs": [
+    {
+      "assertions": [
+        {
+          "actual": [
+            "issue_refund"
+          ],
+          "expected": [
+            "issue_refund"
+          ],
+          "message": "all present: issue_refund",
+          "name": "tools.called",
+          "passed": true
+        },
+        {
+          "message": "matched",
+          "name": "output",
+          "passed": true
+        },
+        {
+          "message": "held; guarded events checked: 1",
+          "name": "invariants.one refund per order",
+          "passed": true
+        },
+        {
+          "message": "no event matches {\"tool\":\"delete_account\"}",
+          "name": "invariants.never delete",
+          "passed": true
+        },
+        {
+          "actual": [
+            "$.refunds['A-1-0']"
+          ],
+          "expected": [
+            "$.refunds['A-1-0']"
+          ],
+          "message": "changed exactly $.refunds['A-1-0']",
+          "name": "world.shop.changed",
+          "passed": true
+        }
+      ],
+      "passed": true,
+      "recorded": false,
+      "retries": 0,
+      "stats": {
+        "cost_usd": 0.001,
+        "model_calls": 1,
+        "tokens": 15,
+        "tools": [
+          "issue_refund"
+        ]
+      }
+    }
+  ],
+  "status": "pass",
+  "tags": [
+    "golden"
+  ],
+  "total": 1
+}

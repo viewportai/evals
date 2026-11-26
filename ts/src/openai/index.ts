@@ -8,7 +8,8 @@
  * const client = wrap(new OpenAI());
  * ```
  *
- * `wrap` patches the client instance in place (idempotent) and returns it. It records one `model_call` per
+ * `wrap` patches the client instance in place (idempotent) and returns it. Inside a replay session it registers the
+ * client's `baseURL` host, so a client pointed at a gateway (OpenRouter, LiteLLM, Azure) records and replays. It records one `model_call` per
  * `chat.completions.create` and `responses.create`, streaming or not, which also covers `.parse()`, `.stream()` and
  * `runTools()` (they call `create` on the same instance). The SDK's `APIPromise` is kept, so `.withResponse()`
  * works. Tool calls are recorded when their output comes back in the next request (`role: "tool"` messages, or
@@ -32,6 +33,7 @@ import {
   textOf,
   usageOf,
 } from "../capture/index.js";
+import { registerClientHost } from "../replay/context.js";
 
 export interface WrapOptions {
   /** Deliver events here instead of the ambient `trace()` scope. */
@@ -213,12 +215,13 @@ class Recorder {
   }
 }
 
-function patch(resource: unknown, key: string, rec: Recorder, kind: "chat" | "responses"): void {
+function patch(resource: unknown, key: string, rec: Recorder, kind: "chat" | "responses", onCall: () => void): void {
   if (typeof resource !== "object" || resource === null) return;
   const r = resource as { create?: Fn };
   if (typeof r.create !== "function" || !patchOnce(r, key)) return;
   const original = r.create;
   r.create = function create(this: unknown, body: unknown, ...rest: unknown[]) {
+    onCall();
     const params = obj(body);
     if (kind === "chat") rec.chatRequest(params);
     else rec.responsesRequest(params);
@@ -270,8 +273,10 @@ function patch(resource: unknown, key: string, rec: Recorder, kind: "chat" | "re
 export function wrap<C extends object>(client: C, options: WrapOptions = {}): C {
   if (!patchOnce(client, "openai.client")) return client;
   const rec = new Recorder(options.sink ? { sink: options.sink } : {});
-  const c = client as { chat?: { completions?: unknown }; responses?: unknown };
-  patch(c.chat?.completions, "openai.chat", rec, "chat");
-  patch(c.responses, "openai.responses", rec, "responses");
+  const c = client as { chat?: { completions?: unknown }; responses?: unknown; baseURL?: unknown };
+  // A client pointed at a gateway (OpenRouter, LiteLLM, Azure) records and replays without a `replay.hosts` entry.
+  const onCall = () => registerClientHost(c.baseURL);
+  patch(c.chat?.completions, "openai.chat", rec, "chat", onCall);
+  patch(c.responses, "openai.responses", rec, "responses", onCall);
   return client;
 }

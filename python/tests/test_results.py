@@ -523,6 +523,13 @@ def test_malformed_targets_and_hosts(server: ResultsServer) -> None:
     for host in ("evil.test", f"evil.test:{port}", "127.0.0.1:1"):
         assert get(port, "/results/index.json", {"Host": host})[0] == 403
     assert get(port, "/results/index.json", {"Host": f"LOCALHOST:{port}"})[0] == 200
+    # Whitespace around a field value is not part of it (RFC 9110 5.5): both languages read the same Host. A bad
+    # target is answered 400 once the Host passes, 403 when it does not.
+    for pad in (" ", "\t", " \t "):
+        padded = f"GET /%ff HTTP/1.1\r\nHost:{pad}127.0.0.1:{port}{pad}\r\nConnection: close\r\n\r\n"
+        assert raw(port, padded).startswith("HTTP/1.1 400"), repr(pad)
+    inner = f"GET /%ff HTTP/1.1\r\nHost: 127.0.0.1 :{port}\r\nConnection: close\r\n\r\n"
+    assert raw(port, inner).startswith("HTTP/1.1 403")
     assert raw(port, "GET /results/index.json HTTP/1.0\r\n\r\n").startswith("HTTP/1.1 403")
     status, headers, _ = get(port, "/results/index.json", method="POST")
     assert (status, headers["allow"]) == (405, "GET, HEAD")
@@ -655,3 +662,40 @@ def test_world_file_carries_before_and_after_for_declared_worlds(shop: Path) -> 
     valid("world", doc)
     assert doc["worlds"]["shop"]["before"] == {"refunds": {}, "open": True}
     assert doc["worlds"]["shop"]["after"] == {"refunds": {"A-1-0": {"order_id": "A-1"}}, "open": True}
+
+
+def test_shipped_bundle_resolution(tmp_path: Path) -> None:
+    from viewportai.evals.results import _cli
+    from viewportai.evals.results._cli import NO_BUNDLE_HINT, shipped_bundle
+
+    bundle = tmp_path / "_viewer"
+    assert shipped_bundle(str(bundle)) is None  # dev checkout before `make build`
+    bundle.mkdir()
+    assert shipped_bundle(str(bundle)) is None  # a directory without index.html is not a bundle
+    (bundle / "index.html").write_text("<!doctype html>")
+    assert shipped_bundle(str(bundle)) == str(bundle)
+    # The default is the package data dir next to the results package, shipped in the wheel.
+    assert Path(_cli.SHIPPED_BUNDLE) == Path(_cli.__file__).resolve().parent / "_viewer"
+    assert len(NO_BUNDLE_HINT.strip().splitlines()) == 1
+
+
+def test_ui_command_falls_back_to_the_placeholder_with_a_hint(
+    served: dict[str, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from viewportai.evals.results import _cli
+
+    monkeypatch.setattr(_cli, "SHIPPED_BUNDLE", str(tmp_path / "missing"))
+    out, err = StringIO(), StringIO()
+    stop = threading.Event()
+    io = CliIo(stdout=out, stderr=err, cwd=str(served["dir"]), env={})
+    t = threading.Thread(target=_cli.ui_command, args=([str(served["dir"]), "--port", "0"], io), kwargs={"stop": stop})
+    t.start()
+    for _ in range(200):
+        if "127.0.0.1:" in out.getvalue():
+            break
+        time.sleep(0.01)
+    port = int(out.getvalue().split("127.0.0.1:")[1].split("/")[0])
+    assert "The viewer is not bundled" in get(port, "/")[2]
+    stop.set()
+    t.join(5)
+    assert err.getvalue() == _cli.NO_BUNDLE_HINT

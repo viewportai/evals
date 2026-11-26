@@ -1,0 +1,26 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/index/v1.json",
+  "case": "refund-twice",
+  "items": [
+    {
+      "invariants": "attempt-1.invariants.json",
+      "latency_ms": 3.112,
+      "n": 1,
+      "retries": 0,
+      "status": "failed",
+      "trajectory": "attempt-1.trajectory.jsonl",
+      "world": "attempt-1.world.json"
+    },
+    {
+      "invariants": "attempt-2.invariants.json",
+      "latency_ms": 0.544,
+      "n": 2,
+      "retries": 0,
+      "status": "failed",
+      "trajectory": "attempt-2.trajectory.jsonl",
+      "world": "attempt-2.world.json"
+    }
+  ],
+  "kind": "attempts",
+  "run": "evr_01M8AHEETPDQ8ZKSGNX0HVQ1JS"
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "file": "evals/suite.yaml",
+  "id": "skipped",
+  "mode": "live",
+  "passes": 0,
+  "reason": "not today",
+  "required": 0,
+  "runs": [],
+  "status": "skip",
+  "tags": [],
+  "total": 1
+}

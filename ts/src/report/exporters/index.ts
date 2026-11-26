@@ -5,6 +5,7 @@
  */
 import { isoTimestamp, stableJson } from "@viewportai/core";
 import { ViewportEvalsError } from "../../errors.js";
+import { redactPayload } from "../../replay/redact.js";
 import type { Report, Verdict } from "../../run/runner.js";
 import { sha256Hex } from "../../util.js";
 import { headline } from "../format.js";
@@ -131,8 +132,21 @@ function chunks<T>(items: readonly T[]): T[][] {
 
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string },
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
 ) => Promise<Response>;
+
+/** Default per-request timeout: a stalled backend must not hang the run. */
+export const EXPORT_TIMEOUT_MS = 30_000;
+
+/** Settle with `work`, or reject with the signal's reason once it aborts (a fetch that ignores its signal too). */
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 
 class Http {
   constructor(
@@ -140,6 +154,7 @@ class Http {
     readonly headers: Record<string, string>,
     readonly fetch: FetchLike,
     readonly sleep: (ms: number) => Promise<void>,
+    readonly timeoutMs: number = EXPORT_TIMEOUT_MS,
   ) {}
 
   async post(path: string, body: unknown): Promise<Json> {
@@ -147,17 +162,19 @@ class Http {
     const init = {
       method: "POST",
       headers: { "content-type": "application/json", ...this.headers },
-      body: stableJson(body),
+      // Every string is masked (keys, tokens, URL credentials) before it leaves the process, as fixtures are.
+      body: stableJson(redactPayload(body)),
     };
     let last = "";
     for (let attempt = 0; attempt <= RETRY_WAITS_MS.length; attempt++) {
       try {
-        const r = await this.fetch(url, init);
-        if (r.status < 300) {
-          const text = await r.text();
-          return text ? (JSON.parse(text) as Json) : {};
-        }
-        last = `HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`;
+        // The timeout covers the whole exchange, body included. AbortSignal.timeout runs on real time, so a
+        // simulated clock with patched timers cannot stretch or shrink it.
+        const signal = AbortSignal.timeout(this.timeoutMs);
+        const r = await abortable(this.fetch(url, { ...init, signal }), signal);
+        const text = await abortable(r.text(), signal);
+        if (r.status < 300) return text ? (JSON.parse(text) as Json) : {};
+        last = `HTTP ${r.status}: ${text.slice(0, 200)}`;
         if (r.status !== 408 && r.status !== 429 && r.status < 500) break;
       } catch (err) {
         last = `${err instanceof Error ? err.name : "Error"}: ${err instanceof Error ? err.message : String(err)}`;
@@ -180,6 +197,8 @@ export interface ExporterOptions extends ReporterOptions {
   now?: () => number;
   fetch?: FetchLike;
   sleep?: (ms: number) => Promise<void>;
+  /** Per-request timeout in milliseconds, retried like any transient failure. Default 30000. */
+  timeoutMs?: number;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -197,6 +216,7 @@ abstract class Exporter implements Reporter {
       headers,
       this.options.fetch ?? ((url, init) => globalThis.fetch(url, init)),
       this.options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+      this.options.timeoutMs ?? EXPORT_TIMEOUT_MS,
     );
   }
   /** Why the exporter cannot run (a missing key), or undefined. */

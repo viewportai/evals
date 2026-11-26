@@ -29,7 +29,7 @@ import { FIXTURE_SCHEMA_URL, type Fixture, type FixtureStore, fileFixtureStore }
 import { VERSION } from "../generated/spec.js";
 import { msg } from "../messages.js";
 import { type ModelPrice, mergePrices } from "../pricing.js";
-import { ReplaySession, withReplay } from "../replay/index.js";
+import { blockedTargets, maskTrajectory, ReplaySession, withReplay } from "../replay/index.js";
 import type { ReplayMode } from "../replay/types.js";
 import { defaultMode, type Mode } from "../run/runner.js";
 import { currentTraceFixture, nextRunIndex, slug } from "./context.js";
@@ -145,6 +145,12 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
     trajectory.error = toErrorInfo(thrown.error);
   }
 
+  if (session?.blocked.length) {
+    throw new ViewportEvalsError(
+      "evals.replay_blocked",
+      msg("verdict.replay_blocked", { targets: blockedTargets(session.blocked) }),
+    );
+  }
   if (missingFixture && session?.misses.length) {
     throw new FixtureError("evals.fixture_missing", msg("verdict.fixture_missing", { path: target?.path ?? "" }));
   }
@@ -157,7 +163,10 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
   if (target && session && (session.mode === "record" || session.recordedCount > 0)) {
     const base: Fixture = fixture ?? (await store.read(target.path)) ?? { id: target.id, runs: [] };
     const runs = [...base.runs];
-    runs[index] = { exchanges: [...session.exchanges], trajectory };
+    runs[index] = {
+      exchanges: [...session.exchanges],
+      trajectory: maskTrajectory(trajectory, options.replay?.redactTrajectory),
+    };
     const out: Fixture = {
       ...base,
       $schema: FIXTURE_SCHEMA_URL,

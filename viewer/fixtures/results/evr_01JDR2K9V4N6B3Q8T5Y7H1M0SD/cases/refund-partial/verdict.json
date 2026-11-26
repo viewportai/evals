@@ -1,0 +1,16 @@
+{
+  "$schema": "https://getviewport.com/schemas/evals/verdict/v1.json",
+  "id": "refund-partial",
+  "file": "evals/refunds.yaml",
+  "description": "Refunds part of an order.",
+  "tags": [
+    "refunds"
+  ],
+  "status": "skip",
+  "mode": "auto",
+  "passes": 0,
+  "required": 0,
+  "total": 1,
+  "reason": "partial refunds land in v0.2",
+  "runs": []
+}

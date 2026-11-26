@@ -69,8 +69,15 @@ def runs_text(v: Verdict) -> str:
 
 
 def recorded_text(r: Report) -> str | None:
+    """``recorded 2 runs: ...``, then ``replay blocked 1 live connection`` when strict replay refused any."""
+    parts: list[str] = []
     n: int = r["recorded"]
-    return f"recorded {_plural(n, 'run')}: this called real models and spent tokens" if n > 0 else None
+    if n > 0:
+        parts.append(f"recorded {_plural(n, 'run')}: this called real models and spent tokens")
+    blocked: int = r.get("blocked", 0)
+    if blocked > 0:
+        parts.append(f"replay blocked {_plural(blocked, 'live connection')}")
+    return "; ".join(parts) if parts else None
 
 
 def failed_runs(v: Verdict, limit: float = 3) -> list[tuple[int, dict[str, Any], list[dict[str, Any]]]]:
