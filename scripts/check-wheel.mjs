@@ -11,7 +11,10 @@ const work = join(root, "python", ".wheel-check");
 const run = (cmd, args, cwd, env = process.env) =>
   execFileSync(cmd, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
-rmSync(work, { recursive: true, force: true });
+// Retried: on Windows a directory stays busy for a moment after the last process using it exits.
+const removeWork = () => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+
+removeWork();
 mkdirSync(join(work, "dist"), { recursive: true });
 try {
   run("uv", ["build", "--wheel", "--out-dir", join(work, "dist")], join(root, "..", "core", "python"));
@@ -46,7 +49,7 @@ try {
     `check-wheel: ${version.trim()}; installed wheel collected and passed evals/echo.yaml; ui serves the viewer`,
   );
 } finally {
-  rmSync(work, { recursive: true, force: true });
+  removeWork();
 }
 
 /** Start `viewport-evals ui <dir> --port 0`, fetch `/` once it prints its URL, stop it, and return the page. */
@@ -57,7 +60,7 @@ async function serveIndex(bin, dir, cwd) {
     const url = await new Promise((done, fail) => {
       let out = "";
       let err = "";
-      const timer = setTimeout(() => fail(new Error(`viewport-evals ui printed no URL:\n${out}${err}`)), 15_000);
+      const timer = setTimeout(() => fail(new Error(`viewport-evals ui printed no URL:\n${out}${err}`)), 60_000); // backstop only: ui prints its URL right after binding
       child.stdout.on("data", (c) => {
         out += c;
         const m = /http:\/\/127\.0\.0\.1:\d+\//.exec(out);
@@ -75,6 +78,25 @@ async function serveIndex(bin, dir, cwd) {
     if (!res.ok) throw new Error(`GET ${url}: ${res.status}`);
     return await res.text();
   } finally {
+    await stop(child);
+  }
+}
+
+/**
+ * Stop `child` and wait until it has exited. On Windows `viewport-evals.exe` is a launcher whose python.exe child
+ * outlives `child.kill()` and keeps the project directory busy, so the whole tree is killed with taskkill.
+ */
+async function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((done) => child.once("exit", done));
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch {
+      child.kill(); // already gone, or taskkill unavailable
+    }
+  } else {
     child.kill();
   }
+  await exited;
 }

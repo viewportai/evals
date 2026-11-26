@@ -12,7 +12,7 @@
  */
 
 // Core's tool and event primitives, so agents under test need one import (the same objects as @viewportai/core).
-export { defineTool, emit, type Tool } from "@viewportai/core";
+export { defineTool, emit, type Tool, withToolServer } from "@viewportai/core";
 // Cases
 export { DEFAULT_CASES, type LoadCasesOptions, loadCases, loadCasesSync } from "./case/files.js";
 export { CaseLoadError, type LoadedCase, parseCaseFile } from "./case/load.js";
@@ -185,7 +185,7 @@ export {
   type SseEvent,
   withReplay,
 } from "./replay/index.js";
-export { type OnMiss, stubTool, stubTools, type ToolMiss, ToolServer, withToolServer } from "./replay/tools.js";
+export { type OnMiss, RecordedTools, type ToolMiss } from "./replay/tools.js";
 // Reporters
 export * from "./report/index.js";
 // Running

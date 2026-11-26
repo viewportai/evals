@@ -3,7 +3,8 @@
  * event sink, and ordering (header before events, whole lines, index after verdict) matters more than throughput.
  *
  * - `writeAtomic`: a dotfile temp in the same directory, then rename, so readers never see a partial file and
- *   servers (which refuse dotfiles) never serve the temp.
+ *   servers (which refuse dotfiles) never serve the temp. On Windows a rename over a file someone holds open (a
+ *   reader, an antivirus scan) fails with EPERM, EBUSY or EACCES for a moment, so it is retried briefly.
  * - `withLock`: an exclusive lock file created with `O_EXCL`. Python takes the same lock file the same way, so a
  *   TypeScript run and a Python run never lose each other's index updates. A lock older than `staleMs` belongs to
  *   a process that died mid-update and is broken.
@@ -20,7 +21,7 @@ export function writeAtomic(path: string, text: string): void {
   const tmp = join(dir, `.${basename(path)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, text);
-    renameSync(tmp, path);
+    renameSyncWithRetry(tmp, path);
   } catch (err) {
     try {
       unlinkSync(tmp);
@@ -31,9 +32,26 @@ export function writeAtomic(path: string, text: string): void {
   }
 }
 
+const errno = (err: unknown): string | undefined => (err as NodeJS.ErrnoException | undefined)?.code;
+
 const waiter = new Int32Array(new SharedArrayBuffer(4));
-/** Block the thread for `ms` milliseconds (lock back-off only). */
+/** Block the thread for `ms` milliseconds (lock back-off and rename retries only). */
 export const sleepSync = (ms: number): void => void Atomics.wait(waiter, 0, 0, ms);
+
+const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+/** `renameSync`, retried for up to about 2.5 seconds while Windows reports the target busy. */
+export function renameSyncWithRetry(from: string, to: string, attempts = 10): void {
+  for (let i = 1; ; i++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      if (i >= attempts || !BUSY.has(errno(err) ?? "")) throw err;
+      sleepSync(Math.min(10 * 2 ** i, 500));
+    }
+  }
+}
 
 export interface LockOptions {
   /** Give up after this long. Default 10 s. */
@@ -41,8 +59,6 @@ export interface LockOptions {
   /** Break a lock whose file is older than this. Default 30 s. */
   staleMs?: number;
 }
-
-const errno = (err: unknown): string | undefined => (err as NodeJS.ErrnoException | undefined)?.code;
 
 /** Run `fn` while holding `<dir>/<name>` exclusively. Throws `evals.results_locked` after `timeoutMs`. */
 export function withLock<T>(dir: string, name: string, fn: () => T, options: LockOptions = {}): T {
@@ -55,7 +71,8 @@ export function withLock<T>(dir: string, name: string, fn: () => T, options: Loc
     try {
       fd = openSync(path, "wx");
     } catch (err) {
-      if (errno(err) !== "EEXIST") throw err;
+      // Windows reports EPERM, not EEXIST, while a released lock file is still being deleted.
+      if (errno(err) !== "EEXIST" && !(process.platform === "win32" && errno(err) === "EPERM")) throw err;
       try {
         if (Date.now() - statSync(path).mtimeMs > staleMs) {
           unlinkSync(path);

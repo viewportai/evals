@@ -432,7 +432,7 @@ class _GitHub(BaseReporter):
             self.out.write(f"::warning title=viewport-evals::{escape_data(rec)}\n")
         summary = self.path or self.env.get("GITHUB_STEP_SUMMARY")
         if summary:
-            with open(summary, "a", encoding="utf-8") as fh:
+            with open(summary, "a", encoding="utf-8", newline="\n") as fh:
                 fh.write(format_markdown(report))
 
 

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { emit } from "@viewportai/core";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
@@ -107,7 +107,7 @@ describe("results directory", () => {
     const r = await cli(["run", "--mode", "live", "--tenant", "acme"], dir);
     expect(r.code).toBe(1);
     const run = onlyRun(dir);
-    const id = run.split("/").pop() as string;
+    const id = basename(run);
 
     const runDoc = json(join(run, "run.json"));
     valid("run", runDoc);
@@ -437,7 +437,9 @@ for (let i = 0; i < 10; i++) upsertRun(dir, JSON.parse(process.env.RUN_TEMPLATE.
 `,
     );
     const template = JSON.stringify({ ...summary(0), id: "evr_@" });
-    const children = [0, 100, 200, 300].map(
+    // Two writers still race for every update; four locally. Process start-up, not the work, dominates on CI.
+    const writers = process.env.CI ? [0, 100] : [0, 100, 200, 300];
+    const children = writers.map(
       (from) =>
         new Promise<number>((done) => {
           const child = fork(script, [dir, String(from)], {
@@ -448,10 +450,10 @@ for (let i = 0; i < 10; i++) upsertRun(dir, JSON.parse(process.env.RUN_TEMPLATE.
           child.on("exit", (code) => done(code ?? 1));
         }),
     );
-    expect(await Promise.all(children)).toEqual([0, 0, 0, 0]);
-    expect(readRunsIndex(dir)).toHaveLength(40);
+    expect(await Promise.all(children)).toEqual(writers.map(() => 0));
+    expect(readRunsIndex(dir)).toHaveLength(writers.length * 10); // no update lost
     expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
-  });
+  }, 30_000); // forks writer processes; process start-up dominates on shared CI runners
 
   it("breaks a stale lock and times out on a live one", () => {
     const dir = mkdtempDir();

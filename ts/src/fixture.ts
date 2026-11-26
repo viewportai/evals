@@ -3,12 +3,13 @@
  * (sorted keys, ECMAScript numbers, 2-space indent), atomically, so diffs are minimal and parallel workers never
  * see a half-written file.
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { stableJson, type Trajectory } from "@viewportai/core";
 import type { Case } from "./case/types.js";
 import { FixtureError } from "./errors.js";
 import { VERSION } from "./generated/spec.js";
+import { renameWithRetry, toPosix } from "./paths.js";
 import type { Exchange } from "./replay/index.js";
 import { isPlainObject, sha256Hex } from "./util.js";
 
@@ -62,11 +63,15 @@ export function staleness(c: Pick<Case, "input" | "agent" | "runs">, f: Fixture)
   return undefined;
 }
 
-/** Default: `<case dir>/__fixtures__/<id>.fixture.json`, or `<fixturesDir>/<id>.fixture.json`, or the case's own `fixture`. */
+/**
+ * Default: `<case dir>/__fixtures__/<id>.fixture.json`, or `<fixturesDir>/<id>.fixture.json`, or the case's own
+ * `fixture`. Always POSIX: the path is a store key and is printed in messages, so it reads the same on every OS
+ * (Windows file APIs accept `/`).
+ */
 export function fixturePathFor(c: Pick<Case, "id" | "fixture">, caseFile: string, fixturesDir?: string): string {
-  if (c.fixture !== undefined) return resolve(dirname(caseFile), c.fixture);
-  if (fixturesDir !== undefined) return join(fixturesDir, `${c.id}.fixture.json`);
-  return join(dirname(caseFile), "__fixtures__", `${c.id}.fixture.json`);
+  if (c.fixture !== undefined) return toPosix(resolve(dirname(caseFile), c.fixture));
+  if (fixturesDir !== undefined) return toPosix(join(fixturesDir, `${c.id}.fixture.json`));
+  return toPosix(join(dirname(caseFile), "__fixtures__", `${c.id}.fixture.json`));
 }
 
 /** Where to read and write fixtures. Files by default; pluggable (object storage, a database). */
@@ -114,15 +119,40 @@ export const fileFixtureStore: FixtureStore = {
     await mkdir(dirname(path), { recursive: true });
     const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
     await writeFile(tmp, formatFixture(fixture));
-    await rename(tmp, path);
+    try {
+      await renameWithRetry(tmp, path);
+    } catch (err) {
+      await unlink(tmp).catch(() => {});
+      throw err;
+    }
   },
 };
 
-/** An in-memory store for tests. */
+/** A Map keyed by POSIX path: `files.get(join(dir, "a.fixture.json"))` finds the entry on Windows too. */
+export class PosixKeyMap<V> extends Map<string, V> {
+  constructor(entries?: Iterable<readonly [string, V]>) {
+    super();
+    for (const [k, v] of entries ?? []) this.set(k, v);
+  }
+  override get(key: string): V | undefined {
+    return super.get(toPosix(key));
+  }
+  override set(key: string, value: V): this {
+    return super.set(toPosix(key), value);
+  }
+  override has(key: string): boolean {
+    return super.has(toPosix(key));
+  }
+  override delete(key: string): boolean {
+    return super.delete(toPosix(key));
+  }
+}
+
+/** An in-memory store for tests. Keys are POSIX paths, so `C:\p\a.fixture.json` and `C:/p/a.fixture.json` are one entry. */
 export function memoryFixtureStore(
   initial: Record<string, Fixture> = {},
 ): FixtureStore & { files: Map<string, Fixture> } {
-  const files = new Map(Object.entries(initial));
+  const files = new PosixKeyMap(Object.entries(initial));
   return {
     files,
     async read(path) {

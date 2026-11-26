@@ -16,12 +16,15 @@ import html
 import json
 import os
 import re
+import socket
+import socketserver
 import threading
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar, Literal, cast
 from urllib.parse import quote, unquote
 
+from .._paths import is_within, same_path
 from ._documents import as_doc
 from ._indexes import read_runs_index
 from ._layout import is_results_path, results_content_type
@@ -70,7 +73,7 @@ def contained_file(root: str, rel: str) -> str | None:
         real = os.path.realpath(os.path.join(real_root, *rel.split("/")), strict=True)
     except OSError:
         return None
-    if not real.startswith(real_root + os.sep):
+    if same_path(real_root, real) or not is_within(real_root, real):
         return None
     return real if os.path.isfile(real) else None
 
@@ -313,12 +316,32 @@ class _Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_allowed
 
 
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    """Binds without ``HTTPServer.server_bind``'s ``socket.getfqdn`` reverse lookup, which can block for many
+    seconds on hosts with slow DNS (seen on macOS CI) before the server is reachable. We only ever bind loopback.
+
+    On Windows ``SO_REUSEADDR`` lets a second server bind a port another one is listening on (and then hang, never
+    receiving a request), so there the port is taken with ``SO_EXCLUSIVEADDRUSE`` and an in-use port fails to bind,
+    as it does on POSIX."""
+
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        exclusive: int | None = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        socketserver.TCPServer.server_bind(self)
+        host, port = cast("tuple[str, int]", self.server_address)[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 class ResultsServer:
     """``viewport-evals ui``'s server: ``start()`` binds 127.0.0.1, ``serve_forever()`` or ``serve_in_thread()``."""
 
     def __init__(self, directory: str, *, port: int = DEFAULT_UI_PORT, bundle: str | None = None) -> None:
         handler = type("ResultsHandler", (_Handler,), {"directory": directory, "bundle": bundle})
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        self.httpd = _LoopbackHTTPServer(("127.0.0.1", port), handler)
         self.httpd.daemon_threads = True
         self.port: int = cast("tuple[str, int]", self.httpd.server_address)[1]
         self.url = f"http://127.0.0.1:{self.port}/"

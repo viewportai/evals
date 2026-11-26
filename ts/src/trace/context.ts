@@ -7,7 +7,7 @@
  */
 
 export interface TraceFixtureTarget {
-  /** Absolute fixture path. */
+  /** Absolute fixture path, POSIX (`/` separators on every OS). */
   path: string;
   /** Fixture id (the test name, slugged). */
   id: string;

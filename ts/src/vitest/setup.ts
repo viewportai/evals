@@ -5,6 +5,7 @@
  */
 import { basename, dirname, join } from "node:path";
 import { beforeEach, expect } from "vitest";
+import { toPosix } from "../paths.js";
 import { resetRunIndexes, setTraceFixtureResolver, slug } from "../trace/context.js";
 import { type ViewportMatchers, viewportMatchers } from "./matchers.js";
 
@@ -15,7 +16,7 @@ setTraceFixtureResolver(() => {
   if (!testPath || !currentTestName) return undefined;
   const stem = basename(testPath).replace(/\.[cm]?[jt]sx?$/, "");
   const id = slug(currentTestName);
-  return { path: join(dirname(testPath), "__fixtures__", stem, `${id}.fixture.json`), id };
+  return { path: toPosix(join(dirname(testPath), "__fixtures__", stem, `${id}.fixture.json`)), id };
 });
 
 beforeEach(() => resetRunIndexes());

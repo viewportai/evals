@@ -120,7 +120,9 @@ directories. Safe while other runs write: the runs index is rewritten under its 
 
 `viewport-evals migrate [globs...] [--check]` upgrades case files and fixtures written for the pre-1.0
 `@viewportai/evals` format in place (for example `calls[].name` to `tool_name`, `pass_threshold: 4` to
-`min_passes: 4`). TypeScript CLI only; the Python CLI points you to it.
+`min_passes: 4`). A case file that changes is rewritten in block style: key order is kept, comments and flow style
+are not, so review the diff. Files with nothing to migrate are left untouched. TypeScript CLI only; the Python CLI
+points you to it.
 
 ## Environment
 

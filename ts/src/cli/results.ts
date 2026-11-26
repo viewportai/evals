@@ -1,6 +1,7 @@
 /** `viewport-evals results reindex [dir]`: rebuild every index of a results directory from its run dirs. */
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 import { loadConfig } from "../config.js";
+import { showPath } from "../paths.js";
 import { reindex } from "../report/results/indexes.js";
 import { parse } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
@@ -37,7 +38,7 @@ export async function resultsCommand(args: readonly string[], io: CliIo): Promis
   if (extra.length) throw new UsageError(`unexpected argument "${extra[0]}"`);
   const target = await resultsDirOf(dir, values.config, io);
   const r = reindex(target);
-  const shown = relative(io.cwd, target) || ".";
+  const shown = showPath(target, io.cwd);
   io.stdout.write(
     `reindexed ${shown}: ${r.runs} run${r.runs === 1 ? "" : "s"}, ${r.cases} case${r.cases === 1 ? "" : "s"}\n`,
   );

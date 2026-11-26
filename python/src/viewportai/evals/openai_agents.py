@@ -22,28 +22,23 @@ captured, and a run that asserts on the trajectory reports ``evals.nothing_captu
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from agents import add_trace_processor
 from agents.items import ModelResponse
 from agents.models.interface import Model
 from agents.testing import assistant_message, function_call
-from agents.tracing import TracingProcessor, generation_span
+from agents.tracing import Span, Trace, TracingProcessor, generation_span
 from agents.usage import Usage
 from openai.types.responses import Response, ResponseCompletedEvent, ResponseUsage
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
+from viewportai.core import SinkLike
 
 from ._capture import Json, arr, emit_captured, model_call_event, obj, parse_args, usage_of
 from .openai import responses_usage
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
-    from agents.tracing import Span, Trace
-    from viewportai.core import SinkLike
-
-    from .testing import ResolvedTurn, Script
+from .testing import ResolvedTurn, Script
 
 __all__ = ["ScriptedAgentsModel", "ViewportProcessor", "auto_instrument"]
 

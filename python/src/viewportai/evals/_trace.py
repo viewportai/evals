@@ -58,6 +58,7 @@ from ._instrument import InstrumentOption, instrument
 from ._invariants.evaluate import Violation, assert_invariants, find_violations
 from ._invariants.load import ResolveResult, invariant_list, resolve_expect_invariants
 from ._messages import msg
+from ._paths import to_posix
 from ._pricing import ModelPrice, PriceTable, merge_prices, trajectory_cost
 from ._replay import ReplaySession, blocked_targets, mask_trajectory, replay_scope
 from ._run.runner import default_mode
@@ -91,7 +92,7 @@ class trace_fixture:
     """Make ``trace()`` scopes inside the block record to and replay from ``path``."""
 
     def __init__(self, path: str, id: str) -> None:
-        self.target = TraceFixtureTarget(path, id)
+        self.target = TraceFixtureTarget(to_posix(path), id)
         self._token: Token[TraceFixtureTarget | None] | None = None
 
     def __enter__(self) -> TraceFixtureTarget:
@@ -230,7 +231,8 @@ class Trace:
         if f is False:
             return None
         if isinstance(f, str):
-            return TraceFixtureTarget(f, slug(re.sub(r"\.fixture\.json$", "", os.path.basename(f)) or "trace"))
+            path = to_posix(f)
+            return TraceFixtureTarget(path, slug(re.sub(r"\.fixture\.json$", "", path.rsplit("/", 1)[-1]) or "trace"))
         return current_trace_fixture()
 
     def __enter__(self) -> Trace:

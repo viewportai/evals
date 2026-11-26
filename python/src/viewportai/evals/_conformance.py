@@ -22,6 +22,7 @@ from ._config import CaseInput, resolve_config
 from ._diff import run_diff_vector
 from ._expect.evaluate import PLUGIN_REGISTRY
 from ._expect.plugins import AssertionPlugin, Outcome
+from ._fake_secrets import expand_fakes
 from ._fixture import MemoryFixtureStore, case_hash, format_fixture, judgment_key, parse_fixture
 from ._import._conformance import run_import_vector
 from ._replay._conformance import run_replay_vector
@@ -275,7 +276,7 @@ async def _run_conformance(base: Path) -> list[dict[str, Any]]:
     for kind in ("verdicts", "runner", "worlds", "diff", "import", "replay"):
         for path in sorted(_files(base / kind, ".yaml"), key=lambda p: _rel(base, p)):
             rel = _rel(base, path)
-            file: Mapping[str, Any] = load_yaml(path.read_text(encoding="utf-8"), file=rel).value
+            file: Mapping[str, Any] = expand_fakes(load_yaml(path.read_text(encoding="utf-8"), file=rel).value)
             vectors: list[Mapping[str, Any]] = file.get("vectors") or []
             for v in vectors:
                 if kind == "diff":

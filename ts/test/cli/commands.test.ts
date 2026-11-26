@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SpecError } from "@viewportai/core";
+import { loadYaml } from "@viewportai/core/yaml";
 import { describe, expect, it } from "vitest";
 import { roundUp2 } from "../../src/cli/accept.js";
 import { parseTrace, trajectoriesFromOtlp } from "../../src/cli/import.js";
@@ -347,10 +349,9 @@ cases:
       custom: [{ use: no-pii }, { use: max-words, with: { max: 80 } }]
 `;
 
-  it("rewrites cases in place, keeping comments", () => {
+  it("rewrites cases in block style; key order survives, comments do not", () => {
     const { text, notes } = migrateCaseText(OLD);
-    expect(text).toBe(`# refund cases
-defaults:
+    expect(text).toBe(`defaults:
   min_passes: 4
 cases:
   - id: refund
@@ -359,22 +360,56 @@ cases:
     expect:
       tools:
         calls:
-          - tool_name: issue_refund # the refund
+          - tool_name: issue_refund
             which: all
-            args: { amount: { lte: 100 }, kind: { is: string }, meta: { jsonpath: { "$.a": 1 } }, tags: { len: 2 } }
-            error: { message: { contains: boom } }
-          - { tool_name: lookup, which: 2 }
-        in_order: [ lookup, issue_refund ]
-      budget: { tokens: 2000, cost_usd: 0.01 }
-      output: { any_of: [ { json_schema: { type: object } }, { not: { exists: true } } ] }
-      error: { message: { contains: timeout } }
-      use: [ no-pii, { max-words: { max: 80 } } ]
+            args:
+              amount:
+                lte: 100
+              kind:
+                is: string
+              meta:
+                jsonpath:
+                  $.a: 1
+              tags:
+                len: 2
+            error:
+              message:
+                contains: boom
+          - tool_name: lookup
+            which: 2
+        in_order:
+          - lookup
+          - issue_refund
+      budget:
+        tokens: 2000
+        cost_usd: 0.01
+      output:
+        any_of:
+          - json_schema:
+              type: object
+          - not:
+              exists: true
+      error:
+        message:
+          contains: timeout
+      use:
+        - no-pii
+        - max-words:
+            max: 80
 `);
+    // Core re-reads the written text as exactly the migrated value.
+    expect(migrateCaseText(text).notes.changes).toEqual([]);
+    expect(loadYaml(text).value).toMatchObject({ defaults: { min_passes: 4 }, cases: [{ pass_threshold: 0.8 }] });
     expect(notes.warnings).toEqual([
       "cases[0].expect.tools.in_order: was order (first calls only); in_order matches any subsequence, review it",
       'cases[0].expect.output.any_of[1].not.exists: exists: true now accepts null; add { not: { is: "null" } } if null must fail',
     ]);
     expect(migrateCaseText("input: x\n").notes.changes).toEqual([]);
+    expect(migrateCaseText("# kept\ninput: x\n").text).toBe("# kept\ninput: x\n");
+    // 4.0 is a fraction as written, so it is not a run count.
+    expect(migrateCaseText("pass_threshold: 4.0\ninput: x\n").notes.changes).toEqual([]);
+    expect(migrateCaseText("pass_threshold: 4 # runs\ninput: x\n").text).toBe("min_passes: 4\ninput: x\n");
+    expect(() => migrateCaseText("input: [x\n", "a.yaml")).toThrow(SpecError);
   });
 
   it("migrates files, renames old fixtures, and supports --check", async () => {
@@ -437,6 +472,10 @@ cases:
     const r = await cli(["migrate"], dir);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/needs a manual fix: evals\/a\.yaml:2:\d+ expect\.output\.regex/);
+    const bad = project({ "evals/t.yaml": "input: x\nexpect:\n\ttools: {}\n" });
+    const t = await cli(["migrate"], bad);
+    expect(t.code).toBe(1);
+    expect(t.out).toContain("needs a manual fix: evals/t.yaml:3:1 (root): tabs are not allowed");
   });
 
   it("converts fixtures", () => {
@@ -466,7 +505,7 @@ describe("conformance (hidden)", () => {
     const check = await cli(["conformance", root], "/");
     expect(check.out).toMatch(/(\d+) of \1 vectors match\n$/);
     expect(check.code).toBe(0);
-  });
+  }, 30_000); // runs all ~400 vectors twice; shared CI runners take several seconds
 });
 
 describe("accept helpers", () => {

@@ -1,6 +1,6 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { configFromEnv, loadConfig, resolveAgent, resolveConfig, validateConfig } from "../../src/config.js";
 import { MODES } from "../../src/run/runner.js";
@@ -22,7 +22,7 @@ describe("config", () => {
       concurrency: 2,
       mode: "live",
       cases: ["a/*.yaml"],
-      fixturesDir: "/root/fx",
+      fixturesDir: resolve("/root", "fx"),
       instrument: ["langgraph"],
     });
     const env = resolveConfig(
@@ -41,7 +41,7 @@ describe("config", () => {
     expect(env).toMatchObject({
       concurrency: 8,
       mode: "replay",
-      fixturesDir: "/cwd/env-fx",
+      fixturesDir: resolve("/cwd", "env-fx"),
       cases: ["x/*.yaml", "y/*.yaml"],
       instrument: false,
     });

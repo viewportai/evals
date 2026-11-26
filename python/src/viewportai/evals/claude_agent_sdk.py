@@ -24,19 +24,16 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
+from typing import Any, cast
 
 from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 from claude_agent_sdk import query as sdk_query
+from viewportai.core import SinkLike
 
 from ._capture import Json, Timer, emit_captured, model_call_event, obj
 from ._replay import current_session, start_replay_proxy
 from .anthropic import anthropic_usage
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
-
-    from viewportai.core import SinkLike
 
 __all__ = ["capture", "query"]
 

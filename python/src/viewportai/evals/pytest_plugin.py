@@ -20,8 +20,9 @@ import inspect
 import math
 import os
 import time
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import pytest
 
@@ -30,16 +31,12 @@ from ._case.files import find_case_files
 from ._case.load import LoadedCase, parse_case_file
 from ._config import MODES, EvalsConfig, Mode, load_config
 from ._generated import VERSION
-from ._run.runner import STATUSES, RunOptions, arun_case, default_mode, is_ci
+from ._paths import posix_relative, show_path, to_posix
+from ._run.runner import STATUSES, Report, RunOptions, Verdict, arun_case, default_mode, is_ci
 from ._trace import Trace, slug, trace, trace_fixture
 from .clock import SimulatedClock, simulated_clock
 from .reporters import RunStartInfo, combine_reporters, reporter_for, verdict_lines
 from .results import ResultsReporter, results_enabled, results_reporter
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
-
-    from ._run.runner import Report, Verdict
 
 _STATE = pytest.StashKey["_State"]()
 
@@ -147,7 +144,7 @@ class CaseFailure(Exception):
 
 class CaseFile(pytest.File):
     def collect(self) -> Iterator[pytest.Item]:
-        rel = os.path.relpath(self.path, self.config.rootpath)
+        rel = posix_relative(self.config.rootpath, self.path) or to_posix(self.path)
         for lc in parse_case_file(self.path.read_text(encoding="utf-8"), rel):
             item: CaseItem = CaseItem.from_parent(self, name=lc.case["id"], loaded=lc)  # pyright: ignore[reportUnknownMemberType]
             tags: list[str] = lc.case.get("tags") or []
@@ -196,7 +193,7 @@ class CaseItem(pytest.Item):
 def _fixture_path(item: pytest.Item) -> tuple[str, str]:
     name = slug(item.name)
     path = Path(item.path).parent / "__fixtures__" / Path(item.path).stem / f"{name}.fixture.json"
-    return str(path), name
+    return to_posix(path), name
 
 
 @pytest.hookimpl(wrapper=True)
@@ -298,7 +295,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         tw = session.config.get_terminal_writer()
         for r in accept_placeholders(st.cases, st.verdicts, prices=st.evals.prices, headroom=st.evals.accept_headroom):
             tw.line()
-            tw.line(f"{os.path.relpath(r.file, session.config.rootpath)}: accepted {', '.join(r.filled)}")
+            tw.line(f"{show_path(r.file, session.config.rootpath)}: accepted {', '.join(r.filled)}")
     if (not specs and st.results is None) or not st.verdicts:
         if st.results is not None:
             st.results.writer.interrupt()

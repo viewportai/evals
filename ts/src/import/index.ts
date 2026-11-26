@@ -14,11 +14,12 @@
  * observations, LangSmith runs, Braintrust spans. A directory is read recursively and its segments stitched.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { type JsonValue, sha256Hex, type Trajectory } from "@viewportai/core";
 import type { TrajectoryRecord } from "@viewportai/core/store";
 import { ViewportEvalsError } from "../errors.js";
 import { otlpSpans, trajectoriesFromSpans } from "../otel/index.js";
+import { posixRelative } from "../paths.js";
 import { maskJson, REDACTED } from "../replay/normalize.js";
 import { isPlainObject } from "../util.js";
 import { braintrustTraces, isBraintrust } from "./braintrust.js";
@@ -145,12 +146,14 @@ async function filesUnder(dir: string): Promise<string[]> {
  * store records from all files are stitched together per trajectory id; whole documents add their own traces.
  */
 async function readDirectory(dir: string): Promise<ImportedTrace[]> {
-  const files = (await filesUnder(dir)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // Sorted by the POSIX relative name, so the order (and the stitched traces) is the same on every OS.
+  const files = (await filesUnder(dir))
+    .map((file) => ({ file, name: posixRelative(dir, file) }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   if (!files.length) throw fail(`${dir}: no .json or .jsonl files`);
   const records: TrajectoryRecord[] = [];
   const traces: ImportedTrace[] = [];
-  for (const file of files) {
-    const name = relative(dir, file).split("\\").join("/");
+  for (const { file, name } of files) {
     const got = readText(await readFile(file, "utf8"), name);
     if (got.records) records.push(...got.records);
     if (got.traces) traces.push(...got.traces);

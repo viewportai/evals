@@ -25,7 +25,6 @@ import {
 } from "@viewportai/core";
 import { ViewportEvalsError } from "../errors.js";
 import type { Invariant } from "../invariants/types.js";
-import { stubTool } from "../replay/tools.js";
 import { didYouMean } from "../util.js";
 import { copyJson, diffState, jsonIssue, mergeSeed, type WorldChange } from "./diff.js";
 
@@ -220,15 +219,12 @@ export class WorldInstance<S extends object = Record<string, unknown>> {
     this.tools = Object.freeze(
       defs.map((def) => {
         const { input_schema, ...rest } = def.options;
-        // Stubbed: inside a `replay: { tools: recorded }` run, calls are served from the imported trace.
-        return stubTool(
-          defineTool({
-            ...rest,
-            name: def.name,
-            input_schema: input_schema as JsonSchemaObject,
-            execute: (args: unknown, context: ToolContext) => this.#call(def, args, context),
-          }) as Tool,
-        );
+        return defineTool({
+          ...rest,
+          name: def.name,
+          input_schema: input_schema as JsonSchemaObject,
+          execute: (args: unknown, context: ToolContext) => this.#call(def, args, context),
+        }) as Tool;
       }),
     );
   }

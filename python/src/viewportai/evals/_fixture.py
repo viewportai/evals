@@ -14,6 +14,7 @@ from viewportai.core import parse_json, stable_json
 
 from ._errors import FixtureError
 from ._generated import VERSION
+from ._paths import replace_with_retry, to_posix
 from ._util import is_plain_object, sha256_hex
 
 if TYPE_CHECKING:
@@ -44,12 +45,15 @@ def staleness(c: Mapping[str, Any], f: Mapping[str, Any]) -> str | None:
 
 
 def fixture_path_for(c: Mapping[str, Any], case_file: str, fixtures_dir: str | None = None) -> str:
-    """``<case dir>/__fixtures__/<id>.fixture.json``, or ``<fixtures_dir>/<id>.fixture.json``, or ``c.fixture``."""
+    """``<case dir>/__fixtures__/<id>.fixture.json``, or ``<fixtures_dir>/<id>.fixture.json``, or ``c.fixture``.
+
+    Always POSIX: the path is a store key and is printed in messages, so it reads the same on every OS (Windows file
+    APIs accept ``/``)."""
     if c.get("fixture") is not None:
-        return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(case_file)), c["fixture"]))
+        return to_posix(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(case_file)), c["fixture"])))
     if fixtures_dir is not None:
-        return os.path.join(fixtures_dir, f"{c['id']}.fixture.json")
-    return os.path.join(os.path.dirname(case_file), "__fixtures__", f"{c['id']}.fixture.json")
+        return to_posix(os.path.join(fixtures_dir, f"{c['id']}.fixture.json"))
+    return to_posix(os.path.join(os.path.dirname(case_file), "__fixtures__", f"{c['id']}.fixture.json"))
 
 
 class FixtureStore(Protocol):
@@ -99,7 +103,7 @@ class FileFixtureStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(format_fixture(fixture))
-            Path(tmp).replace(target)
+            replace_with_retry(tmp, target)
         except BaseException:
             with contextlib.suppress(OSError):
                 Path(tmp).unlink()
@@ -109,11 +113,34 @@ class FileFixtureStore:
 file_fixture_store = FileFixtureStore()
 
 
-class MemoryFixtureStore:
-    """An in-memory store for tests. ``files`` maps path to fixture; writes round-trip through stable JSON."""
+class PosixKeyDict(dict[str, Fixture]):
+    """A dict keyed by POSIX path: ``files[str(tmp_path / "a.fixture.json")]`` finds the entry on Windows too."""
 
     def __init__(self, initial: Mapping[str, Fixture] | None = None) -> None:
-        self.files: dict[str, Fixture] = dict(initial or {})
+        super().__init__({to_posix(k): v for k, v in (initial or {}).items()})
+
+    def __getitem__(self, key: str) -> Fixture:
+        return super().__getitem__(to_posix(key))
+
+    def __setitem__(self, key: str, value: Fixture) -> None:
+        super().__setitem__(to_posix(key), value)
+
+    def __delitem__(self, key: str) -> None:
+        super().__delitem__(to_posix(key))
+
+    def __contains__(self, key: object) -> bool:
+        return super().__contains__(to_posix(key) if isinstance(key, str) else key)
+
+    def get(self, key: str, default: Fixture | None = None) -> Fixture | None:  # type: ignore[override]
+        return super().get(to_posix(key), default)
+
+
+class MemoryFixtureStore:
+    """An in-memory store for tests. ``files`` is keyed by POSIX path, so ``C:\\p\\a.fixture.json`` and
+    ``C:/p/a.fixture.json`` are one entry; writes round-trip through stable JSON."""
+
+    def __init__(self, initial: Mapping[str, Fixture] | None = None) -> None:
+        self.files: PosixKeyDict = PosixKeyDict(initial)
 
     def read(self, path: str) -> Fixture | None:
         return self.files.get(path)

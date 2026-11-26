@@ -2,15 +2,19 @@
 // neither reads files at runtime (edge safe in TS, zip-safe in Python). Output is committed; CI reruns this and
 // fails on a diff. Usage: node scripts/codegen.mjs [--check]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// YAML goes through core's loader, the same one the packages use (resolved from ts/, linked to the core checkout).
+const { loadYaml } = await import(
+  pathToFileURL(createRequire(join(root, "ts", "package.json")).resolve("@viewportai/core/yaml")).href
+);
 const read = (p) => readFileSync(join(root, p), "utf8");
 const check = process.argv.includes("--check");
 
-const catalog = parse(read("spec/messages/v1.yaml"));
+const catalog = loadYaml(read("spec/messages/v1.yaml"), { file: "spec/messages/v1.yaml" }).value;
 const pricing = JSON.parse(read("spec/pricing/v1.json"));
 const schemas = Object.fromEntries(
   ["case", "fixture", "verdict", "report", "run", "index", "world", "invariants", "trajectory_diff"].map((name) => {

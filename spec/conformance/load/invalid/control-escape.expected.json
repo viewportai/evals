@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "code": "yaml_syntax",
+      "column": 25,
+      "line": 4,
+      "message": "character U+001B is not allowed in YAML here; escape it in a double-quoted string",
+      "path": ""
+    }
+  ]
+}

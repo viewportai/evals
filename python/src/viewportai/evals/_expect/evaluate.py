@@ -15,6 +15,9 @@ from functools import lru_cache
 from typing import Any, TypeVar, cast
 
 from viewportai.core import (
+    MISSING as CORE_MISSING,
+)
+from viewportai.core import (
     CompiledMatcher,
     Judge,
     JudgeRequest,
@@ -28,7 +31,6 @@ from viewportai.core import (
     parse_json,
     stable_json,
 )
-from viewportai.core._matcher import _MISSING as _CORE_MISSING  # pyright: ignore[reportPrivateUsage]
 
 from .._errors import ViewportEvalsError
 from .._invariants.evaluate import assert_invariants
@@ -190,8 +192,7 @@ async def _call_failures(m: Mapping[str, Any], c: Json, ctx: EvalContext) -> lis
 
 
 # A value that is absent (TypeScript's ``undefined``): matchers report it as missing, not as null.
-# TODO(core request 2026-11-25): import the public ``MISSING`` once core exports it.
-MISSING_VALUE: Any = _CORE_MISSING
+MISSING_VALUE: Any = CORE_MISSING
 
 
 async def _assert_call(m: Mapping[str, Any], i: int, t: Json, ctx: EvalContext) -> AssertionResult:

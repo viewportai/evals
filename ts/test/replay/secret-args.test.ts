@@ -1,11 +1,11 @@
 /**
- * Core records a writeOnly tool argument as "[redacted hmac:<12 hex>]" (core c38c768). Replay tool stubs must still
+ * Core records a writeOnly tool argument as "[redacted hmac:<12 hex>]" (core c38c768). Replayed tool results must still
  * match the live call, and trace import must keep the marker. The Python twin is test_secret_args.py.
  */
 import { deriveRedactKey, maskSecrets } from "@viewportai/core";
 import { describe, expect, it } from "vitest";
 import { redactTrajectory } from "../../src/import/index.js";
-import { matchesMasked, ToolServer } from "../../src/replay/tools.js";
+import { matchesMasked, RecordedTools } from "../../src/replay/tools.js";
 
 const SCHEMA = {
   type: "object",
@@ -23,7 +23,7 @@ describe("writeOnly arguments in recorded tool calls", () => {
   });
 
   it("a recorded marker matches the live value; every other argument must still be equal", () => {
-    const server = new ToolServer({
+    const server = new RecordedTools({
       events: [
         { type: "tool_call", tool_name: "send_email", args: recorded, result: "first" },
         { type: "tool_call", tool_name: "send_email", args: recorded, result: "second" },

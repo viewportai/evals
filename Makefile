@@ -1,7 +1,7 @@
 # One task interface (FOUNDATIONS 10.2). `make check` runs everything in order.
 PNPM := corepack pnpm
 UV := uv
-.PHONY: setup setup-ts setup-py codegen fix lint lint-ts lint-py types types-ts types-py test test-ts test-py \
+.PHONY: build-dist setup setup-ts setup-py codegen fix lint lint-ts lint-py types types-ts types-py test test-ts test-py \
         conformance build build-viewer build-ts build-py pack-check wheel-check examples docs check
 
 setup: setup-ts setup-py
@@ -31,7 +31,8 @@ types-py:
 
 test: test-ts test-py
 test-ts:
-	cd ts && $(PNPM) exec vitest run --coverage
+	# Tests import the package by name (init writes viewport.config.ts against it), so build the dist first.
+	cd ts && $(PNPM) exec tsup && $(PNPM) exec vitest run --coverage
 test-py:
 	cd python && $(UV) run pytest --cov=viewportai.evals --cov-report=term-missing:skip-covered
 
@@ -53,10 +54,15 @@ build-ts: build-viewer
 build-py: build-viewer
 	cd python && $(UV) build
 
-examples:
+# Examples (and docs snippets) import the packages by name, so they need the built TS dist and viewer bundle.
+build-dist: build-viewer
+	cd ts && $(PNPM) exec tsup
+	# Re-link workspace bins: on a fresh checkout `pnpm install` ran before dist/cli/bin.js existed.
+	$(PNPM) install --frozen-lockfile --offline
+examples: build-dist
 	node scripts/run-examples.mjs
 
-docs:
+docs: build-dist
 	node scripts/check-docs.mjs
 
 check: lint types test conformance build examples docs

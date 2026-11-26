@@ -239,7 +239,7 @@ describe("ReplaySession", () => {
     const live = provider(() => ({
       status: 200,
       headers: { "content-type": "application/json", authorization: "Bearer sk-live-should-never-be-stored" },
-      body: enc.encode(JSON.stringify({ echo: "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX", email: "a@b.c" })),
+      body: enc.encode(JSON.stringify({ echo: "sk-ant-" + "api03-ABCDEFGHIJKLMNOPQRSTUVWX", email: "a@b.c" })),
     }));
     const recorder = new ReplaySession({
       mode: "record",

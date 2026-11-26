@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { emit } from "@viewportai/core";
 import { FakeClock } from "@viewportai/core/testing";
 import { describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import {
   memoryFixtureStore,
   parseFixture,
 } from "../src/fixture.js";
+import { toPosix } from "../src/paths.js";
 import { defaultMode, isCi, requiredPasses, runAgentOnce, runCase, runCases } from "../src/run/runner.js";
 
 const modelCall = () => emit({ type: "model_call", model: "m" });
@@ -45,7 +46,10 @@ describe("file fixture store", () => {
   it("puts fixtures next to the case, in a configured directory, or where the case says", () => {
     expect(fixturePathFor({ id: "a" }, "/p/evals/a.yaml")).toBe("/p/evals/__fixtures__/a.fixture.json");
     expect(fixturePathFor({ id: "a" }, "/p/evals/a.yaml", "/p/fx")).toBe("/p/fx/a.fixture.json");
-    expect(fixturePathFor({ id: "a", fixture: "f/x.json" }, "/p/evals/a.yaml")).toBe("/p/evals/f/x.json");
+    // `fixture` resolves against the case's directory, so it carries the drive on Windows; always POSIX.
+    expect(fixturePathFor({ id: "a", fixture: "f/x.json" }, "/p/evals/a.yaml")).toBe(
+      toPosix(resolve("/p/evals/f/x.json")),
+    );
   });
 });
 

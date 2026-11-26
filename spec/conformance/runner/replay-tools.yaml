@@ -473,3 +473,79 @@ vectors:
         status: fail
         tags: []
         total: 2
+  - name: a served call records as an ordinary tool_call marked viewport.tool.served; a live miss is not marked
+    mode: auto
+    case:
+      id: v
+      input: x
+      world: { ledger: { use: conformance/ledger } }
+      replay: { tools: recorded, on_miss: live }
+      expect:
+        events:
+          - { type: tool_call, where: { args: { item: a }, attributes: { viewport.tool.served: true } }, count: 1 }
+          - { type: tool_call, where: { attributes: { viewport.tool.served: true } }, count: 1 }
+          - { type: tool_call, count: 2 }
+    fixture:
+      runs:
+        - source: imported
+          trajectory:
+            events:
+              - { type: tool_call, tool_name: append, args: { item: a }, result: { count: 41 } }
+    agent:
+      - calls:
+          - { world: ledger, tool: append, args: { item: a } }
+          - { world: ledger, tool: append, args: { item: b } }
+        events: [ { type: model_call, model: toy } ]
+        output: done
+    expected:
+      calls: 1
+      fixture:
+        case_hash: sha256:e4843d0c1a46a62b4a0785e73c1be45ac5a2933086c899845d347a2656302dda
+        id: v
+        runs:
+          - baseline:
+              - tool_call
+            error: null
+            events:
+              - tool_call
+              - world_change
+              - tool_call
+              - model_call
+            output: done
+            source: imported
+      fixture_written: true
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - actual: 1
+                expected: 1
+                message: "matching tool_call events: 1"
+                name: events[0](tool_call)
+                passed: true
+              - actual: 1
+                expected: 1
+                message: "matching tool_call events: 1"
+                name: events[1](tool_call)
+                passed: true
+              - actual: 2
+                expected: 2
+                message: "matching tool_call events: 2"
+                name: events[2](tool_call)
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - append
+                - append
+        status: pass
+        tags: []
+        total: 1

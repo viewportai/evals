@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 from viewportai.core import stable_json
 
 from .._invariants.evaluate import assert_invariants, find_violations
+from .._paths import posix_relative, to_posix
 from ._layout import RESULTS_SCHEMAS
 
 if TYPE_CHECKING:
@@ -41,8 +42,7 @@ def document_text(doc: object) -> str:
 def display_path(file: str, cwd: str | None = None) -> str:
     """A case file as the results show it: relative to ``cwd`` (case files are loaded relative to the process working
     directory, which a host may not share), ``/`` separators."""
-    rel = file if cwd is None else (os.path.relpath(os.path.abspath(file), cwd) or file)
-    return rel.replace(os.sep, "/") if os.sep != "/" else rel
+    return (posix_relative(cwd, os.path.abspath(file)) if cwd is not None else "") or to_posix(file)
 
 
 def verdict_document(v: Mapping[str, Any], cwd: str | None = None) -> Doc:

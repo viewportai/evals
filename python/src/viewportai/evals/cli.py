@@ -29,6 +29,7 @@ from ._fixture import FIXTURE_SCHEMA_URL, file_fixture_store, fixture_path_for, 
 from ._generated import SCHEMAS, VERSION
 from ._import import ImportedTrace, import_traces, parse_source, parse_traces, prompt_of, sample_traces
 from ._messages import usd
+from ._paths import replace_with_retry, show_path
 from ._pricing import PriceTable, call_cost, trajectory_cost
 from ._run.mode import resolve_mode
 from ._run.runner import RunOptions, arun_cases, default_mode, imported_of, is_ci
@@ -258,10 +259,10 @@ def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
         if results is not None:
             results.writer.interrupt()  # no-op after a normal end
     if results is not None and results.writer.ok and io.stderr.isatty():
-        io.stderr.write(f"results: {os.path.relpath(results.writer.run_dir, io.cwd)} (open with viewport-evals ui)\n")
+        io.stderr.write(f"results: {show_path(results.writer.run_dir, io.cwd)} (open with viewport-evals ui)\n")
     if ns.accept:
         for r in accept_placeholders(cases, report["verdicts"], prices=cfg.prices, headroom=cfg.accept_headroom):
-            io.stderr.write(f"{os.path.relpath(r.file, io.cwd)}: accepted {', '.join(r.filled)}\n")
+            io.stderr.write(f"{show_path(r.file, io.cwd)}: accepted {', '.join(r.filled)}\n")
     return EXIT_OK if report["ok"] else EXIT_FAILED
 
 
@@ -638,9 +639,9 @@ def _schema_command(args: Sequence[str], io: CliIo) -> int:
     cfg = _load(io, ns.config)
     out = Path(cfg.root_dir, ".viewport", "case.schema.json")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(stable_json(project_schema(cfg), indent=2) + "\n", encoding="utf-8")
+    out.write_text(stable_json(project_schema(cfg), indent=2) + "\n", encoding="utf-8", newline="\n")
     io.stdout.write(
-        f"wrote {os.path.relpath(out, io.cwd)}\nPoint case files at it with a path relative to each file, "
+        f"wrote {show_path(out, io.cwd)}\nPoint case files at it with a path relative to each file, "
         "e.g. # yaml-language-server: $schema=../.viewport/case.schema.json\n"
     )
     return EXIT_OK
@@ -716,7 +717,7 @@ def _init_command(args: Sequence[str], io: CliIo) -> int:
             io.stdout.write(f"exists   {rel} (left alone)\n")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         io.stdout.write(f"created  {rel}\n")
     io.stdout.write(INIT_NEXT)
     return EXIT_OK
@@ -815,8 +816,8 @@ def imported_case_yaml(case_id: str, trace: ImportedTrace, source: str, tags: Se
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    replace_with_retry(tmp, path)
 
 
 def _plural(n: int, word: str) -> str:
@@ -828,9 +829,7 @@ def _write_import(io: CliIo, path: str, runs: list[dict[str, Any]], append: bool
     existing = file_fixture_store.read(path) if append else None
     fixture = {**existing, "runs": [*existing["runs"], *runs]} if existing is not None else fresh
     file_fixture_store.write(path, fixture)
-    io.stdout.write(
-        f"{'appended' if existing else 'wrote'} {_plural(len(runs), 'run')} to {os.path.relpath(path, io.cwd)}\n"
-    )
+    io.stdout.write(f"{'appended' if existing else 'wrote'} {_plural(len(runs), 'run')} to {show_path(path, io.cwd)}\n")
 
 
 def _import_command(args: Sequence[str], io: CliIo) -> int:
@@ -859,10 +858,10 @@ def _import_command(args: Sequence[str], io: CliIo) -> int:
         traces = sample_traces(traces, sample)
     cfg = _load(io, ns.config)
     now = io.now().isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    label = source if parse_source(source) else os.path.relpath(Path(io.cwd, source), io.cwd)
+    label = source if parse_source(source) else show_path(os.path.join(io.cwd, source), io.cwd)
 
     def show(path: str | Path) -> str:
-        return os.path.relpath(path, io.cwd)
+        return show_path(path, io.cwd)
 
     def run_of(t: ImportedTrace) -> dict[str, Any]:
         return {"source": "imported", "trajectory": t["trajectory"]}
@@ -998,7 +997,7 @@ def _diff_command(args: Sequence[str], io: CliIo) -> int:
     d = trajectory_diff(baseline, candidate, prices=prices, source=source)
     text = stable_json(d, indent=2) + "\n"
     if ns.out:
-        Path(io.cwd, ns.out).write_text(text, encoding="utf-8")
+        Path(io.cwd, ns.out).write_text(text, encoding="utf-8", newline="\n")
     io.stdout.write(text if ns.json else format_diff(d))
     return 1 if ns.fail_on_change and not unchanged(d) else EXIT_OK
 

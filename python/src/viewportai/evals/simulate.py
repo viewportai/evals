@@ -15,12 +15,11 @@ from __future__ import annotations
 import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
+from typing import Any, TypeAlias, cast
 
 from viewportai.core import emit
 
-if TYPE_CHECKING:
-    from ._world import WorldInstance
+from ._world import WorldInstance
 
 __all__ = ["DEFAULT_MAX_TURNS", "Conversation", "UserTurn", "converse", "openevals_user", "simulated_message"]
 

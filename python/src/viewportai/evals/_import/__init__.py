@@ -172,7 +172,8 @@ def _files_under(root: Path) -> Iterable[Path]:
 
 
 def _read_directory(root: Path) -> list[ImportedTrace]:
-    files = sorted(_files_under(root), key=str)
+    # Sorted by the POSIX relative name, as TypeScript sorts them, so the order is the same on every OS.
+    files = sorted(_files_under(root), key=lambda f: f.relative_to(root).as_posix())
     if not files:
         raise _fail(f"{root}: no .json or .jsonl files")
     records: Records = []

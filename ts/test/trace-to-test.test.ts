@@ -1,6 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { trace as coreTrace, defineTool, type Trajectory, wrapTool } from "@viewportai/core";
+import {
+  trace as coreTrace,
+  defineTool,
+  SPAN_ATTRIBUTES,
+  type Trajectory,
+  withToolServer,
+  wrapTool,
+} from "@viewportai/core";
 import { describe, expect, it } from "vitest";
 import { casesDirOf } from "../src/cli/import.js";
 import { formatDiff, trajectoryDiff, unchanged } from "../src/diff/index.js";
@@ -9,7 +16,7 @@ import { outputOf, parseTimestamp, promptOf } from "../src/import/common.js";
 import type { FetchLike } from "../src/import/fetch.js";
 import { importTraces, parseTraces, redactTrajectory, sampleTraces } from "../src/import/index.js";
 import { Trace } from "../src/index.js";
-import { stubTool, stubTools, ToolServer, withToolServer } from "../src/replay/tools.js";
+import { RecordedTools } from "../src/replay/tools.js";
 import { cli, project } from "./cli/helpers.js";
 
 const SAMPLES = join(import.meta.dirname, "../../spec/conformance/import/samples");
@@ -368,7 +375,7 @@ describe("viewport-evals diff", () => {
   });
 });
 
-describe("tool stubs", () => {
+describe("recorded tool results", () => {
   const recording = {
     events: [
       { type: "tool_call", tool_name: "lookup", args: { id: 1 }, result: { served: 1 } },
@@ -382,16 +389,14 @@ describe("tool stubs", () => {
     execute: async ({ id }) => ({ real: id }),
   });
 
-  it("serves recorded calls in order, by name and canonical args, recorded in the trajectory", async () => {
-    const lookup = stubTool(real);
-    expect(stubTool(lookup)).toBe(lookup);
-    const server = new ToolServer(recording);
+  it("serves any core-recorded tool in order, by name and canonical args, marked viewport.tool.served", async () => {
+    const recorded = new RecordedTools(recording);
     const { trajectory } = await coreTrace(() =>
-      withToolServer(server, async () => [
-        await lookup.execute({ id: 1 }),
-        await lookup.execute({ id: 1 }),
-        await lookup.execute({ id: 9 }).catch((e: Error) => `${e.name}: ${e.message}`),
-        await lookup.execute({ id: 2 }).catch((e: Error) => (e as { code?: string }).code),
+      withToolServer(recorded.serve, async () => [
+        await real.execute({ id: 1 }),
+        await real.execute({ id: 1 }),
+        await real.execute({ id: 9 }).catch((e: Error & { code?: string }) => `${e.code}: ${e.message}`),
+        await real.execute({ id: 2 }).catch((e: Error & { code?: string }) => e.code),
       ]),
     );
     expect(trajectory.output).toEqual([{ served: 1 }, { served: 2 }, "NotFound: no 9", "evals.replay_tool_miss"]);
@@ -400,23 +405,24 @@ describe("tool stubs", () => {
         (e) => (e as { result?: unknown }).result ?? (e as { error?: { type: string } }).error?.type,
       ),
     ).toEqual([{ served: 1 }, { served: 2 }, "NotFound", "evals.replay_tool_miss"]);
-    expect(server.misses).toEqual([{ tool_name: "lookup", args: { id: 2 }, handled: "error" }]);
-    expect(server.unused).toBe(0);
-    expect(await lookup.execute({ id: 3 })).toEqual({ real: 3 }); // no server: runs for real
+    expect(trajectory.events.every((e) => e.attributes?.[SPAN_ATTRIBUTES.tool_served] === true)).toBe(true);
+    expect(recorded.misses).toEqual([{ tool_name: "lookup", args: { id: 2 }, handled: "error" }]);
+    expect(recorded.unused).toBe(0);
+    expect(await real.execute({ id: 3 })).toEqual({ real: 3 }); // no server: runs for real
   });
 
-  it("runs live or a world's tool on a miss, and stubs foreign tools", async () => {
-    const [foreign] = stubTools([
-      wrapTool({ name: "lookup", input_schema: { type: "object" }, execute: async () => ({ foreign: true }) }),
-    ] as const);
-    const live = new ToolServer({ events: [] }, { onMiss: "live" });
-    expect(await withToolServer(live, () => foreign.execute({ id: 5 }))).toEqual({ foreign: true });
-    const world = new ToolServer({ events: [] }, { onMiss: "world", worldTool: () => real });
-    expect(await withToolServer(world, () => foreign.execute({ id: 5 }))).toEqual({ real: 5 });
-    const self = new ToolServer({ events: [] }, { onMiss: "world", worldTool: () => foreign });
-    expect(await withToolServer(self, () => foreign.execute({ id: 5 }))).toEqual({ foreign: true });
-    const none = new ToolServer({ events: [] }, { onMiss: "world" });
-    await expect(withToolServer(none, () => foreign.execute({}))).rejects.toThrow(/no world has a tool/);
+  it("runs the tool on a live miss, or a world miss when a world has the tool", async () => {
+    const foreign = wrapTool({
+      name: "lookup",
+      input_schema: { type: "object" },
+      execute: async () => ({ foreign: true }),
+    });
+    const run = (r: RecordedTools) => withToolServer(r.serve, () => foreign.execute({ id: 5 }));
+    expect(await run(new RecordedTools({ events: [] }, { onMiss: "live" }))).toEqual({ foreign: true });
+    expect(await run(new RecordedTools({ events: [] }, { onMiss: "world", worldHas: () => true }))).toEqual({
+      foreign: true,
+    });
+    await expect(run(new RecordedTools({ events: [] }, { onMiss: "world" }))).rejects.toThrow(/no world has a tool/);
   });
 });
 

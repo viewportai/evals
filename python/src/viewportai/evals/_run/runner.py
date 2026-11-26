@@ -35,7 +35,6 @@ from viewportai.core import (
     IdGenerator,
     JudgeRequest,
     JudgeVerdict,
-    Tool,
     Trajectory,
     TrajectoryRecorder,
     ViewportError,
@@ -45,6 +44,7 @@ from viewportai.core import (
     parse_duration,
     stable_json,
     to_json_value,
+    tool_server,
     with_sink,
 )
 from viewportai.core._sink import InScope, coerce_event, current_scope  # pyright: ignore[reportPrivateUsage]
@@ -69,7 +69,7 @@ from .._matrix import classify_flake, flake_counts, model_summary
 from .._messages import msg
 from .._pricing import trajectory_cost
 from .._replay import ReplaySession, blocked_targets, mask_trajectory, masked_paths, replay_scope, warn_masked
-from .._replay.tools import ToolMiss, ToolServer, tool_server
+from .._replay.tools import RecordedTools, ToolMiss
 from .._replay.transport import outside_replay
 from .._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .._world import rebuild_state
@@ -79,6 +79,7 @@ from ..simulate import DEFAULT_MAX_TURNS, Conversation, UserTurn, next_message, 
 if TYPE_CHECKING:
     from .._case.load import LoadedCase
     from .._world import World, WorldInstance
+
 
 Status = Literal["pass", "fail", "error", "skip", "xfail", "xpass"]
 STATUSES: tuple[Status, ...] = ("pass", "fail", "error", "skip", "xfail", "xpass")
@@ -610,17 +611,9 @@ def _read_quietly(store: FixtureStore, path: str) -> Fixture | None:
         return None
 
 
-def _point_at_worlds(server: ToolServer, instances: Mapping[str, WorldInstance]) -> None:
-    """``on_miss: world``: the first world instance (by name) with a tool of that name."""
-
-    def find(name: str) -> Tool[Any] | None:
-        for key in sorted(instances):
-            for t in instances[key].tools:
-                if t.name == name:
-                    return t
-        return None
-
-    server.world_tool = find
+def _point_at_worlds(server: RecordedTools, instances: Mapping[str, WorldInstance]) -> None:
+    """``on_miss: world``: whether a world instance of this run has a tool of that name."""
+    server.world_has = lambda name: any(t.name == name for w in instances.values() for t in w.tools)
 
 
 def _miss_message(m: ToolMiss) -> str:
@@ -802,12 +795,13 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                         redact=config.replay.redact,
                     )
                     server = (
-                        ToolServer(baseline or {"events": []}, on_miss=replay_spec.get("on_miss", "error"))
+                        RecordedTools(baseline or {"events": []}, on_miss=replay_spec.get("on_miss", "error"))
                         if stubs
                         else None
                     )
                     on_worlds = functools.partial(_point_at_worlds, server) if server is not None else None
-                    with tool_server(server) if server is not None else contextlib.nullcontext():
+                    # The case asked for replay, so core's "a tool server is answering" warning is acknowledged.
+                    with tool_server(server.serve, warn=False) if server is not None else contextlib.nullcontext():
                         async with replay_scope(session):
                             t = await run_agent_once(
                                 c,

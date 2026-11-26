@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMap, isSeq, parseDocument } from "yaml";
+import { spliceExpected } from "./expected-yaml.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const specRoot = join(root, "spec", "conformance");
@@ -26,6 +26,8 @@ const { createJiti } = require("jiti");
 const jiti = createJiti(join(root, "ts", "src", "conformance.ts"), { interopDefault: false });
 const { runConformance, emitLines } = await jiti.import(join(root, "ts", "src", "conformance.ts"));
 const { stableJson } = await jiti.import("@viewportai/core");
+const { loadYaml } = await jiti.import("@viewportai/core/yaml");
+const { dumpLines } = await jiti.import(join(root, "ts", "src", "cli", "yaml-write.ts"));
 
 const outputs = await runConformance(specRoot);
 const show = (v) => stableJson(v, { indent: 2 });
@@ -44,19 +46,12 @@ if (fill) {
     if (!byFile.has(file)) byFile.set(file, new Map());
     byFile.get(file).set(name, o.output);
   }
+  // Only each filled vector's `expected` lines change; the rest of the file stays byte for byte.
   for (const [file, pending] of byFile) {
     const path = join(specRoot, file);
-    const doc = parseDocument(readFileSync(path, "utf8"));
-    const vectors = doc.get("vectors");
-    if (!isSeq(vectors)) continue;
-    for (const node of vectors.items) {
-      if (!isMap(node)) continue;
-      const out = pending.get(node.get("name"));
-      if (out === undefined) continue;
-      node.set("expected", doc.createNode(JSON.parse(stableJson(out))));
-      filled++;
-    }
-    writeFileSync(path, doc.toString({ lineWidth: 0, flowCollectionPadding: true }));
+    const out = spliceExpected(readFileSync(path, "utf8"), file, pending, { loadYaml, dumpLines, stableJson });
+    writeFileSync(path, out.text);
+    filled += out.filled;
   }
   console.log(`${refill ? "rewrote" : "filled"} ${filled} vector(s); review the diff before committing`);
   process.exit(0);

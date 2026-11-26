@@ -420,26 +420,26 @@ def served(tmp_path: Path) -> dict[str, Path]:
     d = tmp_path / "runs"
     case_dir = d / "evr_A" / "cases" / "c1"
     case_dir.mkdir(parents=True)
-    (d / "index.json").write_text('{"items":[]}\n')
-    (d / LOCK_FILE).write_text("{}")
-    (d / "evr_A" / "run.json").write_text('{"id":"evr_A"}\n')
-    (d / "evr_A" / ".run.json.1.abcd.tmp").write_text("partial")
-    (d / "evr_A" / "run.html").write_text("<script>alert(1)</script>")
-    (d / "evr_A" / "evil.json").write_text("{}")
-    (case_dir / "attempt-1.trajectory.jsonl").write_text(TRAJ)
-    (case_dir / "verdict.json").write_text('{"id":"c1"}\n')
+    (d / "index.json").write_text('{"items":[]}\n', newline="\n")
+    (d / LOCK_FILE).write_text("{}", newline="\n")
+    (d / "evr_A" / "run.json").write_text('{"id":"evr_A"}\n', newline="\n")
+    (d / "evr_A" / ".run.json.1.abcd.tmp").write_text("partial", newline="\n")
+    (d / "evr_A" / "run.html").write_text("<script>alert(1)</script>", newline="\n")
+    (d / "evr_A" / "evil.json").write_text("{}", newline="\n")
+    (case_dir / "attempt-1.trajectory.jsonl").write_text(TRAJ, newline="\n")
+    (case_dir / "verdict.json").write_text('{"id":"c1"}\n', newline="\n")
     outside = tmp_path / "secret"
     (outside / "cases" / "c1").mkdir(parents=True)
-    (outside / "run.json").write_text('{"secret":true}\n')
-    (outside / "cases" / "c1" / "verdict.json").write_text('{"secret":true}\n')
+    (outside / "run.json").write_text('{"secret":true}\n', newline="\n")
+    (outside / "cases" / "c1" / "verdict.json").write_text('{"secret":true}\n', newline="\n")
     (d / "evr_OUT").symlink_to(outside)
     (d / "evr_A" / "report.json").symlink_to(outside / "run.json")
     (d / "evr_A" / "index.json").symlink_to(case_dir / "verdict.json")
     bundle = tmp_path / "bundle"
     (bundle / "assets").mkdir(parents=True)
-    (bundle / "index.html").write_text("<!doctype html><title>viewer</title>")
-    (bundle / "assets" / "app.js").write_text("console.log(1)")
-    (bundle / ".env").write_text("SECRET=1")
+    (bundle / "index.html").write_text("<!doctype html><title>viewer</title>", newline="\n")
+    (bundle / "assets" / "app.js").write_text("console.log(1)", newline="\n")
+    (bundle / ".env").write_text("SECRET=1", newline="\n")
     (bundle / "assets" / "leak.json").symlink_to(outside / "run.json")
     return {"dir": d, "bundle": bundle, "outside": outside}
 
@@ -628,6 +628,7 @@ def test_ui_command_serves_until_stopped(served: dict[str, Path]) -> None:
         target=ui_command,
         args=([str(served["dir"]), "--port", "0", "--bundle", str(served["bundle"])], io),
         kwargs={"stop": stop},
+        daemon=True,  # a failed assertion must not leave a server keeping the session alive
     )
     t.start()
     for _ in range(200):
@@ -688,7 +689,9 @@ def test_ui_command_falls_back_to_the_placeholder_with_a_hint(
     out, err = StringIO(), StringIO()
     stop = threading.Event()
     io = CliIo(stdout=out, stderr=err, cwd=str(served["dir"]), env={})
-    t = threading.Thread(target=_cli.ui_command, args=([str(served["dir"]), "--port", "0"], io), kwargs={"stop": stop})
+    t = threading.Thread(
+        target=_cli.ui_command, args=([str(served["dir"]), "--port", "0"], io), kwargs={"stop": stop}, daemon=True
+    )
     t.start()
     for _ in range(200):
         if "127.0.0.1:" in out.getvalue():
@@ -699,3 +702,18 @@ def test_ui_command_falls_back_to_the_placeholder_with_a_hint(
     stop.set()
     t.join(5)
     assert err.getvalue() == _cli.NO_BUNDLE_HINT
+
+
+def test_server_start_skips_reverse_dns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTTPServer.server_bind calls socket.getfqdn, which can hang on slow DNS; ui must not wait on it."""
+    from viewportai.evals.results._server import ResultsServer
+
+    def boom(*_args: object) -> str:
+        raise AssertionError("getfqdn must not be called")
+
+    monkeypatch.setattr(socket, "getfqdn", boom)
+    server = ResultsServer(str(tmp_path), port=0)
+    try:
+        assert server.url.startswith("http://127.0.0.1:")
+    finally:
+        server.httpd.server_close()

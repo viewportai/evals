@@ -1,44 +1,35 @@
-"""Tool stubs for ``replay: {tools: recorded}``: tool calls are served from a recorded trajectory (an imported
-production trace) instead of running, matched by tool name plus canonical arguments, in recorded order.
+"""Recorded tool results for ``replay: {tools: recorded}``: tool calls are served from a recorded trajectory (an
+imported production trace) instead of running, matched by tool name plus canonical arguments, in recorded order.
 
 .. code-block:: python
 
-    from viewportai.evals import stub_tools
+    from viewportai.core import tool_server
+    from viewportai.evals import RecordedTools
 
-    tools = stub_tools([lookup_order, issue_refund])   # served from the trace inside a case run
+    recorded = RecordedTools(imported_trajectory)
+    with tool_server(recorded.serve):   # what the runner does for the case
+        agent.run(prompt)
 
-Serving happens in a core tool middleware, inside the tool's recording span: the call is still recorded (with the
-served result) and HITL gates around the tool still run. World tools are stubbed automatically; other tools are
-served once wrapped with ``stub_tools``. Until core has a scope-level tool server (requested in
-``_work/core-requests.md``), a tool that is not wrapped runs for real. Twin of ts/src/replay/tools.ts.
+``serve`` is a core tool server: core asks it where the tool body would run, after argument validation and inside
+every middleware and the recording span. So any core-recorded tool (``@tool``, ``wrap_tool``, world tools,
+adapter-wrapped tools) is served, HITL gates still decide first, and a served call records as an ordinary
+``tool_call`` with the span attribute ``viewport.tool.served``. Twin of ts/src/replay/tools.ts.
 """
 
 from __future__ import annotations
 
 import re
-from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-from viewportai.core import Tool, ToolCall, ToolNext, canonical_json, tool_middleware, wrap_tool
-
-from .._errors import ViewportEvalsError
+from viewportai.core import canonical_json
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import Callable, Mapping
+
 
 OnMiss = Literal["error", "world", "live"]
 """What a call the recording never made does: fail it (default), run the world's tool, or run the real tool."""
-
-
-class RecordedToolError(Exception):
-    """A recorded tool error served again. Raised as a subclass named after the recorded type, so core records the
-    same ``ErrorInfo`` (a class name is the type core reports)."""
-
-
-def _recorded_error(error_type: str, message: str) -> RecordedToolError:
-    cls: type[RecordedToolError] = type(error_type, (RecordedToolError,), {})
-    return cls(message)
 
 
 @dataclass(slots=True)
@@ -105,13 +96,15 @@ def matches_masked(recorded: object, live: object) -> bool:
 
 
 @dataclass
-class ToolServer:
+class RecordedTools:
     """Serves tool results from a recorded trajectory. Each recorded ``tool_call`` serves once; identical calls serve
-    in recorded order. ``world_tool`` resolves a tool by name for ``on_miss: world``."""
+    in recorded order. A call the recording never made follows ``on_miss``: ``error`` answers
+    ``evals.replay_tool_miss``, ``live`` runs the tool, and ``world`` runs it when a declared world has a tool of that
+    name (``world_has``; the runner points it at the run's worlds), else answers the miss."""
 
     recording: Mapping[str, Any]
     on_miss: OnMiss = "error"
-    world_tool: Callable[[str], Tool[Any] | None] = lambda _name: None
+    world_has: Callable[[str], bool] = lambda _name: False
     misses: list[ToolMiss] = field(default_factory=list[ToolMiss])
     _calls: list[_Recorded] = field(default_factory=list[_Recorded])
 
@@ -149,80 +142,18 @@ class ToolServer:
         """Recorded calls the run never made."""
         return sum(1 for c in self._calls if not c.used)
 
-    async def serve(self, tool: Tool[Any], args: object, run: Callable[[], Awaitable[object]]) -> object:
-        """Serve one call: a recorded outcome, else the miss policy. ``run`` runs the tool itself."""
-        hit = self.take(tool.name, args)
+    def serve(self, call: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The core tool server: a recorded outcome, else the miss policy (``None`` runs the tool)."""
+        name, args = str(call["tool_name"]), call.get("args")
+        hit = self.take(name, args)
         if hit is not None:
-            if hit.error is not None:
-                raise _recorded_error(str(hit.error.get("type")), str(hit.error.get("message")))
-            return hit.result
-        self.misses.append(ToolMiss(tool.name, args, self.on_miss))
-        if self.on_miss == "live":
-            return await run()
-        if self.on_miss == "world":
-            w = self.world_tool(tool.name)
-            if w is tool:
-                return await run()
-            if w is not None:
-                token = _SERVER.set(None)
-                try:
-                    return await w.execute(args)
-                finally:
-                    _SERVER.reset(token)
+            return {"error": dict(hit.error)} if hit.error is not None else {"result": hit.result}
+        self.misses.append(ToolMiss(name, args, self.on_miss))
+        if self.on_miss == "live" or (self.on_miss == "world" and self.world_has(name)):
+            return None
         why = "; no world has a tool by that name" if self.on_miss == "world" else ""
-        raise ViewportEvalsError(
-            "evals.replay_tool_miss",
-            f"{tool.name}({canonical_json({} if args is None else args)}) is not in the recording{why}. "
-            "Set replay.on_miss to world or live to run it",
+        message = (
+            f"{name}({canonical_json({} if args is None else args)}) is not in the recording{why}. "
+            "Set replay.on_miss to world or live to run it"
         )
-
-
-_SERVER: ContextVar[ToolServer | None] = ContextVar("viewportai_evals_tool_server", default=None)
-
-
-class tool_server:
-    """Serve every stubbed tool called inside the block from ``server``."""
-
-    def __init__(self, server: ToolServer) -> None:
-        self._server = server
-        self._token: Token[ToolServer | None] | None = None
-
-    def __enter__(self) -> ToolServer:
-        self._token = _SERVER.set(self._server)
-        return self._server
-
-    def __exit__(self, *exc: object) -> None:
-        if self._token is not None:
-            _SERVER.reset(self._token)
-            self._token = None
-
-
-def current_tool_server() -> ToolServer | None:
-    return _SERVER.get()
-
-
-@tool_middleware
-async def replay_tools_middleware(call: ToolCall, next: ToolNext) -> object:
-    """Serves from the scope's server; runs the tool when there is none."""
-    server = _SERVER.get()
-    if server is None:
-        return await next()
-    return await server.serve(call.tool, call.args, next)
-
-
-T = TypeVar("T", bound=Tool[Any])
-_STUBBED = "__viewportai_evals_stubbed__"
-
-
-def stub_tool(tool: T) -> T:
-    """A tool served from the recording inside a ``replay: {tools: recorded}`` run; outside one it runs as usual."""
-    if getattr(tool, _STUBBED, False):
-        return tool
-    out = wrap_tool(tool, replay_tools_middleware)
-    object.__setattr__(out, _STUBBED, True)
-    return cast("T", out)
-
-
-def stub_tools(tools: Sequence[T]) -> list[T]:
-    """``stub_tool`` for each tool."""
-    return [stub_tool(t) for t in tools]
+        return {"error": {"type": "evals.replay_tool_miss", "message": message}}

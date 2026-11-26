@@ -273,7 +273,7 @@ describe("record judges what replay will see", () => {
     const onWarning = (w: Error) => warnings.push(w.message);
     process.on("warning", onWarning);
     try {
-      const c = { id: "stripe", input: "x", expect: { output: { contains: "sk_live_51Habcdefghijklmnop" } } };
+      const c = { id: "stripe", input: "x", expect: { output: { contains: "sk_live_" + "51Habcdefghijklmnop" } } };
       const v = await runCase(
         { case: c, file: "/virtual/evals/stripe.yaml", index: 0 },
         {
@@ -281,7 +281,7 @@ describe("record judges what replay will see", () => {
           config: resolveConfig({
             agent: () => {
               emit({ type: "model_call", model: "m" });
-              return "key sk_live_51Habcdefghijklmnop";
+              return "key sk_live_" + "51Habcdefghijklmnop";
             },
           }),
           store: memoryFixtureStore(),

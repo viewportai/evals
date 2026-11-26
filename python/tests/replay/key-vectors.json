@@ -48,8 +48,8 @@
     {
       "name": "secret masking and query redaction",
       "method": "POST",
-      "url": "https://generativelanguage.googleapis.com/v1beta/models/g:generateContent?key=AIzaSyA1234567890abcdefghijklmnopqrstuv&alt=sse",
-      "body": "{\"contents\":[{\"parts\":[{\"text\":\"my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz and Bearer abc.def.ghi123\"}]}],\"task\":\"task-abcdefghijklmnopqrstu\"}",
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/g:generateContent?key={{fake:AIza|SyA1234567890abcdefghijklmnopqrstuv}}&alt=sse",
+      "body": "{\"contents\":[{\"parts\":[{\"text\":\"my key is {{fake:sk-ant-|api03-abcdefghijklmnopqrstuvwxyz}} and Bearer abc.def.ghi123\"}]}],\"task\":\"task-abcdefghijklmnopqrstu\"}",
       "ignore": [],
       "normalized": "{\"body\":{\"contents\":[{\"parts\":[{\"text\":\"my key is [REDACTED] and Bearer [REDACTED]\"}]}],\"task\":\"task-abcdefghijklmnopqrstu\"},\"host\":\"generativelanguage.googleapis.com\",\"method\":\"POST\",\"path\":\"/v1beta/models/g:generateContent?key=[REDACTED]&alt=sse\"}",
       "key": "sha256:a5571980c69c13993943c50cd3290d7c913e303ac79851ecb9a71598e54948d8"

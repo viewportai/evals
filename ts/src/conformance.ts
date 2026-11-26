@@ -23,6 +23,7 @@ import { currentSimulatedClock } from "./clock/index.js";
 import { type Agent, resolveConfig } from "./config.js";
 import { type DiffVector, runDiffVector } from "./diff/conformance.js";
 import { type AssertionPlugin, PLUGIN_REGISTRY } from "./expect/evaluate.js";
+import { expandFakes } from "./fake-secrets.js";
 import {
   caseHash,
   type Fixture,
@@ -305,7 +306,7 @@ async function runAll(root: string): Promise<VectorOutput[]> {
   for (const kind of ["verdicts", "runner", "worlds", "diff", "import", "replay"] as const) {
     for (const path of await yamlFiles(join(root, kind)).catch(() => [])) {
       const rel = relative(root, path).split("\\").join("/");
-      const file = loadYaml(await readFile(path, "utf8"), { file: rel }).value as Record<string, unknown>;
+      const file = expandFakes(loadYaml(await readFile(path, "utf8"), { file: rel }).value) as Record<string, unknown>;
       for (const v of (file.vectors as Array<
         VerdictVector & RunnerVector & WorldVector & DiffVector & ImportVector & ReplayVector
       >) ?? []) {

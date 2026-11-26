@@ -1,6 +1,6 @@
 """Core records a writeOnly tool argument as "[redacted hmac:<12 hex>]" (core c38c768).
 
-Replay tool stubs must still match the live call, and trace import must keep the marker. The TS twin is
+Replayed tool results must still match the live call, and trace import must keep the marker. The TS twin is
 ts/test/replay/secret-args.test.ts.
 """
 
@@ -11,7 +11,7 @@ from typing import Any, cast
 from viewportai.core import derive_redact_key, mask_secrets
 
 from viewportai.evals import redact_trajectory
-from viewportai.evals._replay.tools import ToolServer, matches_masked
+from viewportai.evals._replay.tools import RecordedTools, matches_masked
 
 SCHEMA = {"type": "object", "properties": {"to": {"type": "string"}, "api_key": {"type": "string", "writeOnly": True}}}
 RECORD_KEY = derive_redact_key("recorded-in-another-process-0123456789abcdef")
@@ -25,7 +25,7 @@ def test_core_masks_the_recorded_argument() -> None:
 
 
 def test_a_recorded_marker_matches_the_live_value_and_everything_else_must_be_equal() -> None:
-    server = ToolServer(
+    server = RecordedTools(
         {
             "events": [
                 {"type": "tool_call", "tool_name": "send_email", "args": RECORDED, "result": "first"},

@@ -9,6 +9,7 @@ import threading
 import webbrowser
 from typing import TYPE_CHECKING, NoReturn
 
+from .._paths import show_path
 from ._indexes import reindex
 from ._server import DEFAULT_UI_PORT, ResultsServer
 
@@ -70,8 +71,7 @@ def results_dir_of(directory: str | None, config: str | None, io: CliIo) -> str:
 
 
 def _shown(path: str, cwd: str) -> str:
-    rel = os.path.relpath(path, cwd)
-    return "." if rel == "." else rel.replace(os.sep, "/")
+    return show_path(path, cwd)
 
 
 def results_command(args: Sequence[str], io: CliIo) -> int:
@@ -139,7 +139,8 @@ def ui_command(args: Sequence[str], io: CliIo, *, stop: threading.Event | None =
     try:
         server = ResultsServer(directory, port=port, bundle=bundle)
     except OSError as err:
-        if err.errno in (48, 98, 10048):  # EADDRINUSE on macOS, Linux, Windows
+        # EADDRINUSE on macOS, Linux and Windows; WSAEACCES when another socket holds the port exclusively.
+        if err.errno in (48, 98, 10048, 10013):
             raise UsageError(f"port {port} is in use; pass --port <n> (0 picks a free one)") from err
         raise
     io.stdout.write(

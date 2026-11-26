@@ -48,17 +48,20 @@ served in recorded order. Core supports a stable key: set the same `VIEWPORT_RED
 markers for one secret stay identical across runs (fixtures diff cleanly), but replay still matches them as
 wildcards.
 
-Tools are served when they run through the stub: world tools are stubbed automatically; wrap your own tools with
-`stub_tools` / `stubTools`. Outside a replaying run, wrapped tools execute as usual. **Limitation in 0.1:** a tool
-that is not wrapped runs for real, even in a replaying case.
+Every tool that runs through core's tool recording is served: `@tool` / `defineTool`, `wrap_tool` / `wrapTool`,
+world tools, and the framework tools adapters wrap. Core asks the replay where the tool body would run, after
+argument validation and inside every middleware, so HITL gates still decide first; a served call records as an
+ordinary `tool_call` with the span attribute `viewport.tool.served`. Your tools need no changes, and outside a
+replaying run they execute as usual. In code, `RecordedTools(trajectory)` is the same replay: pass its `serve` to
+core's `tool_server` / `withToolServer`.
 
 <include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph-replay/main.py#tools</include>
 
 <include lang="ts" meta='tab="TypeScript" title="main.ts"'>../../examples/ts/langgraph-replay/main.ts#tools</include>
 
 `on_miss` decides what happens to a call the trace never made: `error` (the default) fails the call with
-`evals.replay_tool_miss`, `world` runs the same-named tool of a declared [world](worlds), and `live` runs the real
-tool.
+`evals.replay_tool_miss`, `world` runs the call when a declared [world](worlds) has a tool of that name, and
+`live` runs the real tool.
 
 <include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/langgraph-replay/main.py#yaml</include>
 

@@ -19,17 +19,13 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from viewportai.core import TRAJECTORY_SCHEMA_URL, iso_timestamp, round_ms
+from viewportai.core import TRAJECTORY_SCHEMA_URL, SinkLike, iso_timestamp, round_ms
 
 from ._capture import Json, arr, emit_captured, obj, parse_args, usage_of
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-
-    from viewportai.core import SinkLike
 
 __all__ = [
     "DEFAULT_ATTRIBUTE_MAP",

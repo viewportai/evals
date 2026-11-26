@@ -1,34 +1,34 @@
 description: >-
   Secret masks applied to everything stored in a fixture or sent to an exporter: maskSecrets / mask_secrets. Same patterns, same order, in both languages.
 vectors:
-  - { name: openai project key, op: redact, input: "key sk-proj-abcdefghijklmnopqrstuv here", expected: "key [REDACTED] here" }
-  - { name: anthropic key, op: redact, input: "sk-ant-api03-abcdefghijklmnopqrstuv", expected: "[REDACTED]" }
+  - { name: openai project key, op: redact, input: "key {{fake:sk-proj-|abcdefghijklmnopqrstuv}} here", expected: "key [REDACTED] here" }
+  - { name: anthropic key, op: redact, input: "{{fake:sk-ant-|api03-abcdefghijklmnopqrstuv}}", expected: "[REDACTED]" }
   - { name: short sk- prefix is kept, op: redact, input: "task-abcdef and sk-short", expected: task-abcdef and sk-short }
   - { name: bearer token, op: redact, input: "Authorization: Bearer abcdefgh12345678", expected: "Authorization: Bearer [REDACTED]" }
   - { name: a bearer placeholder stays readable, op: redact, input: "Bearer YOUR_API_KEY_HERE", expected: Bearer YOUR_API_KEY_HERE }
-  - { name: google api key, op: redact, input: "AIzaSyA1234567890abcdefghijklmnopqrstuv", expected: "[REDACTED]" }
-  - { name: aws access key id, op: redact, input: "id=AKIAABCDEFGHIJKLMNOP;", expected: "id=[REDACTED];" }
-  - { name: github personal token, op: redact, input: "token ghp_abcdefghijklmnopqrstuvwxyz0123456789", expected: "token [REDACTED]" }
-  - { name: github oauth token, op: redact, input: "gho_abcdefghijklmnopqrstuvwxyz0123456789AB", expected: "[REDACTED]" }
-  - { name: github fine-grained token, op: redact, input: "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz", expected: "[REDACTED]" }
+  - { name: google api key, op: redact, input: "{{fake:AIza|SyA1234567890abcdefghijklmnopqrstuv}}", expected: "[REDACTED]" }
+  - { name: aws access key id, op: redact, input: "id={{fake:AKIA|ABCDEFGHIJKLMNOP}};", expected: "id=[REDACTED];" }
+  - { name: github personal token, op: redact, input: "token {{fake:ghp_|abcdefghijklmnopqrstuvwxyz0123456789}}", expected: "token [REDACTED]" }
+  - { name: github oauth token, op: redact, input: "{{fake:gho_|abcdefghijklmnopqrstuvwxyz0123456789AB}}", expected: "[REDACTED]" }
+  - { name: github fine-grained token, op: redact, input: "{{fake:github_pat_|11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz}}", expected: "[REDACTED]" }
   - { name: github short prefix is kept, op: redact, input: "ghp_short", expected: ghp_short }
-  - { name: stripe live secret key, op: redact, input: "sk_live_51Habcdefghijklmnop", expected: "[REDACTED]" }
+  - { name: stripe live secret key, op: redact, input: "{{fake:sk_live_|51Habcdefghijklmnop}}", expected: "[REDACTED]" }
   - { name: a stripe test key stays readable, op: redact, input: "sk_test_51Habcdefghijklmnop", expected: sk_test_51Habcdefghijklmnop }
-  - { name: stripe restricted key, op: redact, input: "rk_live_51Habcdefghijklmnop", expected: "[REDACTED]" }
-  - { name: stripe webhook secret, op: redact, input: "whsec_abcdefghijklmnopqrstuvwx", expected: "[REDACTED]" }
+  - { name: stripe restricted key, op: redact, input: "{{fake:rk_live_|51Habcdefghijklmnop}}", expected: "[REDACTED]" }
+  - { name: stripe webhook secret, op: redact, input: "{{fake:whsec_|abcdefghijklmnopqrstuvwx}}", expected: "[REDACTED]" }
   - { name: a bearer angle-bracket placeholder stays readable, op: redact, input: "Bearer <your-token-here>", expected: Bearer <your-token-here> }
-  - { name: slack bot token, op: redact, input: "xoxb-1234567890-abcdefghij", expected: "[REDACTED]" }
-  - { name: slack user token, op: redact, input: "xoxp-1234567890-abcdefghij", expected: "[REDACTED]" }
+  - { name: slack bot token, op: redact, input: "{{fake:xoxb-|1234567890}}-abcdefghij", expected: "[REDACTED]" }
+  - { name: slack user token, op: redact, input: "{{fake:xoxp-|1234567890}}-abcdefghij", expected: "[REDACTED]" }
   - name: jwt
     op: redact
-    input: "session=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U;"
+    input: "session={{fake:eyJhbGciOiJIUzI1NiJ9|.eyJ}}zdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U;"
     expected: session=[REDACTED];
   - { name: url credentials, op: redact, input: "postgres://admin:hunter22@db.internal:5432/app", expected: "postgres://[REDACTED]@db.internal:5432/app" }
   - { name: url credentials in https, op: redact, input: "see https://user:p4ss@example.com/x", expected: "see https://[REDACTED]@example.com/x" }
   - { name: url without credentials is kept, op: redact, input: "https://example.com:8080/path?q=1", expected: https://example.com:8080/path?q=1 }
   - name: several in one string
     op: redact
-    input: "a sk-proj-abcdefghijklmnopqrstuv b ghp_abcdefghijklmnopqrstuvwxyz0123456789 c xoxb-1234567890-abcdefghij"
+    input: "a {{fake:sk-proj-|abcdefghijklmnopqrstuv}} b {{fake:ghp_|abcdefghijklmnopqrstuvwxyz0123456789}} c {{fake:xoxb-|1234567890}}-abcdefghij"
     expected: a [REDACTED] b [REDACTED] c [REDACTED]
-  - { name: key glued to a word is kept, op: redact, input: "mysk-proj-abcdefghijklmnopqrstuv", expected: mysk-proj-abcdefghijklmnopqrstuv }
-  - { name: non-ascii text survives, op: redact, input: "café ☕ sk-proj-abcdefghijklmnopqrstuv 日本", expected: "café ☕ [REDACTED] 日本" }
+  - { name: key glued to a word is kept, op: redact, input: "my{{fake:sk-proj-|abcdefghijklmnopqrstuv}}", expected: "my{{fake:sk-proj-|abcdefghijklmnopqrstuv}}" }
+  - { name: non-ascii text survives, op: redact, input: "café ☕ {{fake:sk-proj-|abcdefghijklmnopqrstuv}} 日本", expected: "café ☕ [REDACTED] 日本" }

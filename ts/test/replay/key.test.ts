@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { expandFakes } from "../../src/fake-secrets.js";
 import { matchKey, stableJson } from "../../src/replay/key.js";
 import {
   DEFAULT_HOSTS,
@@ -23,7 +24,9 @@ interface Vectors {
   }>;
 }
 
-const vectors = JSON.parse(readFileSync(new URL("./key-vectors.json", import.meta.url), "utf8")) as Vectors;
+const vectors = expandFakes(
+  JSON.parse(readFileSync(new URL("./key-vectors.json", import.meta.url), "utf8")),
+) as Vectors;
 
 describe("stableJson (shared cross-language vectors)", () => {
   it.each(vectors.stable_json)("$json", ({ json, stable }) => {
@@ -93,9 +96,9 @@ describe("hosts", () => {
 
 describe("redaction helpers", () => {
   it("masks key shapes but not look-alikes", () => {
-    expect(maskSecrets("k=sk-ant-api03-abcdefghijklmnopqrstuv")).toBe("k=[REDACTED]");
+    expect(maskSecrets("k=sk-ant-" + "api03-abcdefghijklmnopqrstuv")).toBe("k=[REDACTED]");
     expect(maskSecrets("Authorization: Bearer eyJhbGciOi.payload.sig")).toBe("Authorization: Bearer [REDACTED]");
-    expect(maskSecrets("AKIAABCDEFGHIJKLMNOP")).toBe("[REDACTED]");
+    expect(maskSecrets("AKIA" + "ABCDEFGHIJKLMNOP")).toBe("[REDACTED]");
     expect(maskSecrets("task-abcdefghijklmnopqrstuvwxyz")).toBe("task-abcdefghijklmnopqrstuvwxyz");
     expect(maskSecrets("sk-short")).toBe("sk-short");
   });

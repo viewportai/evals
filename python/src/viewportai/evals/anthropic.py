@@ -16,7 +16,9 @@ and ``AsyncAnthropic``; wrapping twice is harmless. Usage follows FOUNDATIONS 2.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeVar
+from typing import TypeVar
+
+from viewportai.core import SinkLike
 
 from ._capture import (
     Exchange,
@@ -32,9 +34,6 @@ from ._capture import (
     text_of,
     usage_of,
 )
-
-if TYPE_CHECKING:
-    from viewportai.core import SinkLike
 
 C = TypeVar("C")
 

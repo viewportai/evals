@@ -19,12 +19,11 @@ from viewportai.core import Tool, ToolContext
 
 from viewportai.evals import (
     CaseInput,
-    ToolServer,
+    RecordedTools,
     import_traces,
     load_cases,
     resolve_config,
     run_cases,
-    stub_tools,
     tool,
     tool_server,
     trace,
@@ -36,8 +35,8 @@ HERE = Path(__file__).parent
 
 
 # region tools
-# The real tools call production systems that tests cannot reach. ``stub_tools`` lets a ``replay: {tools: recorded}``
-# run serve them from the imported trace instead; outside such a run they execute as usual.
+# The real tools call production systems that tests cannot reach. They are ordinary core tools: a
+# ``replay: {tools: recorded}`` run serves them from the imported trace; outside one they execute as usual.
 @tool
 async def lookup_order(order_id: str) -> dict[str, Any]:
     """Look up an order: its items, total and refunds. Amounts are in cents."""
@@ -50,7 +49,7 @@ async def issue_refund(order_id: str, amount: int, reason: str) -> dict[str, Any
     raise ConnectionError("payments-api is not reachable outside production")
 
 
-TOOLS = stub_tools([lookup_order, issue_refund])
+TOOLS = [lookup_order, issue_refund]
 # endregion tools
 
 
@@ -149,10 +148,10 @@ def test_imported_case_against_the_new_version() -> None:
 def test_diff_catches_a_regression() -> None:
     [prod] = import_traces("langfuse-export.json", cwd=HERE)
     baseline = prod["trajectory"]
-    server = ToolServer(baseline)  # serve tool calls from the trace; anything else fails the call
+    recorded = RecordedTools(baseline)  # serve tool calls from the trace; anything else fails the call
     llm = regressed_version()
 
-    with trace() as t, tool_server(server):
+    with trace() as t, tool_server(recorded.serve):
         asyncio.run(ask(llm.langgraph(), "My kettle arrived cracked."))
 
     d = t.diff(baseline)
@@ -161,8 +160,8 @@ def test_diff_catches_a_regression() -> None:
         {"op": "replace", "path": "$.amount", "before": 5400, "after": 8600},
         {"op": "replace", "path": "$.reason", "before": "Kettle arrived cracked", "after": "Damaged order"},
     ]
-    # The full refund was never in production, so the stub refused it instead of reaching payments.
-    assert [m.tool_name for m in server.misses] == ["issue_refund"]
+    # The full refund was never in production, so the replay refused it instead of reaching payments.
+    assert [m.tool_name for m in recorded.misses] == ["issue_refund"]
     llm.assert_consumed()
 
 

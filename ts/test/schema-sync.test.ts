@@ -18,9 +18,10 @@ const ajv = new Ajv2020({ allErrors: true, strict: false });
 for (const s of ["matcher", "range", "invariant"]) ajv.addSchema(readJson(`../core/spec/schemas/${s}/v1.json`));
 const schemaValid = ajv.compile(readJson("spec/schemas/evals/case/v1.json"));
 
-const yamlIn = (dir: string): Array<[string, unknown]> =>
+/** `skip`: files that are not YAML core reads (raw control characters), so beyond a JSON Schema. */
+const yamlIn = (dir: string, skip: readonly string[] = []): Array<[string, unknown]> =>
   readdirSync(join(root, dir))
-    .filter((n) => n.endsWith(".yaml"))
+    .filter((n) => n.endsWith(".yaml") && !skip.includes(n))
     .map((n) => [`${dir}/${n}`, loadYaml(readFileSync(join(root, dir, n), "utf8"), { file: n }).value]);
 
 const valid: Array<[string, unknown]> = [];
@@ -36,7 +37,7 @@ valid.push(...yamlIn("spec/conformance/load/valid"));
 const base = { id: "v", input: "x" };
 const invalid: Array<[string, unknown]> = [
   // Duplicates and unreadable files are beyond a JSON Schema.
-  ...yamlIn("spec/conformance/load/invalid").filter(
+  ...yamlIn("spec/conformance/load/invalid", ["control-escape.yaml", "control-noncharacter.yaml"]).filter(
     ([f]) =>
       // Glob validity (RE2) is beyond a JSON Schema too.
       !["suite-duplicate-id.yaml", "invariants-duplicate.yaml", "invariants-file-missing.yaml", "glob.yaml"].some((x) =>

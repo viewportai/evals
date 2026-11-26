@@ -1111,8 +1111,11 @@ default invariants (the payments pack ships "one charge per idempotency key").
   work offline.
 - **Tool stubs**: `replay: { tools: recorded }` on a case serves every tool call from the imported trajectory
   (matched by tool name plus canonical args, in order; a call the trace never made is `evals.replay_tool_miss`
-  unless `on_miss: live`). Works for any tool that runs through core's tool recording (`defineTool`, `wrapTool`,
-  world tools, adapters that wrap framework tools).
+  unless `on_miss: live`, or `on_miss: world` and a declared world has that tool). Built on core's tool server
+  (`withToolServer` / `tool_server`, core 385a722): any tool that runs through core's tool recording is served
+  (`defineTool`, `wrapTool`, world tools, adapters that wrap framework tools), after validation and middleware (HITL
+  decides first), and records as a normal `tool_call` with `viewport.tool.served`. `RecordedTools` is the server in
+  code. (The 0.1 `stubTools` workaround is gone.)
 - **Behavior diff**: `viewport-evals diff <baseline> <candidate>` (fixtures, reports, or `--against imported`)
   prints and returns a `TrajectoryDiff`: tool sequence edits (LCS), argument diffs per aligned call, output diff,
   model calls / tokens / cost / latency deltas, new invariant violations. `expect.baseline` asserts on it in a
@@ -1343,3 +1346,8 @@ Follow-ups (found by the docs pass and Harrison, not yet done):
 - [x] Final gates also run the Python suite on the 3.11 floor (`cd python && uv run --python 3.11 pytest -q`).
 - [x] Re-run Harrison's POC tests (`~/projects/harrison-platform/pocs/agent`) against HEAD; do not edit their code.
 
+
+Post-v0.1 follow-ups (core landing):
+- [x] Move `replay.tools` onto core's `withToolServer` / `tool_server` when it lands (served calls carry `viewport.tool.served`); drop the `stubTools` workaround.
+- [x] Python: import `MISSING` from core's public API (b315db2) instead of the private module.
+- [x] Use core's `SEGMENT_ATTRIBUTES` for episode attributes: Evals sets none of them today (no host, pid, workflow or recovery keys); use the constants when it does. `@viewportai/core/matcher` would not cut bundle weight (Evals already loads core's main entry), so TS keeps importing from it.

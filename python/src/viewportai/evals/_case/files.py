@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from viewportai.core import SpecError, SpecIssue
 
 from .._errors import CaseLoadError
+from .._paths import posix_relative, to_posix
 from .load import LoadedCase, check_unique_ids, parse_case_file
 
 if TYPE_CHECKING:
@@ -55,14 +56,13 @@ def find_case_files(
                 and not path.name.endswith(".expected.yaml")
             ):
                 found.add(path.resolve())
-    return sorted(found)
+    # Sorted as POSIX strings, as TypeScript sorts them: WindowsPath ordering is case-insensitive and by parts.
+    return sorted(found, key=lambda p: p.as_posix())
 
 
 def _display(path: Path) -> str:
-    try:
-        return os.path.relpath(path)
-    except ValueError:  # different drive on Windows
-        return str(path)
+    """A loaded file's ``file``: relative to the working directory, POSIX (it is printed and stored in verdicts)."""
+    return posix_relative(os.getcwd(), path) or to_posix(path)
 
 
 def load_cases(

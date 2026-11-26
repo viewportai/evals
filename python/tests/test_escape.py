@@ -190,7 +190,9 @@ def _record(output: str, expect: dict[str, Any]) -> dict[str, Any]:
 def test_record_fails_when_masking_changes_an_asserted_value_and_warns() -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        v = _record("key sk_live_51Habcdefghijklmnop", {"output": {"contains": "sk_live_51Habcdefghijklmnop"}})
+        v = _record(
+            "key sk_live_" + "51Habcdefghijklmnop", {"output": {"contains": "sk_live_" + "51Habcdefghijklmnop"}}
+        )
     assert v["status"] == "fail"
     assert any("case stripe: masking changed output in the stored trajectory" in str(w.message) for w in caught)
 

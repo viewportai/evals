@@ -21,8 +21,10 @@ Pass ``ViewportCallbackHandler()`` in ``config["callbacks"]`` to capture without
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any
+from typing import Any
+from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -30,16 +32,10 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult, LLMResult
 from langchain_core.tracers.context import register_configure_hook
 from pydantic import ConfigDict
+from viewportai.core import SinkLike
 
 from ._capture import Json, Timer, arr, emit_captured, model_call_event, obj, parse_args, usage_of
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-    from uuid import UUID
-
-    from viewportai.core import SinkLike
-
-    from .testing import Script
+from .testing import Script
 
 __all__ = ["ENV_VAR", "ScriptedChatModel", "ViewportCallbackHandler", "auto_instrument", "langchain_usage"]
 

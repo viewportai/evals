@@ -56,7 +56,7 @@ beforeAll(async () => {
         res.end(LOSSY);
       } else if (req.url === "/stream") {
         res.writeHead(200, { "content-type": "text/event-stream" });
-        res.end('event: a\ndata: {"x":1.0}\n\nevent: b\ndata: sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX\n\n');
+        res.end('event: a\ndata: {"x":1.0}\n\nevent: b\ndata: sk-proj-' + "ABCDEFGHIJKLMNOPQRSTUVWX\n\n");
       } else {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
@@ -338,7 +338,7 @@ describe("finding 2: recording never changes what the caller receives", () => {
   it("streams the provider's SSE bytes untouched on the recording run", async () => {
     const { live, exchange } = await recordAndReplay("/stream");
     expect(Buffer.from(live.bytes).toString("utf8")).toBe(
-      'event: a\ndata: {"x":1.0}\n\nevent: b\ndata: sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX\n\n',
+      'event: a\ndata: {"x":1.0}\n\nevent: b\ndata: sk-proj-' + "ABCDEFGHIJKLMNOPQRSTUVWX\n\n",
     );
     expect(exchange.response.events).toEqual([
       { event: "a", data: '{"x":1.0}' },
@@ -350,17 +350,20 @@ describe("finding 2: recording never changes what the caller receives", () => {
 describe("finding 8: redaction", () => {
   it("masks the common credential shapes", () => {
     const cases: Array<[string, string]> = [
-      ["token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "token [REDACTED]"],
-      ["gho_abcdefghijklmnopqrstuvwxyz0123456789AB", "[REDACTED]"],
-      ["github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz", "[REDACTED]"],
-      ["sk_live_51Habcdefghijklmnop", "[REDACTED]"],
-      ["rk_live_51Habcdefghijklmnop", "[REDACTED]"],
-      ["whsec_abcdefghijklmnopqrstuvwx", "[REDACTED]"],
-      ["xoxb-1234567890-abcdefghij", "[REDACTED]"],
-      ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "[REDACTED]"],
+      ["token ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789", "token [REDACTED]"],
+      ["gho_" + "abcdefghijklmnopqrstuvwxyz0123456789AB", "[REDACTED]"],
+      ["github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz", "[REDACTED]"],
+      ["sk_live_" + "51Habcdefghijklmnop", "[REDACTED]"],
+      ["rk_live_" + "51Habcdefghijklmnop", "[REDACTED]"],
+      ["whsec_" + "abcdefghijklmnopqrstuvwx", "[REDACTED]"],
+      ["xoxb-" + "1234567890-abcdefghij", "[REDACTED]"],
+      [
+        "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        "[REDACTED]",
+      ],
       ["postgres://admin:hunter22@db.internal:5432/app", "postgres://[REDACTED]@db.internal:5432/app"],
-      ["sk-ant-api03-abcdefghijklmnopqrstuv", "[REDACTED]"],
-      ["sk-proj-abcdefghijklmnopqrstuv", "[REDACTED]"],
+      ["sk-ant-" + "api03-abcdefghijklmnopqrstuv", "[REDACTED]"],
+      ["sk-proj-" + "abcdefghijklmnopqrstuv", "[REDACTED]"],
     ];
     for (const [input, masked] of cases) expect(maskSecrets(input), input).toBe(masked);
     expect(maskSecrets("https://example.com/path and ghp_short")).toBe("https://example.com/path and ghp_short");
@@ -375,9 +378,13 @@ describe("finding 8: redaction", () => {
         mode: "record",
         config: resolveConfig({
           agent: () => {
-            emit({ type: "tool_call", tool_name: "gh", args: { auth: "ghp_abcdefghijklmnopqrstuvwxyz0123456789" } });
+            emit({
+              type: "tool_call",
+              tool_name: "gh",
+              args: { auth: "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789" },
+            });
             emit({ type: "model_call", model: "m" });
-            return "your token is xoxb-1234567890-abcdefghij and internal-id-42";
+            return "your token is xoxb-" + "1234567890-abcdefghij and internal-id-42";
           },
           replay: {
             redactTrajectory: (t) => ({ ...t, output: String(t.output).replace("internal-id-42", "[ID]") }),
@@ -394,9 +401,9 @@ describe("finding 8: redaction", () => {
   });
 
   it("maskTrajectory does not mutate its input", () => {
-    const t = { events: [], output: "sk-proj-abcdefghijklmnopqrstuv" };
+    const t = { events: [], output: "sk-proj-" + "abcdefghijklmnopqrstuv" };
     expect(maskTrajectory(t).output).toBe("[REDACTED]");
-    expect(t.output).toBe("sk-proj-abcdefghijklmnopqrstuv");
+    expect(t.output).toBe("sk-proj-" + "abcdefghijklmnopqrstuv");
   });
 });
 
@@ -407,7 +414,7 @@ describe("finding 8: exporters send masked payloads", () => {
     const { reporterFor } = await import("../../src/report/index.js");
     const spec = join(import.meta.dirname, "..", "..", "..", "spec", "exporters");
     const report = JSON.parse(readFileSync(join(spec, "report.json"), "utf8"));
-    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const secret = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789";
     report.verdicts[0].runs[0].trajectory.input = `use ${secret}`;
     report.verdicts[0].runs[0].trajectory.output = "db at postgres://admin:hunter22@db.internal/app";
     const env = JSON.parse(readFileSync(join(spec, "langfuse.golden.json"), "utf8")).env as Record<string, string>;

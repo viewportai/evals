@@ -5,20 +5,20 @@ import "@viewportai/evals/vitest"; // types for the matchers that vitest.config.
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { tool as langchainTool } from "@langchain/core/tools";
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
-import { defineTool, importTraces, stubTools, type Tool, ToolServer, trace, withToolServer } from "@viewportai/evals";
+import { defineTool, importTraces, RecordedTools, type Tool, trace, withToolServer } from "@viewportai/evals";
 import { viewportCallbacks } from "@viewportai/evals/langgraph";
 import { reply, script, toolCall } from "@viewportai/evals/testing";
 import { describeCases } from "@viewportai/evals/vitest/cases";
 import { expect, test } from "vitest";
 
 // #region tools
-// The real tools call production systems that tests cannot reach. `stubTools` lets a `replay: { tools: recorded }`
-// run serve them from the imported trace instead; outside such a run they execute as usual.
+// The real tools call production systems that tests cannot reach. They are ordinary core tools: a
+// `replay: { tools: recorded }` run serves them from the imported trace; outside one they execute as usual.
 const unreachable = (system: string) => {
   throw new Error(`${system} is not reachable outside production`);
 };
 
-export const tools = stubTools([
+export const tools = [
   defineTool({
     name: "lookup_order",
     description: "Look up an order: its items, total and refunds. Amounts are in cents.",
@@ -35,11 +35,11 @@ export const tools = stubTools([
     },
     execute: async () => unreachable("payments-api"),
   }),
-] as const);
+] as const;
 // #endregion tools
 
 // #region agent
-/** A core Tool as a LangChain tool, so LangGraph's ToolNode runs it through core's recording (and the stubs). */
+/** A core Tool as a LangChain tool, so LangGraph's ToolNode runs it through core's recording (and the replay). */
 const forLangGraph = (t: Tool) =>
   langchainTool(
     async (args: Record<string, unknown>, config?: { toolCall?: { id?: string } }) =>
@@ -101,11 +101,11 @@ describeCases("evals/*.yaml", {
 test("t.diff(baseline) catches a regression against production", async () => {
   const [prod] = await importTraces("langfuse-export.json", { cwd: import.meta.dirname });
   const baseline = prod?.trajectory ?? { events: [] };
-  const server = new ToolServer(baseline); // serve tool calls from the trace; anything else fails the call
+  const recorded = new RecordedTools(baseline); // serve tool calls from the trace; anything else fails the call
   const model = regressedVersion();
 
   const t = await trace(() =>
-    withToolServer(server, () => supportAgent(model.langgraph())("My kettle arrived cracked.")),
+    withToolServer(recorded.serve, () => supportAgent(model.langgraph())("My kettle arrived cracked.")),
   );
 
   const d = t.diff(baseline);
@@ -117,8 +117,8 @@ test("t.diff(baseline) catches a regression against production", async () => {
     { op: "replace", path: "$.amount", before: 5400, after: 8600 },
     { op: "replace", path: "$.reason", before: "Kettle arrived cracked", after: "Damaged order" },
   ]);
-  // The full refund was never in production, so the stub refused it instead of reaching payments.
-  expect(server.misses.map((m) => m.tool_name)).toEqual(["issue_refund"]);
+  // The full refund was never in production, so the replay refused it instead of reaching payments.
+  expect(recorded.misses.map((m) => m.tool_name)).toEqual(["issue_refund"]);
   model.assertConsumed();
 });
 // #endregion diff

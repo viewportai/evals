@@ -24,8 +24,10 @@ class Outcome:
         return self.passed
 
 
-PluginOutcome: TypeAlias = "bool | Outcome"
-AssertionPlugin: TypeAlias = Callable[..., "PluginOutcome | Awaitable[PluginOutcome]"]
+# Real objects, not strings: a string inside the alias would be evaluated in the module of whoever annotates with it
+# (pydantic-evals introspects ViewportExpect's fields), where the name does not exist.
+PluginOutcome: TypeAlias = bool | Outcome
+AssertionPlugin: TypeAlias = Callable[..., PluginOutcome | Awaitable[PluginOutcome]]
 """``(trajectory, options) -> bool | Outcome`` (sync or async). ``trajectory`` is a core ``Trajectory``."""
 
 F = TypeVar("F", bound=Callable[..., Any])

@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from fake_upstream import FakeUpstream
+from viewportai.evals._fake_secrets import expand_fakes
 from viewportai.evals._replay import (
     DEFAULT_IGNORE,
     ReplayMissError,
@@ -21,7 +22,7 @@ from viewportai.evals._replay import (
 from viewportai.evals._replay.normalize import mask_secrets, normalize_request
 from viewportai.evals._replay.sse import format_sse_event, parse_sse
 
-VECTORS = json.loads((Path(__file__).parent / "replay" / "key-vectors.json").read_text())
+VECTORS = expand_fakes(json.loads((Path(__file__).parent / "replay" / "key-vectors.json").read_text()))
 
 
 def test_stable_json_vectors() -> None:

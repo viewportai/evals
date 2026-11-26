@@ -49,7 +49,7 @@ AUDIO = bytes([0xFF, 0xFB, 0x90, 0x64, 0x00, 0x0F, 0xF0, 0x00, 0xC3, 0x28, 0x80,
 """Bytes that are not UTF-8: decoding them as text would turn them into U+FFFD."""
 LOSSY = b'{"id": 12345678901234567890, "temperature": 1.0, "auth": "Bearer abcdefgh12345678"}'
 """JSON a parse-and-print round trip would change: a big integer, ``1.0``, and a bearer token."""
-STREAM = b'event: a\ndata: {"x":1.0}\n\nevent: b\ndata: sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX\n\n'
+STREAM = b'event: a\ndata: {"x":1.0}\n\nevent: b\ndata: sk-proj-' + b"ABCDEFGHIJKLMNOPQRSTUVWX\n\n"
 CHAT = json.dumps(
     {
         "id": "chatcmpl-1",
@@ -150,7 +150,7 @@ def test_blocks_boto3_even_on_a_provider_host(srv: Server) -> None:
         "bedrock-runtime",
         region_name="us-east-1",
         endpoint_url=f"http://127.0.0.1:{srv.port}",
-        aws_access_key_id="AKIAEXAMPLEEXAMPLE00",
+        aws_access_key_id="AKIA" + "EXAMPLEEXAMPLE00",
         aws_secret_access_key="secret",
         config=Config(retries={"max_attempts": 1}),
     )
@@ -174,6 +174,31 @@ def test_blocks_asyncio_connections_the_path_aiohttp_takes(srv: Server) -> None:
         asyncio.run(go())
     assert srv.hits == 0
     assert [b.transport for b in s.blocked] == ["socket"]
+
+
+def test_guards_the_windows_proactor_which_connects_without_socket_connect(srv: Server) -> None:
+    """asyncio on Windows connects through ``IocpProactor.connect`` (``ConnectEx``). The guard wraps it there; a
+    stand-in proactor class exercises the same wrapper on every OS."""
+    from viewportai.evals._replay import transport
+
+    class Proactor:
+        def connect(self, conn: socket.socket, address: Any) -> str:
+            return "connected"
+
+    original = transport._patch_proactor(Proactor)  # pyright: ignore[reportPrivateUsage]
+    s = strict()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        with replay_scope(s), pytest.raises(ReplayBlockedError):
+            Proactor().connect(sock, ("localhost", srv.port))
+        assert [b.transport for b in s.blocked] == ["socket"]
+        with replay_scope(strict(allow_hosts=["localhost"])):
+            assert Proactor().connect(sock, ("localhost", srv.port)) == "connected"
+        assert Proactor().connect(sock, ("localhost", srv.port)) == "connected"  # outside strict replay
+    finally:
+        sock.close()
+        Proactor.connect = original  # type: ignore[method-assign]
+    assert srv.hits == 0
 
 
 def test_blocks_loopback_unless_allow_hosts_lists_it(srv: Server) -> None:
@@ -384,20 +409,20 @@ def test_cli_under_ci_runs_replay_and_warns_when_the_config_says_auto(tmp_path: 
 @pytest.mark.parametrize(
     ("raw", "masked"),
     [
-        ("token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "token [REDACTED]"),
-        ("gho_abcdefghijklmnopqrstuvwxyz0123456789AB", "[REDACTED]"),
-        ("github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz", "[REDACTED]"),
-        ("sk_live_51Habcdefghijklmnop", "[REDACTED]"),
-        ("rk_live_51Habcdefghijklmnop", "[REDACTED]"),
-        ("whsec_abcdefghijklmnopqrstuvwx", "[REDACTED]"),
-        ("xoxb-1234567890-abcdefghij", "[REDACTED]"),
+        ("token ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789", "token [REDACTED]"),
+        ("gho_" + "abcdefghijklmnopqrstuvwxyz0123456789AB", "[REDACTED]"),
+        ("github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz", "[REDACTED]"),
+        ("sk_live_" + "51Habcdefghijklmnop", "[REDACTED]"),
+        ("rk_live_" + "51Habcdefghijklmnop", "[REDACTED]"),
+        ("whsec_" + "abcdefghijklmnopqrstuvwx", "[REDACTED]"),
+        ("xoxb-" + "1234567890-abcdefghij", "[REDACTED]"),
         (
-            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
             "[REDACTED]",
         ),
         ("postgres://admin:hunter22@db.internal:5432/app", "postgres://[REDACTED]@db.internal:5432/app"),
-        ("sk-ant-api03-abcdefghijklmnopqrstuv", "[REDACTED]"),
-        ("sk-proj-abcdefghijklmnopqrstuv", "[REDACTED]"),
+        ("sk-ant-" + "api03-abcdefghijklmnopqrstuv", "[REDACTED]"),
+        ("sk-proj-" + "abcdefghijklmnopqrstuv", "[REDACTED]"),
         ("https://example.com/path and ghp_short", "https://example.com/path and ghp_short"),
     ],
 )
@@ -410,9 +435,11 @@ def test_the_fixture_trajectory_is_masked_then_redact_trajectory_runs() -> None:
     c: dict[str, Any] = {"id": "secret", "input": "x", "expect": {"output": {"contains": "token"}}}
 
     def agent(_: Any) -> str:
-        emit({"type": "tool_call", "tool_name": "gh", "args": {"auth": "ghp_abcdefghijklmnopqrstuvwxyz0123456789"}})
+        emit(
+            {"type": "tool_call", "tool_name": "gh", "args": {"auth": "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"}}
+        )
         emit({"type": "model_call", "model": "m"})
-        return "your token is xoxb-1234567890-abcdefghij and internal-id-42"
+        return "your token is xoxb-" + "1234567890-abcdefghij and internal-id-42"
 
     def scrub(t: dict[str, Any]) -> dict[str, Any]:
         return {**t, "output": str(t["output"]).replace("internal-id-42", "[ID]")}
@@ -426,9 +453,9 @@ def test_the_fixture_trajectory_is_masked_then_redact_trajectory_runs() -> None:
 
 
 def test_mask_trajectory_does_not_mutate_its_input() -> None:
-    t: dict[str, Any] = {"events": [], "output": "sk-proj-abcdefghijklmnopqrstuv"}
+    t: dict[str, Any] = {"events": [], "output": "sk-proj-" + "abcdefghijklmnopqrstuv"}
     assert mask_trajectory(t)["output"] == "[REDACTED]"
-    assert t["output"] == "sk-proj-abcdefghijklmnopqrstuv"
+    assert t["output"] == "sk-proj-" + "abcdefghijklmnopqrstuv"
 
 
 def test_exporters_send_masked_payloads() -> None:
@@ -436,7 +463,7 @@ def test_exporters_send_masked_payloads() -> None:
 
     spec = Path(__file__).parent.parent.parent / "spec" / "exporters"
     report = json.loads((spec / "report.json").read_text())
-    secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    secret = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
     report["verdicts"][0]["runs"][0]["trajectory"]["input"] = f"use {secret}"
     report["verdicts"][0]["runs"][0]["trajectory"]["output"] = "db at postgres://admin:hunter22@db.internal/app"
     env = json.loads((spec / "langfuse.golden.json").read_text())["env"]

@@ -1,29 +1,21 @@
 /**
- * Tool stubs for `replay: { tools: recorded }`: tool calls are served from a recorded trajectory (an imported
- * production trace) instead of running, matched by tool name plus canonical arguments, in recorded order.
+ * Recorded tool results for `replay: { tools: recorded }`: tool calls are served from a recorded trajectory (an
+ * imported production trace) instead of running, matched by tool name plus canonical arguments, in recorded order.
  *
  * ```ts
- * import { stubTools } from "@viewportai/evals";
+ * import { withToolServer } from "@viewportai/core";
+ * import { RecordedTools } from "@viewportai/evals";
  *
- * const tools = stubTools([lookupOrder, issueRefund]);   // served from the trace inside a case run
+ * const recorded = new RecordedTools(importedTrajectory);
+ * await withToolServer(recorded.serve, () => agent.run(prompt));   // what the runner does for the case
  * ```
  *
- * Serving happens in a core ToolMiddleware, inside the tool's recording span: the call is still recorded (with the
- * served result), and HITL gates wrapped around the tool still run. World tools are stubbed automatically; other
- * tools are served once wrapped with `stubTools`. Until core has a scope-level tool server (requested in
- * `_work/core-requests.md`), a tool that is not wrapped runs for real. Python's `_replay/tools.py` is the twin.
+ * `serve` is a core tool server: core asks it where the tool body would run, after argument validation and inside
+ * every middleware and the recording span. So any core-recorded tool (`defineTool`, `wrapTool`, world tools,
+ * adapter-wrapped tools) is served, HITL gates still decide first, and a served call records as an ordinary
+ * `tool_call` with the span attribute `viewport.tool.served`. Python's `_replay/tools.py` is the twin.
  */
-import { AsyncLocalStorage } from "node:async_hooks";
-import {
-  canonicalJson,
-  type ErrorInfo,
-  type Tool,
-  type ToolCallEvent,
-  type Trajectory,
-  toolMiddleware,
-  wrapTool,
-} from "@viewportai/core";
-import { ViewportEvalsError } from "../errors.js";
+import { canonicalJson, type ErrorInfo, type ToolCallEvent, type ToolServed, type Trajectory } from "@viewportai/core";
 
 /** What a call the recording never made does: fail it (default), run the world's tool, or run the real tool. */
 export type OnMiss = "error" | "world" | "live";
@@ -85,30 +77,25 @@ export function matchesMasked(recorded: unknown, live: unknown): boolean {
   return canonicalJson(recorded ?? null) === canonicalJson(live ?? null);
 }
 
-/** An error rebuilt from a recorded `ErrorInfo`: its `name` is the recorded type, so the call records the same. */
-function recordedError(e: ErrorInfo): Error {
-  const err = new Error(e.message);
-  err.name = e.type;
-  return err;
-}
-
 /**
  * Serves tool results from a recorded trajectory. Each recorded `tool_call` serves once; identical calls serve in
- * recorded order. `worldTool` resolves a tool by name for `on_miss: world` (the runner passes the run's worlds).
+ * recorded order. A call the recording never made follows `onMiss`: `error` answers `evals.replay_tool_miss`, `live`
+ * runs the tool, and `world` runs it when a declared world has a tool of that name (`worldHas`; the runner points it
+ * at the run's worlds), else answers the miss.
  */
-export class ToolServer {
+export class RecordedTools {
   readonly onMiss: OnMiss;
   readonly misses: ToolMiss[] = [];
-  /** Resolves a tool by name for `on_miss: world`; the runner points it at the run's world instances. */
-  worldTool: (name: string) => Tool | undefined;
+  /** Whether a declared world has a tool by this name, for `on_miss: world`. */
+  worldHas: (name: string) => boolean;
   readonly #calls: Recorded[];
 
   constructor(
     recording: Pick<Trajectory, "events">,
-    options: { onMiss?: OnMiss; worldTool?: (name: string) => Tool | undefined } = {},
+    options: { onMiss?: OnMiss; worldHas?: (name: string) => boolean } = {},
   ) {
     this.onMiss = options.onMiss ?? "error";
-    this.worldTool = options.worldTool ?? (() => undefined);
+    this.worldHas = options.worldHas ?? (() => false);
     this.#calls = recording.events
       .filter((e): e is ToolCallEvent => e.type === "tool_call")
       .map((e) => ({
@@ -122,7 +109,7 @@ export class ToolServer {
   }
 
   /** The next unused recorded call with this name and arguments, or undefined. */
-  take(name: string, args: unknown): { result?: unknown; error?: ErrorInfo } | undefined {
+  take(name: string, args: unknown): ToolServed | undefined {
     const key = keyOf(name, args);
     const hit = this.#calls.find(
       (c) => !c.used && (c.key === key || (c.masked && c.name === name && matchesMasked(c.args, args ?? {}))),
@@ -137,56 +124,18 @@ export class ToolServer {
     return this.#calls.filter((c) => !c.used).length;
   }
 
-  /** Serve one call: a recorded outcome, else the miss policy. `next` runs the tool itself. */
-  async serve(tool: Tool, args: unknown, next: () => Promise<unknown>): Promise<unknown> {
-    const hit = this.take(tool.name, args);
-    if (hit) {
-      if (hit.error) throw recordedError(hit.error);
-      return hit.result;
-    }
-    this.misses.push({ tool_name: tool.name, args, handled: this.onMiss });
-    if (this.onMiss === "live") return next();
-    if (this.onMiss === "world") {
-      const w = this.worldTool(tool.name);
-      if (w === tool) return next();
-      if (w) return scope.exit(() => w.execute(args as never));
-    }
-    throw missError(tool.name, args, this.onMiss);
-  }
+  /** The core tool server: a recorded outcome, else the miss policy (`undefined` runs the tool). */
+  readonly serve = ({ tool_name, args }: { tool_name: string; args: unknown }): ToolServed | undefined => {
+    const hit = this.take(tool_name, args);
+    if (hit) return hit;
+    this.misses.push({ tool_name, args, handled: this.onMiss });
+    if (this.onMiss === "live" || (this.onMiss === "world" && this.worldHas(tool_name))) return undefined;
+    const why = this.onMiss === "world" ? "; no world has a tool by that name" : "";
+    return {
+      error: {
+        type: "evals.replay_tool_miss",
+        message: `${tool_name}(${canonicalJson(args ?? {})}) is not in the recording${why}. Set replay.on_miss to world or live to run it`,
+      },
+    };
+  };
 }
-
-function missError(name: string, args: unknown, onMiss: OnMiss): ViewportEvalsError {
-  const why = onMiss === "world" ? "; no world has a tool by that name" : "";
-  return new ViewportEvalsError(
-    "evals.replay_tool_miss",
-    `${name}(${canonicalJson(args ?? {})}) is not in the recording${why}. Set replay.on_miss to world or live to run it`,
-  );
-}
-
-const scope = new AsyncLocalStorage<ToolServer>();
-
-/** Run `fn` with `server` serving every stubbed tool called inside it. */
-export const withToolServer = <T>(server: ToolServer, fn: () => T): T => scope.run(server, fn);
-
-/** The server in scope, if any. */
-export const currentToolServer = (): ToolServer | undefined => scope.getStore();
-
-/** The middleware: serves from the scope's server, runs the tool when there is none. */
-export const replayToolsMiddleware = toolMiddleware(async (call, next) => {
-  const server = scope.getStore();
-  return server ? server.serve(call.tool, call.args, () => next()) : next();
-});
-
-const STUBBED = Symbol.for("viewportai.evals.stubbed");
-
-/** A tool served from the recording inside a `replay: { tools: recorded }` run; outside one it runs as usual. */
-export function stubTool<A, R>(tool: Tool<A, R>): Tool<A, R> {
-  if ((tool as { [STUBBED]?: boolean })[STUBBED]) return tool;
-  const out = wrapTool(tool, replayToolsMiddleware);
-  Object.defineProperty(out, STUBBED, { value: true, enumerable: true });
-  return out;
-}
-
-/** `stubTool` for each tool. */
-export const stubTools = <T extends readonly Tool[]>(tools: T): { [K in keyof T]: T[K] } =>
-  tools.map((t) => stubTool(t)) as unknown as { [K in keyof T]: T[K] };

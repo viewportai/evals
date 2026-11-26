@@ -41,5 +41,5 @@ try {
   if (!/viewport-evals/.test(help) || !/\brun\b/.test(help)) throw new Error(`unexpected --help output:\n${help}`);
   console.log("pack-check: the tarball ships viewer/index.html; npx @viewportai/evals --help resolves the bin");
 } finally {
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // Windows releases dirs late
 }

@@ -78,7 +78,7 @@ export async function startFakeUpstream(): Promise<FakeUpstream> {
         res.end(JSON.stringify({ attempt: flaky }));
       } else if (path === "/v1/secret") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ leaked: "use sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX please" }));
+        res.end(JSON.stringify({ leaked: "use sk-proj-" + "ABCDEFGHIJKLMNOPQRSTUVWX please" }));
       } else {
         res.writeHead(404, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: "not found" }));

@@ -15,7 +15,8 @@
 import { open, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { extname, join, sep } from "node:path";
+import { extname, join } from "node:path";
+import { isWithin, samePath } from "../../paths.js";
 import { readRunsIndex } from "./indexes.js";
 import { isResultsPath, resultsContentType } from "./layout.js";
 
@@ -75,7 +76,7 @@ export async function containedFile(root: string, rel: string): Promise<string |
   try {
     const realRoot = await realpath(root);
     const real = await realpath(join(realRoot, ...rel.split("/")));
-    if (!real.startsWith(realRoot + sep)) return undefined;
+    if (samePath(realRoot, real) || !isWithin(realRoot, real)) return undefined;
     return (await stat(real)).isFile() ? real : undefined;
   } catch {
     return undefined;

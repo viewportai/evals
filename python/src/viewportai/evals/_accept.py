@@ -1,19 +1,19 @@
 """``--accept``: fill ``~`` placeholders in ``expect`` from what a run actually did, then let the diff be the review.
 Fills ``<group>.exactly``, ``model_calls`` and ``budget.*`` rounded up with headroom. Never touches a written value.
-Comments and formatting survive (ruamel round-trip). Same rules as ts/src/cli/accept.ts."""
+Every other byte survives: core's loader locates each ``~``, the value is spliced in as flow YAML, and the result is
+re-parsed and checked. Same rules and bytes as ts/src/cli/accept.ts."""
 
-# ruamel.yaml's round-trip nodes are untyped; this module is the boundary.
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 from __future__ import annotations
 
-import io
+import copy
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
-from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from viewportai.core import PathSegment, deep_equal
+from viewportai.core.yaml import load_yaml
 
 from ._pricing import PriceTable, trajectory_cost
 from ._trajectory import (
@@ -26,6 +26,7 @@ from ._trajectory import (
     token_totals,
     tool_names,
 )
+from ._yaml_write import flow_value
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -78,11 +79,81 @@ def placeholder_values(t: Mapping[str, Any], *, prices: PriceTable, headroom: fl
     return out
 
 
-def _yaml() -> YAML:
-    y = YAML()
-    y.preserve_quotes = True
-    y.width = 4096
-    return y
+_NULL_TOKEN: Final = re.compile(r"(?:~|null|Null|NULL)(?=[ \r\n,\]}]|$)")
+"""A null placeholder as written: ``~``, ``null`` (any case core reads as null), then the end of the scalar."""
+_EMPTY: Final = re.compile(r" *(?:#|\r?\n|$)")
+"""An empty value (``key:`` with nothing after it but spaces or a comment)."""
+
+
+def fill_placeholders(
+    text: str, fills: Sequence[tuple[Sequence[PathSegment], object]], *, file: str | None = None
+) -> tuple[str, list[int]]:
+    """Write each fill's value in place of the null placeholder at its path, editing only those bytes.
+
+    A path whose value is not null, not written as ``~``, ``null`` or nothing (an alias, a tag, an anchor), or
+    missing is left alone. Returns the new text and the indexes of the fills applied. The result is re-parsed with
+    core and must equal the original value with exactly those fills set. Same bytes as ``fillPlaceholders`` in TS.
+    """
+    doc = load_yaml(text, file=file)
+    # Core reports positions in the text after dropping one leading BOM and reading CRLF as LF: map them back.
+    starts = [1 if text.startswith("\ufeff") else 0]
+    starts.extend(i + 1 for i in range(starts[0], len(text)) if text[i] == "\n")
+    edits: list[tuple[int, int, str, int]] = []
+    for index, (path, value) in enumerate(fills):
+        if not _holds_null(doc.value, path):
+            continue
+        pos = doc.locate(path)
+        if pos is None:
+            continue
+        at = starts[pos.line - 1] + pos.column - 1
+        token = _NULL_TOKEN.match(text, at, min(at + 5, len(text)))
+        if token and _preceded_by_indicator(text, at):
+            edits.append((at, len(token.group()), flow_value(value), index))
+        elif at > 0 and text[at - 1] in ":-" and _EMPTY.match(text, at):
+            edits.append((at, 0, f" {flow_value(value)}", index))
+    # From the end backwards, so earlier offsets stay valid.
+    edits.sort(key=lambda e: -e[0])
+    out = text
+    for at, length, insert, _ in edits:
+        out = out[:at] + insert + out[at + length :]
+    filled = sorted(e[3] for e in edits)
+    expected = copy.deepcopy(doc.value)
+    for i in filled:
+        _set_in(expected, fills[i][0], fills[i][1])
+    again = load_yaml(out, file=file)
+    if not deep_equal(again.value, expected):
+        raise RuntimeError(
+            f"accept: filling {file or 'the document'} changed more than its placeholders; nothing was written"
+        )
+    return out, filled
+
+
+def _holds_null(root: object, path: Sequence[PathSegment]) -> bool:
+    node: Any = root
+    for seg in path:
+        if isinstance(node, list):
+            if not isinstance(seg, int) or not 0 <= seg < len(node):  # pyright: ignore[reportUnknownArgumentType]
+                return False
+        elif not isinstance(node, dict) or seg not in node:
+            return False
+        node = node[seg]  # pyright: ignore[reportUnknownVariableType, reportCallIssue, reportArgumentType]
+    return node is None
+
+
+def _set_in(root: Any, path: Sequence[PathSegment], value: object) -> None:
+    node = root
+    for seg in path[:-1]:
+        node = node[seg]
+    node[path[-1]] = copy.deepcopy(value)
+
+
+def _preceded_by_indicator(text: str, at: int) -> bool:
+    """The placeholder follows ``key:``, ``-``, ``,``, ``[`` or ``{`` (across spaces and line breaks), so no tag or
+    anchor is on it."""
+    i = at - 1
+    while i >= 0 and text[i] in " \n\r":
+        i -= 1
+    return i >= 0 and text[i] in ":-,[{"
 
 
 def accept_placeholders(
@@ -100,32 +171,21 @@ def accept_placeholders(
         by_file.setdefault(str(Path(lc.file).resolve()), []).append((lc, t))
     results: list[AcceptResult] = []
     for file, entries in by_file.items():
-        y = _yaml()
-        doc: Any = y.load(Path(file).read_text(encoding="utf-8"))
-        suite = isinstance(doc, CommentedMap) and isinstance(doc.get("cases"), CommentedSeq)
-        filled: list[str] = []
+        # newline="" keeps CRLF as written, so only the placeholders change.
+        with open(file, encoding="utf-8", newline="") as f:
+            text = f.read()
+        value: Any = load_yaml(text, file=file).value
+        suite = isinstance(value, dict) and isinstance(value.get("cases"), list)  # pyright: ignore[reportUnknownMemberType]
+        fills: list[tuple[Sequence[PathSegment], object]] = []
+        labels: list[str] = []
         for lc, t in entries:
-            base: Any = doc["cases"][lc.index] if suite else doc
-            expect = base.get("expect") if isinstance(base, CommentedMap) else None
-            if not isinstance(expect, CommentedMap):
-                continue
-            for path, value in placeholder_values(t, prices=prices, headroom=headroom).items():
-                *parents, leaf = path.split(".")
-                node: Any = expect
-                for p in parents:
-                    node = node.get(p) if isinstance(node, CommentedMap) else None
-                if not isinstance(node, CommentedMap) or leaf not in node or node[leaf] is not None:
-                    continue
-                if isinstance(value, list):
-                    seq = CommentedSeq(value)
-                    seq.fa.set_flow_style()
-                    node[leaf] = seq
-                else:
-                    node[leaf] = value
-                filled.append(f"{lc.case['id']}.expect.{path}")
+            base: list[PathSegment] = ["cases", lc.index, "expect"] if suite else ["expect"]
+            for path, v in placeholder_values(t, prices=prices, headroom=headroom).items():
+                fills.append(([*base, *path.split(".")], v))
+                labels.append(f"{lc.case['id']}.expect.{path}")
+        out, filled = fill_placeholders(text, fills, file=file)
         if filled:
-            buf = io.StringIO()
-            y.dump(doc, buf)
-            Path(file).write_text(buf.getvalue(), encoding="utf-8")
-            results.append(AcceptResult(file, filled))
+            with open(file, "w", encoding="utf-8", newline="") as f:
+                f.write(out)
+            results.append(AcceptResult(file, [labels[i] for i in filled]))
     return results

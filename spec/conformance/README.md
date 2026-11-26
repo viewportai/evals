@@ -249,3 +249,7 @@ Harnesses: `ts/src/replay/conformance.ts` and `viewportai.evals._replay._conform
 | `mode` | `ci`, `flag?`, `env?`, `config?`, `ci_override?` | `{ mode, warning? }` from `resolveMode` / `resolve_mode` |
 | `child_env` | `allow_hosts` | `blackholeEnv` / `blackhole_env`: the proxy environment a child process gets under strict replay |
 | `orphan` | `sessions: [{ allow_hosts? }]` (each a strict session), `host`, `port` | `{ egress, blocked }`: what a session-less connection may do, and each session's blocked count after it |
+
+## Fake secrets
+
+Data files cannot compute values, and a literal secret-shaped string trips secret scanners. Write each fake secret as `{{fake:<head>|<tail>}}`, split so neither half matches a scanner pattern (`{{fake:ghp_|abcdefghij...}}`). Both harnesses (and the tests that read `key-vectors.json`) replace `/\{\{fake:([^|}]*)\|([^}]*)\}\}/g` with `$1$2` in every string value when a file is loaded, so `input` and `expected` reproduce the original text exactly.

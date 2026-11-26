@@ -10,8 +10,8 @@
  * placeholders that `run --accept` fills. Each run is `source: imported`: model calls record on the first run, tool
  * results stay pinned. `--sample N` picks N traces (by `sha256(trace id)`) and writes one case each, `<id>-<k>`.
  */
-import { access, mkdir, rename, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import type { Trajectory } from "@viewportai/core";
 import { loadCases } from "../case/files.js";
 import type { Case } from "../case/types.js";
@@ -26,6 +26,7 @@ import {
 } from "../fixture.js";
 import { type ImportedTrace, importTraces, parseSource, parseTraces, promptOf, sampleTraces } from "../import/index.js";
 import { importOtlp } from "../otel/index.js";
+import { renameWithRetry, showPath } from "../paths.js";
 import { parse, positiveInt } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
 
@@ -130,7 +131,7 @@ async function writeAtomic(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmp, text);
-  await rename(tmp, path);
+  await renameWithRetry(tmp, path);
 }
 
 const runOf = (t: ImportedTrace): FixtureRun => ({ source: "imported", trajectory: t.trajectory });
@@ -169,8 +170,8 @@ export async function importCommand(args: readonly string[], io: CliIo): Promise
 
   const config = await loadConfig(values.config, { cwd: io.cwd, env: io.env });
   const now = (io.now ?? (() => new Date()))().toISOString();
-  const show = (p: string) => relative(io.cwd, p) || p;
-  const label = parseSource(source) ? source : relative(io.cwd, resolve(io.cwd, source)) || source;
+  const show = (p: string) => showPath(p, io.cwd);
+  const label = parseSource(source) ? source : showPath(resolve(io.cwd, source), io.cwd);
 
   if (values.out) {
     const path = resolve(io.cwd, values.out);

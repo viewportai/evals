@@ -1,8 +1,9 @@
 /** `viewport-evals ui [dir]`: serve a results directory to the viewer on 127.0.0.1, read-only. */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { showPath } from "../paths.js";
 import { DEFAULT_UI_PORT, startResultsServer } from "../report/results/server.js";
 import { parse } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
@@ -93,7 +94,7 @@ export async function uiCommand(args: readonly string[], io: CliIo): Promise<num
     throw err;
   }
   io.stdout.write(
-    `Viewport Evals results: ${server.url}\nserving ${relative(io.cwd, dir) || "."} (read-only, ctrl+c to stop)\n`,
+    `Viewport Evals results: ${server.url}\nserving ${showPath(dir, io.cwd)} (read-only, ctrl+c to stop)\n`,
   );
   if (values.open) openBrowser(server.url);
   await new Promise<void>((done) => {

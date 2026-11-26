@@ -3,7 +3,7 @@ description: >-
 vectors:
   - name: canonical json is stored parsed and masked
     op: store
-    response: { status: 200, headers: { content-type: application/json }, body_text: '{"a": 1, "b": [true, null], "k": "sk-proj-abcdefghijklmnopqrstuv"}' }
+    response: { status: 200, headers: { content-type: application/json }, body_text: '{"a": 1, "b": [true, null], "k": "{{fake:sk-proj-|abcdefghijklmnopqrstuv}}"}' }
     expected:
       live_untouched: true
       replayed:
@@ -234,7 +234,7 @@ vectors:
 
           event: b
 
-          data: sk-proj-abcdefghijklmnopqrstuv
+          data: {{fake:sk-proj-|abcdefghijklmnopqrstuv}}
 
           \n"
       }

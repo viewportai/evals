@@ -4,7 +4,7 @@ Check what an agent did (tools, arguments, round trips, cost, approvals) in code
 Model traffic is recorded once and replayed offline, so tests are keyless and deterministic.
 """
 
-from viewportai.core import JudgeRequest, JudgeVerdict, Trajectory, emit, tool
+from viewportai.core import JudgeRequest, JudgeVerdict, Trajectory, emit, tool, tool_server
 
 from ._case.files import find_case_files, load_cases
 from ._case.load import Case, LoadedCase, parse_case_file
@@ -43,7 +43,7 @@ from ._matchers import (
 )
 from ._matrix import model_summary, models_table
 from ._pricing import DEFAULT_PRICES, ModelPrice
-from ._replay.tools import ToolServer, stub_tool, stub_tools, tool_server
+from ._replay.tools import RecordedTools
 from ._run.runner import Report, RunOptions, Verdict, arun_case, arun_cases, run_case, run_cases
 from ._trace import Check, Trace, TraceUsage, trace, trace_fixture
 from ._world import World, WorldCall, WorldChange, WorldError, WorldFault, WorldInstance, world
@@ -79,11 +79,11 @@ __all__ = [
     "Mode",
     "ModelPrice",
     "Outcome",
+    "RecordedTools",
     "ReplayOptions",
     "Report",
     "RunOptions",
     "SimulatedClock",
-    "ToolServer",
     "Trace",
     "TraceUsage",
     "Trajectory",
@@ -148,8 +148,6 @@ __all__ = [
     "sample_traces",
     "simulated_clock",
     "starts_with",
-    "stub_tool",
-    "stub_tools",
     "tool",
     "tool_server",
     "trace",

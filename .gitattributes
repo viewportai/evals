@@ -1,0 +1,14 @@
+# Every checkout is LF, so formatters, byte-compared vectors, fixtures and results parity match on Windows.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.mp3 binary
+*.tgz binary
+*.whl binary

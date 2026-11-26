@@ -221,7 +221,10 @@ def test_fixture_files(tmp_path: Path) -> None:
     for bad in ("{", "[]", '{"id": "x", "runs": [{}]}'):
         with pytest.raises(ev.FixtureError):
             parse_fixture(bad, "p")
-    assert fixture_path_for({"id": "x", "fixture": "f.json"}, str(tmp_path / "c.yaml")) == str(tmp_path / "f.json")
-    assert fixture_path_for({"id": "x"}, "c.yaml", "fx") == os.path.join("fx", "x.fixture.json")
+    # Fixture paths are store keys and printed in messages: POSIX on every OS.
+    assert (
+        fixture_path_for({"id": "x", "fixture": "f.json"}, str(tmp_path / "c.yaml")) == (tmp_path / "f.json").as_posix()
+    )
+    assert fixture_path_for({"id": "x"}, "c.yaml", os.path.join("fx", "deep")) == "fx/deep/x.fixture.json"
     assert staleness({"input": "x", "runs": 3}, {"runs": [1]}) == "1 recorded run, case asks for 3"
     assert staleness({"input": "x"}, {"case_hash": "sha256:0", "runs": [1]}) == "the case input, agent or runs changed"

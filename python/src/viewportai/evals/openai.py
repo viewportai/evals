@@ -17,7 +17,9 @@ changes your request, so without it the call is recorded without usage and a one
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, TypeVar
+from typing import TypeVar
+
+from viewportai.core import SinkLike
 
 from ._capture import (
     Exchange,
@@ -33,9 +35,6 @@ from ._capture import (
     text_of,
     usage_of,
 )
-
-if TYPE_CHECKING:
-    from viewportai.core import SinkLike
 
 C = TypeVar("C")
 

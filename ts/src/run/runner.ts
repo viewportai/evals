@@ -33,6 +33,7 @@ import {
   toErrorInfo,
   ViewportError,
   withSink,
+  withToolServer,
 } from "@viewportai/core";
 import type { LoadedCase } from "../case/load.js";
 import type { Case, ChatMessage, Expect, ScriptStep } from "../case/types.js";
@@ -67,7 +68,7 @@ import {
   warnMasked,
   withReplay,
 } from "../replay/index.js";
-import { type ToolMiss, ToolServer, withToolServer } from "../replay/tools.js";
+import { RecordedTools, type ToolMiss } from "../replay/tools.js";
 import { DEFAULT_MAX_TURNS, nextMessage, simulatedMessage, type UserTurn } from "../simulate.js";
 import { dedupeEvents } from "../trace/dedupe.js";
 import { latencyMs, modelCalls, tokenTotals, toolNames } from "../trajectory.js";
@@ -244,15 +245,10 @@ const unrecordedImport = (f: Fixture): boolean =>
   f.runs.some((r) => r.source === "imported" && r.exchanges === undefined);
 
 /** `on_miss: world`: the first world instance (by name) with a tool of that name. */
-const worldToolOf =
+const worldHasTool =
   (worlds: Readonly<Record<string, WorldInstance<object>>>) =>
-  (name: string): Tool | undefined => {
-    for (const key of Object.keys(worlds).sort()) {
-      const t = worlds[key]?.tools.find((x) => x.name === name);
-      if (t) return t;
-    }
-    return undefined;
-  };
+  (name: string): boolean =>
+    Object.values(worlds).some((w) => w.tools.some((x) => x.name === name));
 
 const toolMissMessage = (m: ToolMiss): string =>
   `${m.tool_name}(${canonicalJson(m.args ?? {})}) is not in the recording; set replay.on_miss to world or live to run it`;
@@ -827,7 +823,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
             allowHosts: [...(config.replay.allowHosts ?? []), ...(c.replay?.allow_hosts ?? [])],
           });
           const server = stubs
-            ? new ToolServer(baseline ?? { events: [] }, { onMiss: c.replay?.on_miss ?? "error" })
+            ? new RecordedTools(baseline ?? { events: [] }, { onMiss: c.replay?.on_miss ?? "error" })
             : undefined;
           const run = () =>
             withReplay(session, () =>
@@ -837,14 +833,15 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
                 ...(opts.clock ? { clock: opts.clock } : {}),
                 ...(opts.ids ? { ids: opts.ids } : {}),
                 ...(declares ? { worlds } : {}),
-                ...(server ? { onWorlds: (w) => void (server.worldTool = worldToolOf(w)) } : {}),
+                ...(server ? { onWorlds: (w) => void (server.worldHas = worldHasTool(w)) } : {}),
                 ...(opts.model !== undefined ? { model: opts.model } : {}),
                 ...(opts.user ? { user: opts.user } : {}),
                 ...(opts.maxTurns !== undefined ? { maxTurns: opts.maxTurns } : {}),
                 ...observe,
               }),
             );
-          t = await (server ? withToolServer(server, run) : run());
+          // The case asked for replay, so core's "a tool server is answering" warning is acknowledged.
+          t = await (server ? withToolServer(server.serve, run, { warn: false }) : run());
           if (session.blocked.length) {
             return done({
               status: "error",

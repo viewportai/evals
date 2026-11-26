@@ -1,12 +1,20 @@
 /**
  * `--accept`: fill `~` placeholders in `expect` from what a run actually did, then let the diff be the review.
  * Fills `<group>.exactly` (tools, agents, skills, handoffs, approvals, gated), `model_calls`, and `budget.*` rounded up with
- * headroom. Never touches a value that is written. Comments and formatting survive (yaml Document API).
+ * headroom. Never touches a value that is written. Every other byte survives: core's loader locates each `~`, the
+ * value is spliced in as flow YAML, and the result is re-parsed and checked. Same bytes as Python's `_accept.py`.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { type AgentEvent, eventsOf, type Trajectory } from "@viewportai/core";
-import { isMap, isScalar, isSeq, parseDocument } from "yaml";
+import {
+  type AgentEvent,
+  deepEqual,
+  eventsOf,
+  isPlainObject,
+  type PathSegment,
+  type Trajectory,
+} from "@viewportai/core";
+import { loadYaml } from "@viewportai/core/yaml";
 import type { LoadedCase } from "../case/load.js";
 import { type PriceTable, trajectoryCost } from "../pricing.js";
 import type { Verdict } from "../run/runner.js";
@@ -19,6 +27,7 @@ import {
   tokenTotals,
   toolNames,
 } from "../trajectory.js";
+import { flowValue } from "./yaml-write.js";
 
 export interface AcceptResult {
   /** Absolute path of the rewritten file. */
@@ -67,6 +76,86 @@ export function placeholderValues(t: Trajectory, options: AcceptOptions): Map<st
   return out;
 }
 
+export interface Fill {
+  path: readonly PathSegment[];
+  value: unknown;
+}
+
+/** A null placeholder as written: `~`, `null` (any case core reads as null), then the end of the scalar. */
+const NULL_TOKEN = /^(?:~|null|Null|NULL)(?=[ \r\n,\]}]|$)/;
+/** An empty value (`key:` with nothing after it but spaces or a comment). */
+const EMPTY = /^ *(?:#|\r?\n|$)/;
+
+/**
+ * Write each fill's value in place of the null placeholder at its path, editing only those bytes. A path whose value
+ * is not null, not written as `~`, `null` or nothing (an alias, a tag, an anchor), or missing is left alone.
+ * Returns the new text and the indexes of the fills applied. The result is re-parsed with core and must equal the
+ * original value with exactly those fills set.
+ */
+export function fillPlaceholders(
+  text: string,
+  fills: readonly Fill[],
+  file?: string,
+): { text: string; filled: number[] } {
+  const doc = loadYaml(text, file !== undefined ? { file } : {});
+  // Core reports positions in the text after dropping one leading BOM and reading CRLF as LF: map them back.
+  const starts = [text.startsWith("\uFEFF") ? 1 : 0];
+  for (let i = starts[0] as number; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
+  const offsetOf = (line: number, column: number): number => {
+    let i = starts[line - 1] as number;
+    for (let c = 1; c < column; c++) i += (text.codePointAt(i) as number) > 0xffff ? 2 : 1;
+    return i;
+  };
+  const edits: Array<{ at: number; length: number; insert: string; index: number }> = [];
+  fills.forEach((fill, index) => {
+    if (!holdsNull(doc.value, fill.path)) return;
+    const pos = doc.locate(fill.path);
+    if (pos === undefined) return;
+    const at = offsetOf(pos.line, pos.column);
+    const token = NULL_TOKEN.exec(text.slice(at, at + 5));
+    if (token && precededByIndicator(text, at))
+      edits.push({ at, length: token[0].length, insert: flowValue(fill.value), index });
+    else if ((text[at - 1] === ":" || text[at - 1] === "-") && EMPTY.test(text.slice(at)))
+      edits.push({ at, length: 0, insert: ` ${flowValue(fill.value)}`, index });
+  });
+  // From the end backwards, so earlier offsets stay valid.
+  edits.sort((a, b) => b.at - a.at);
+  let out = text;
+  for (const e of edits) out = out.slice(0, e.at) + e.insert + out.slice(e.at + e.length);
+  const filled = edits.map((e) => e.index).sort((a, b) => a - b);
+  const expected = structuredClone(doc.value);
+  for (const i of filled) setIn(expected, (fills[i] as Fill).path, (fills[i] as Fill).value);
+  const again = loadYaml(out, file !== undefined ? { file } : {});
+  if (!deepEqual(again.value, expected))
+    throw new Error(
+      `accept: filling ${file ?? "the document"} changed more than its placeholders; nothing was written`,
+    );
+  return { text: out, filled };
+}
+
+function holdsNull(root: unknown, path: readonly PathSegment[]): boolean {
+  let node = root;
+  for (const seg of path) {
+    if (Array.isArray(node) && typeof seg === "number" && seg < node.length) node = node[seg];
+    else if (isPlainObject(node) && typeof seg === "string" && Object.hasOwn(node, seg)) node = node[seg];
+    else return false;
+  }
+  return node === null;
+}
+
+function setIn(root: unknown, path: readonly PathSegment[], value: unknown): void {
+  let node = root as Record<PathSegment, unknown>;
+  for (const seg of path.slice(0, -1)) node = node[seg] as Record<PathSegment, unknown>;
+  node[path[path.length - 1] as PathSegment] = structuredClone(value);
+}
+
+/** The placeholder follows `key:`, `-`, `,`, `[` or `{` (across spaces and line breaks), so no tag or anchor is on it. */
+function precededByIndicator(text: string, at: number): boolean {
+  let i = at - 1;
+  while (i >= 0 && (text[i] === " " || text[i] === "\n" || text[i] === "\r")) i--;
+  return i >= 0 && ":-,[{".includes(text[i] as string);
+}
+
 /** Fill placeholders for every verdict that has a run with a trajectory. Returns one entry per rewritten file. */
 export async function acceptPlaceholders(
   cases: readonly LoadedCase[],
@@ -84,25 +173,23 @@ export async function acceptPlaceholders(
   }
   const results: AcceptResult[] = [];
   for (const [file, entries] of byFile) {
-    const doc = parseDocument(await readFile(file, "utf8"));
-    const suite = isMap(doc.contents) && isSeq(doc.get("cases"));
-    const filled: string[] = [];
+    const text = await readFile(file, "utf8");
+    const value = loadYaml(text, { file }).value;
+    const suite = isPlainObject(value) && Array.isArray(value.cases);
+    const fills: Fill[] = [];
+    const labels: string[] = [];
     for (const { lc, t } of entries) {
-      const base = suite ? ["cases", lc.index, "expect"] : ["expect"];
-      for (const [path, value] of placeholderValues(t, options)) {
-        if (value === undefined) continue;
-        const full = [...base, ...path.split(".")];
-        const node = doc.getIn(full, true);
-        if (!isScalar(node) || node.value !== null) continue;
-        const replacement = doc.createNode(value);
-        if (isSeq(replacement)) replacement.flow = true;
-        doc.setIn(full, replacement);
-        filled.push(`${lc.case.id}.expect.${path}`);
+      const base: PathSegment[] = suite ? ["cases", lc.index, "expect"] : ["expect"];
+      for (const [path, v] of placeholderValues(t, options)) {
+        if (v === undefined) continue;
+        fills.push({ path: [...base, ...path.split(".")], value: v });
+        labels.push(`${lc.case.id}.expect.${path}`);
       }
     }
-    if (filled.length) {
-      await writeFile(file, doc.toString({ lineWidth: 0 }));
-      results.push({ file, filled });
+    const result = fillPlaceholders(text, fills, file);
+    if (result.filled.length) {
+      await writeFile(file, result.text);
+      results.push({ file, filled: result.filled.map((i) => labels[i] as string) });
     }
   }
   return results;

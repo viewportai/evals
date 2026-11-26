@@ -195,7 +195,7 @@ for (const kind of ["verdict.json", "world.json", "invariants.json"])
   if (!kinds.includes(kind)) fail(`no ${kind} was compared; the suite no longer exercises it`);
 
 if (args.has("--keep")) console.log(`kept: typescript ${tsDir}\n      python     ${pyDir}`);
-else for (const d of [tsDir, pyDir]) rmSync(d, { recursive: true, force: true });
+else for (const d of [tsDir, pyDir]) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
 if (failures) {
   console.error(`results-parity: ${failures} difference(s)`);

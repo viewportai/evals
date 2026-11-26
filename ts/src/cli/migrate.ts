@@ -1,23 +1,27 @@
 /**
  * `viewport-evals migrate [globs...]`: upgrade cases and fixtures written for the pre-v1 `@viewportai/evals` format
- * (DESIGN 4.5). YAML edits keep comments and key order. Anything that cannot be translated exactly is reported, not
- * guessed. `--check` prints what would change and exits 1 if anything would.
+ * (DESIGN 4.5). A case file that changes is read with core's loader and rewritten in block style by `dumpYaml`: key
+ * order survives, comments and flow style do not (files with nothing to migrate are left untouched). Anything that
+ * cannot be translated exactly is reported, not guessed. `--check` prints what would change and exits 1 if anything
+ * would.
  */
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
-import { formatIssue, SpecError, TRAJECTORY_SCHEMA_URL } from "@viewportai/core";
+import { basename, dirname, join } from "node:path";
+import { formatIssue, isPlainObject, type PathSegment, SpecError, TRAJECTORY_SCHEMA_URL } from "@viewportai/core";
+import { loadYaml } from "@viewportai/core/yaml";
 import { glob } from "tinyglobby";
-import { type Document, isMap, isScalar, isSeq, type Node, Pair, parseDocument, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { parseCaseFile } from "../case/load.js";
 import { FIXTURE_SCHEMA_URL, type Fixture, formatFixture } from "../fixture.js";
-import { isPlainObject } from "../util.js";
+import { samePath, showPath, toPosix } from "../paths.js";
 import { parse } from "./args.js";
 import { type CliIo, EXIT } from "./io.js";
+import { dumpYaml } from "./yaml-write.js";
 
 export const MIGRATE_HELP = `Usage: viewport-evals migrate [globs...] [--check]
 
 Upgrade pre-v1 case files (YAML) and fixtures (JSON) in place. Default globs: evals/**/*.yaml and
-evals/**/__fixtures__/*.json. Old fixtures named <id>.json are rewritten as <id>.fixture.json.
+evals/**/__fixtures__/*.json. Old fixtures named <id>.json are rewritten as <id>.fixture.json. A migrated case file
+is rewritten in block style: key order is kept, comments are not.
 `;
 
 /** Operators of the old matcher language, and their v1 names where they changed. */
@@ -57,173 +61,174 @@ export interface MigrateNotes {
   warnings: string[];
 }
 
-const keyOf = (p: Pair): unknown => (isScalar(p.key) ? p.key.value : p.key);
+type Obj = Record<string, unknown>;
 
-function pairOf(map: YAMLMap, key: string): Pair | undefined {
-  return map.items.find((p) => keyOf(p) === key) as Pair | undefined;
+const has = (map: Obj, key: string) => Object.hasOwn(map, key);
+
+/** Set a key as data (`__proto__` included), keeping its place when it exists and appending it otherwise. */
+function put(map: Obj, key: string, value: unknown): void {
+  Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
-function renameKey(map: YAMLMap, from: string, to: string, at: string, notes: MigrateNotes): boolean {
-  const p = pairOf(map, from);
-  if (!p) return false;
-  if (pairOf(map, to)) {
+function renameKey(map: Obj, from: string, to: string, at: string, notes: MigrateNotes): boolean {
+  if (!has(map, from)) return false;
+  if (has(map, to)) {
     notes.warnings.push(`${at}.${from}: not renamed to ${to}, which is already set`);
     return false;
   }
-  if (isScalar(p.key)) p.key.value = to;
-  else p.key = new Scalar(to);
+  // Rebuild in place so the renamed key keeps its position.
+  const entries = Object.entries(map);
+  for (const [k] of entries) delete map[k];
+  for (const [k, v] of entries) put(map, k === from ? to : k, v);
   notes.changes.push(`${at}.${from} -> ${to}`);
   return true;
 }
 
-/** Rename v0 matcher operators inside a matcher node, recursively. */
+/** Rename v0 matcher operators inside a matcher value, recursively. */
 export function migrateMatcher(node: unknown, at: string, notes: MigrateNotes): void {
-  if (isSeq(node)) {
-    for (const [i, item] of node.items.entries()) migrateMatcher(item, `${at}[${i}]`, notes);
+  if (Array.isArray(node)) {
+    for (const [i, item] of node.entries()) migrateMatcher(item, `${at}[${i}]`, notes);
     return;
   }
-  if (!isMap(node)) return;
-  const keys = node.items.map(keyOf);
-  const isOperators = keys.length > 0 && keys.every((k) => typeof k === "string" && ANY_OPERATOR.has(k));
+  if (!isPlainObject(node)) return;
+  const keys = Object.keys(node);
+  const isOperators = keys.length > 0 && keys.every((k) => ANY_OPERATOR.has(k));
   if (!isOperators) {
-    for (const p of node.items as Pair[]) migrateMatcher(p.value, `${at}.${String(keyOf(p))}`, notes);
+    for (const [k, v] of Object.entries(node)) migrateMatcher(v, `${at}.${k}`, notes);
     return;
   }
-  for (const p of [...(node.items as Pair[])]) {
-    const k = keyOf(p) as string;
+  for (const k of keys) {
+    const v = node[k];
     const here = `${at}.${k}`;
-    if (k === "exists" && isScalar(p.value) && p.value.value === true) {
+    if (k === "exists" && v === true) {
       notes.warnings.push(`${here}: exists: true now accepts null; add { not: { is: "null" } } if null must fail`);
     }
-    if (k === "any_of" || k === "all_of") migrateMatcher(p.value, here, notes);
-    else if (k === "not" || k === "contains" || k === "not_contains") migrateMatcher(p.value, here, notes);
-    else if ((k === "path" || k === "jsonpath" || k === "fields") && isMap(p.value))
-      for (const q of p.value.items as Pair[]) migrateMatcher(q.value, `${here}.${String(keyOf(q))}`, notes);
+    if (k === "any_of" || k === "all_of") migrateMatcher(v, here, notes);
+    else if (k === "not" || k === "contains" || k === "not_contains") migrateMatcher(v, here, notes);
+    else if ((k === "path" || k === "jsonpath" || k === "fields") && isPlainObject(v))
+      for (const [q, w] of Object.entries(v)) migrateMatcher(w, `${here}.${q}`, notes);
     if (RENAMED[k]) renameKey(node, k, RENAMED[k] as string, at, notes);
   }
 }
 
 /** Old `error: <matcher on the message string>` -> ErrorExpect `{ message: <matcher> }`. */
-function migrateError(map: YAMLMap, at: string, doc: Document, notes: MigrateNotes): void {
-  const p = pairOf(map, "error");
-  if (!p || (isScalar(p.value) && typeof p.value.value === "boolean")) return;
+function migrateError(map: Obj, at: string, notes: MigrateNotes): void {
+  if (!has(map, "error") || typeof map.error === "boolean") return;
+  const value = map.error;
   // Already an ErrorExpect ({ type?, message? }): leave it, so migrate is idempotent.
-  if (
-    isMap(p.value) &&
-    p.value.items.length > 0 &&
-    p.value.items.every((q) => keyOf(q as Pair) === "type" || keyOf(q as Pair) === "message")
-  )
-    return;
-  migrateMatcher(p.value, `${at}.error`, notes);
-  const wrapped = new YAMLMap();
-  wrapped.flow = !isMap(p.value) || (p.value as YAMLMap).flow === true;
-  wrapped.items.push(new Pair(doc.createNode("message"), p.value));
-  p.value = wrapped;
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value);
+    if (keys.length > 0 && keys.every((k) => k === "type" || k === "message")) return;
+  }
+  migrateMatcher(value, `${at}.error`, notes);
+  map.error = { message: value };
   notes.changes.push(`${at}.error: matcher on the message -> { message: ... }`);
 }
 
-function migrateTools(tools: unknown, at: string, doc: Document, notes: MigrateNotes): void {
-  if (!isMap(tools)) return;
-  const calls = tools.get("calls", true);
-  if (isSeq(calls)) {
-    calls.items.forEach((call, i) => {
-      if (!isMap(call)) return;
+function migrateTools(tools: unknown, at: string, notes: MigrateNotes): void {
+  if (!isPlainObject(tools)) return;
+  if (Array.isArray(tools.calls)) {
+    tools.calls.forEach((call: unknown, i: number) => {
+      if (!isPlainObject(call)) return;
       const here = `${at}.calls[${i}]`;
       renameKey(call, "name", "tool_name", here, notes);
       renameKey(call, "match", "which", here, notes);
-      if (pairOf(call, "nth")) {
-        if (pairOf(call, "which")) {
+      if (has(call, "nth")) {
+        if (has(call, "which")) {
           notes.warnings.push(`${here}: both match and nth were set; kept which (from match), dropped nth`);
-          call.delete("nth");
+          delete call.nth;
         } else renameKey(call, "nth", "which", here, notes);
       }
-      for (const k of ["args", "result"]) {
-        const v = call.get(k, true);
-        if (v !== undefined) migrateMatcher(v, `${here}.${k}`, notes);
-      }
-      migrateError(call, here, doc, notes);
+      for (const k of ["args", "result"]) if (has(call, k)) migrateMatcher(call[k], `${here}.${k}`, notes);
+      migrateError(call, here, notes);
     });
   }
-  const order = tools.get("order", true);
-  if (order !== undefined) {
-    const pairs = isSeq(order) ? order.items.filter(isMap).map((m) => [m.get("before"), m.get("after")]) : [];
-    tools.delete("order");
-    if (pairs.length === 1 && !pairOf(tools, "in_order")) {
-      const seq = doc.createNode(pairs[0]) as YAMLSeq;
-      seq.flow = true;
-      tools.set("in_order", seq);
+  if (has(tools, "order")) {
+    const order = tools.order;
+    const pairs = Array.isArray(order) ? order.filter(isPlainObject).map((m) => [m.before, m.after]) : [];
+    delete tools.order;
+    if (pairs.length === 1 && !has(tools, "in_order")) {
+      put(tools, "in_order", pairs[0]);
       notes.changes.push(`${at}.order -> in_order`);
       notes.warnings.push(`${at}.in_order: was order (first calls only); in_order matches any subsequence, review it`);
     } else notes.warnings.push(`${at}.order: removed; rewrite it as in_order: [a, b] (v1 has no pairwise order)`);
   }
 }
 
-function migrateExpect(expect: unknown, at: string, doc: Document, notes: MigrateNotes): void {
-  if (!isMap(expect)) return;
-  migrateTools(expect.get("tools", true), `${at}.tools`, doc, notes);
-  const budget = expect.get("budget", true);
-  if (isMap(budget)) {
-    for (const p of budget.items as Pair[]) {
-      if (isMap(p.value) && p.value.items.length === 1 && pairOf(p.value, "max")) {
-        p.value = p.value.get("max", true) as Node;
-        notes.changes.push(`${at}.budget.${String(keyOf(p))}: { max: N } -> N`);
+function migrateExpect(expect: unknown, at: string, notes: MigrateNotes): void {
+  if (!isPlainObject(expect)) return;
+  migrateTools(expect.tools, `${at}.tools`, notes);
+  const budget = expect.budget;
+  if (isPlainObject(budget)) {
+    for (const [k, v] of Object.entries(budget)) {
+      if (isPlainObject(v) && Object.keys(v).length === 1 && has(v, "max")) {
+        budget[k] = v.max;
+        notes.changes.push(`${at}.budget.${k}: { max: N } -> N`);
       }
     }
   }
-  const output = expect.get("output", true);
-  if (output !== undefined) migrateMatcher(output, `${at}.output`, notes);
-  migrateError(expect, at, doc, notes);
-  const custom = expect.get("custom", true);
-  if (isSeq(custom)) {
-    const existing: unknown = expect.get("use", true);
-    const use = isSeq(existing) ? existing : new YAMLSeq();
-    if (!isSeq(existing)) use.flow = custom.flow === true;
-    for (const item of custom.items) {
-      if (!isMap(item)) continue;
-      const name = item.get("use");
-      const options = item.get("with", true);
-      if (options === undefined) use.items.push(doc.createNode(name));
+  if (has(expect, "output")) migrateMatcher(expect.output, `${at}.output`, notes);
+  migrateError(expect, at, notes);
+  const custom = expect.custom;
+  if (Array.isArray(custom)) {
+    const use: unknown[] = Array.isArray(expect.use) ? expect.use : [];
+    for (const item of custom) {
+      if (!isPlainObject(item)) continue;
+      if (!has(item, "with")) use.push(item.use);
       else {
-        const m = new YAMLMap();
-        m.flow = true;
-        m.items.push(new Pair(doc.createNode(name), options));
-        use.items.push(m);
+        const m: Obj = {};
+        put(m, String(item.use), item.with);
+        use.push(m);
       }
     }
-    expect.delete("custom");
-    expect.set("use", use);
+    delete expect.custom;
+    put(expect, "use", use);
     notes.changes.push(`${at}.custom -> use`);
   }
 }
 
-function migrateCaseMap(c: unknown, at: string, doc: Document, notes: MigrateNotes): void {
-  if (!isMap(c)) return;
-  const t = pairOf(c, "pass_threshold");
-  if (t && isScalar(t.value) && typeof t.value.value === "number") {
-    const src = (t.value as Scalar & { source?: string }).source ?? String(t.value.value);
-    if (Number.isInteger(t.value.value) && !src.includes(".")) {
-      if (t.value.value > 1) renameKey(c, "pass_threshold", "min_passes", at, notes);
-      else if (t.value.value === 1) {
-        notes.warnings.push(
-          `${at}.pass_threshold: 1 meant "one run passes" before v1 and means "all runs pass" now; use min_passes: 1 for the old meaning`,
-        );
-      }
+/** `source`: how pass_threshold was written. Core reads `4.0` as 4 too, so the text decides (`4.0` is a fraction). */
+function migrateCaseMap(c: unknown, at: string, notes: MigrateNotes, source: string): void {
+  if (!isPlainObject(c)) return;
+  const t = c.pass_threshold;
+  if (typeof t === "number" && Number.isInteger(t) && !source.includes(".")) {
+    if (t > 1) renameKey(c, "pass_threshold", "min_passes", at, notes);
+    else if (t === 1) {
+      notes.warnings.push(
+        `${at}.pass_threshold: 1 meant "one run passes" before v1 and means "all runs pass" now; use min_passes: 1 for the old meaning`,
+      );
     }
   }
-  migrateExpect(c.get("expect", true), `${at}.expect`, doc, notes);
+  migrateExpect(c.expect, `${at}.expect`, notes);
 }
 
-/** Migrate one case file's text. Returns the new text (unchanged when nothing applies) and notes. */
-export function migrateCaseText(text: string): { text: string; notes: MigrateNotes } {
+/**
+ * Migrate one case file's text. Returns the new text (unchanged when nothing applies) and notes. A changed file is
+ * rewritten in block style without its comments. Throws core's `SpecError` when the text is not valid YAML.
+ */
+export function migrateCaseText(text: string, file?: string): { text: string; notes: MigrateNotes } {
   const notes: MigrateNotes = { changes: [], warnings: [] };
-  const doc = parseDocument(text);
-  const root = doc.contents;
-  if (isMap(root) && isSeq(root.get("cases", true))) {
-    migrateCaseMap(root.get("defaults", true), "defaults", doc, notes);
-    for (const [i, c] of (root.get("cases", true) as unknown as YAMLSeq).items.entries())
-      migrateCaseMap(c, `cases[${i}]`, doc, notes);
-  } else migrateCaseMap(root, "(case)", doc, notes);
-  return { text: notes.changes.length ? doc.toString({ lineWidth: 0 }) : text, notes };
+  const doc = loadYaml(text, file !== undefined ? { file } : {});
+  const root = doc.value;
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
+  const source = (path: PathSegment[]): string => {
+    const pos = doc.locate([...path, "pass_threshold"]);
+    if (!pos) return "";
+    return (
+      Array.from(lines[pos.line - 1] ?? "")
+        .slice(pos.column - 1)
+        .join("")
+        .split(/[ ,}#]/)[0] ?? ""
+    );
+  };
+  if (isPlainObject(root) && Array.isArray(root.cases)) {
+    migrateCaseMap(root.defaults, "defaults", notes, source(["defaults"]));
+    for (const [i, c] of root.cases.entries()) migrateCaseMap(c, `cases[${i}]`, notes, source(["cases", i]));
+  } else migrateCaseMap(root, "(case)", notes, source([]));
+  return { text: notes.changes.length ? dumpYaml(root) : text, notes };
 }
 
 // ---------------------------------------------------------------- fixtures
@@ -279,14 +284,27 @@ export async function migrateCommand(args: readonly string[], io: CliIo): Promis
     return EXIT.ok;
   }
   const globs = positionals.length ? positionals : ["evals/**/*.yaml", "evals/**/__fixtures__/*.json"];
-  const files = (await glob(globs, { cwd: io.cwd, absolute: true, ignore: ["**/node_modules/**"] })).sort();
+  // Globs use `/` (a Windows path passed as a glob has its separators converted); results sort as POSIX paths.
+  const patterns = globs.map((g) => toPosix(g));
+  const files = (await glob(patterns, { cwd: io.cwd, absolute: true, ignore: ["**/node_modules/**"] }))
+    .map((f) => toPosix(f))
+    .sort();
   let changed = 0;
   let manual = 0;
-  const show = (p: string) => relative(io.cwd, p) || p;
+  const show = (p: string) => showPath(p, io.cwd);
   for (const file of files) {
     const text = await readFile(file, "utf8");
     if (/\.ya?ml$/i.test(file)) {
-      const { text: next, notes } = migrateCaseText(text);
+      let migrated: ReturnType<typeof migrateCaseText>;
+      try {
+        migrated = migrateCaseText(text, show(file));
+      } catch (err) {
+        if (!(err instanceof SpecError)) throw err;
+        manual++;
+        for (const i of err.issues) io.stdout.write(`needs a manual fix: ${formatIssue(i)}\n`);
+        continue;
+      }
+      const { text: next, notes } = migrated;
       for (const w of notes.warnings) io.stdout.write(`${show(file)}: warning: ${w}\n`);
       if (notes.changes.length) {
         changed++;
@@ -317,7 +335,7 @@ export async function migrateCommand(args: readonly string[], io: CliIo): Promis
       );
       if (!values.check) {
         await writeFile(target, formatFixture(migrateFixture(value)));
-        if (resolve(target) !== resolve(file)) await rm(file);
+        if (!samePath(target, file)) await rm(file);
       }
     }
   }

@@ -1,0 +1,3 @@
+id: nonchar
+input: x ￾ y
+expect: {}

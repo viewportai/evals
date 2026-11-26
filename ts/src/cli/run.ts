@@ -1,9 +1,10 @@
 /** `viewport-evals run`: load cases, run them in a mode, report, and optionally accept placeholders or watch. */
 import { type FSWatcher, watch } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { loadCases } from "../case/files.js";
 import type { LoadedCase } from "../case/load.js";
 import { loadConfig, type ResolvedConfig } from "../config.js";
+import { showPath } from "../paths.js";
 import { combineReporters, prettyReporter, reporterFor } from "../report/index.js";
 import { type ResultsReporter, resultsEnabled, resultsReporter } from "../report/results/reporter.js";
 import type { Reporter } from "../report/types.js";
@@ -208,13 +209,13 @@ async function runOnce(
     results?.writer.interrupt(); // no-op after a normal end
   }
   if (results?.writer.ok && io.stderr.isTTY)
-    io.stderr.write(`results: ${relative(io.cwd, results.writer.runDir) || "."} (open with viewport-evals ui)\n`);
+    io.stderr.write(`results: ${showPath(results.writer.runDir, io.cwd)} (open with viewport-evals ui)\n`);
   if (values.accept) {
     for (const r of await acceptPlaceholders(cases, report.verdicts, {
       headroom: config.acceptHeadroom,
       prices: config.prices,
     })) {
-      io.stderr.write(`${relative(io.cwd, r.file) || r.file}: accepted ${r.filled.join(", ")}\n`);
+      io.stderr.write(`${showPath(r.file, io.cwd)}: accepted ${r.filled.join(", ")}\n`);
     }
   }
   return { code: report.ok ? EXIT.ok : EXIT.failed, report };

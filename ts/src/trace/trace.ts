@@ -28,6 +28,7 @@ import type { AssertionPlugin, EvalContext } from "../expect/evaluate.js";
 import { FIXTURE_SCHEMA_URL, type Fixture, type FixtureStore, fileFixtureStore } from "../fixture.js";
 import { VERSION } from "../generated/spec.js";
 import { msg } from "../messages.js";
+import { toPosix } from "../paths.js";
 import { type ModelPrice, mergePrices } from "../pricing.js";
 import { blockedTargets, maskTrajectory, ReplaySession, withReplay } from "../replay/index.js";
 import type { ReplayMode } from "../replay/types.js";
@@ -71,6 +72,12 @@ const SESSION_MODE: Readonly<Record<Mode, ReplayMode | undefined>> = {
   live: undefined,
 };
 
+/** An explicit `fixture` path as a target: POSIX (it keys the run counter and the store), its id from the file name. */
+const fixtureTarget = (path: string) => ({
+  path,
+  id: slug(path.slice(path.lastIndexOf("/") + 1).replace(/\.fixture\.json$/, "") || "trace"),
+});
+
 /**
  * Run `fn`, capturing its events, and return a `Trace` whose `output` is `fn`'s return value. If `fn` throws, the
  * error propagates unchanged; recording still happens first.
@@ -83,15 +90,7 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
     options.fixture === false
       ? undefined
       : typeof options.fixture === "string"
-        ? {
-            path: options.fixture,
-            id: slug(
-              options.fixture
-                .split(/[\\/]/)
-                .pop()
-                ?.replace(/\.fixture\.json$/, "") ?? "trace",
-            ),
-          }
+        ? fixtureTarget(toPosix(options.fixture))
         : currentTraceFixture();
   const sessionMode = target ? SESSION_MODE[mode] : undefined;
 

@@ -37,6 +37,7 @@ import {
   startsWith,
 } from "../src/index.js";
 import { parseJudgeAnswer } from "../src/judge/index.js";
+import { toPosix } from "../src/paths.js";
 import { DEFAULT_PRICES } from "../src/pricing.js";
 
 const req = (over: Partial<JudgeRequest> = {}): JudgeRequest => ({
@@ -202,7 +203,8 @@ describe("loadCases", () => {
   it("globs, sorts, fills ids and reports paths relative to the working directory", async () => {
     const cases = await loadCases(undefined, { cwd: dir });
     expect(cases.map((c) => c.case.id)).toEqual(["b", "one", "two"]);
-    expect(cases[0]?.file).toBe(relative(process.cwd(), join(dir, "evals", "b.yaml")));
+    // POSIX on every OS; absolute when the temp dir is on another drive than the working directory (Windows CI).
+    expect(cases[0]?.file).toBe(toPosix(relative(process.cwd(), join(dir, "evals", "b.yaml"))));
     expect(loadCasesSync("evals/**/*.yaml", { cwd: dir }).map((c) => c.case.id)).toEqual(["b", "one", "two"]);
   });
   it("reports issues across every file at once, and duplicate ids across files", async () => {

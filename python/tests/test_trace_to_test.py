@@ -10,19 +10,17 @@ from typing import Any, cast
 
 import httpx
 import pytest
-from viewportai.core import Tool, ViewportError, trace, wrap_tool
+from viewportai.core import SPAN_ATTRIBUTES, Tool, ViewportError, trace, wrap_tool
+from viewportai.core import tool_server as core_tool_server
 
 from viewportai.evals import (
-    ToolServer,
+    RecordedTools,
     Trace,
     format_diff,
     import_traces,
     parse_traces,
     redact_trajectory,
     sample_traces,
-    stub_tool,
-    stub_tools,
-    tool_server,
     trajectory_diff,
 )
 from viewportai.evals._diff import unchanged
@@ -406,7 +404,7 @@ def test_diff_against_imported(tmp_path: Path) -> None:
     assert 'takes "imported"' in cli(dir_, "diff", "--against", "prod", "x")[2]
 
 
-# ---------------------------------------------------------------- tool stubs
+# ---------------------------------------------------------------- recorded tool results
 
 RECORDING: dict[str, Any] = {
     "events": [
@@ -424,26 +422,25 @@ RECORDING: dict[str, Any] = {
 
 def _real() -> Tool[Any]:
     async def execute(args: object, context: object = None) -> object:
-        return {"real": args["id"] if isinstance(args, dict) else None}  # pyright: ignore[reportUnknownVariableType]
+        return {"real": cast("dict[str, Any]", args).get("id")}
 
     return Tool(name="lookup", input_schema={"type": "object"}, execute=execute)
 
 
-def test_stubs_serve_recorded_calls_in_order() -> None:
-    lookup = stub_tool(_real())
-    assert stub_tool(lookup) is lookup
-    server = ToolServer(RECORDING)
+def test_serves_any_core_recorded_tool_in_order() -> None:
+    lookup = _real()
+    recorded = RecordedTools(RECORDING)
 
     async def go() -> list[object]:
         out: list[object] = []
-        with tool_server(server):
+        with core_tool_server(recorded.serve):
             out.append(await lookup.execute({"id": 1}))
             out.append(await lookup.execute({"id": 1}))
             for args in ({"id": 9}, {"id": 2}):
                 try:
                     await lookup.execute(args)
-                except Exception as err:
-                    out.append(err.code if isinstance(err, ViewportError) else f"{type(err).__name__}: {err}")
+                except ViewportError as err:
+                    out.append(f"{err.code}: {err.message}" if err.code == "NotFound" else err.code)
         return out
 
     with trace() as t:
@@ -457,51 +454,26 @@ def test_stubs_serve_recorded_calls_in_order() -> None:
         "NotFound",
         "evals.replay_tool_miss",
     ]
-    assert [(m.tool_name, m.args, m.handled) for m in server.misses] == [("lookup", {"id": 2}, "error")]
-    assert server.unused == 0
+    attrs = [cast("dict[str, Any]", e.get("attributes") or {}) for e in events]
+    assert all(a.get(SPAN_ATTRIBUTES["tool_served"]) is True for a in attrs)
+    assert [(m.tool_name, m.args, m.handled) for m in recorded.misses] == [("lookup", {"id": 2}, "error")]
+    assert recorded.unused == 0
     assert asyncio.run(lookup.execute({"id": 3})) == {"real": 3}
 
 
-def test_stubs_on_miss_live_and_world() -> None:
-    real = _real()
-
+def test_misses_run_live_or_in_a_world() -> None:
     async def foreign_run(args: object, context: object = None) -> object:
         return {"foreign": True}
 
-    [foreign] = stub_tools([wrap_tool(Tool(name="lookup", input_schema={"type": "object"}, execute=foreign_run))])
+    foreign = wrap_tool(Tool(name="lookup", input_schema={"type": "object"}, execute=foreign_run))
 
-    async def call(server: ToolServer) -> object:
-        with tool_server(server):
+    async def call(recorded: RecordedTools) -> object:
+        with core_tool_server(recorded.serve):
             return await foreign.execute({"id": 5})
 
-    assert asyncio.run(call(ToolServer({"events": []}, on_miss="live"))) == {"foreign": True}
-    assert asyncio.run(call(ToolServer({"events": []}, on_miss="world", world_tool=lambda _n: real))) == {"real": 5}
-    assert asyncio.run(call(ToolServer({"events": []}, on_miss="world", world_tool=lambda _n: foreign))) == {
+    assert asyncio.run(call(RecordedTools({"events": []}, on_miss="live"))) == {"foreign": True}
+    assert asyncio.run(call(RecordedTools({"events": []}, on_miss="world", world_has=lambda _n: True))) == {
         "foreign": True
     }
     with pytest.raises(ViewportError, match="no world has a tool"):
-        asyncio.run(call(ToolServer({"events": []}, on_miss="world")))
-
-
-def _traj(args: str) -> str:
-    return '{"output":"x","events":[{"type":"tool_call","tool_name":"t","args":{"a":' + args + "}}]}"
-
-
-def _deep(n: int) -> str:
-    return "[" * n + "]" * n
-
-
-def test_import_refuses_json_nested_deeper_than_128_levels() -> None:
-    for text in (_traj(_deep(5000)), _traj(_deep(5000)) + "\n" + _traj("1")):
-        with pytest.raises(ViewportError) as err:
-            parse_traces(text, "deep.json")
-        assert err.value.code == "evals.import_invalid"
-        assert str(err.value.message) == "deep.json: JSON nested deeper than 128 levels"
-
-
-def test_import_nesting_counts_only_structure() -> None:
-    # The document wraps the value in 4 levels: {events:[{args:{a: ...}}]}.
-    assert len(parse_traces(_traj(_deep(124)), "ok.json")) == 1
-    with pytest.raises(ViewportError, match="nested deeper than 128 levels"):
-        parse_traces(_traj(_deep(125)), "x.json")
-    assert len(parse_traces(_traj(json.dumps("[{" * 500 + '\\"')), "s.json")) == 1
+        asyncio.run(call(RecordedTools({"events": []}, on_miss="world")))

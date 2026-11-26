@@ -6,10 +6,11 @@
  * - events are referenced by their index in the attempt trajectory, never by id (ids are random per run);
  * - every document is core `stableJson` with a 2-space indent and a trailing newline.
  */
-import { relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 import { stableJson, type Trajectory } from "@viewportai/core";
 import { assertInvariants, findViolations } from "../../invariants/evaluate.js";
 import type { Invariant } from "../../invariants/types.js";
+import { posixRelative, toPosix } from "../../paths.js";
 import type { Verdict } from "../../run/runner.js";
 import { isPlainObject } from "../../util.js";
 import { RESULTS_SCHEMAS } from "./layout.js";
@@ -24,8 +25,7 @@ export const documentText = (doc: unknown): string => `${stableJson(doc, { inden
  * directory, which a host may not share), `/` separators.
  */
 export function displayPath(file: string, cwd?: string): string {
-  const rel = cwd === undefined ? file : relative(cwd, resolve(file)) || file;
-  return sep === "\\" ? rel.replaceAll("\\", "/") : rel;
+  return (cwd === undefined ? "" : posixRelative(cwd, resolve(file))) || toPosix(file);
 }
 
 /** `verdict.json`: the verdict without trajectories and timing. */

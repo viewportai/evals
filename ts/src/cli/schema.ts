@@ -4,10 +4,11 @@
  * their option schemas when the plugin's Standard Schema can export JSON Schema), for editor autocomplete.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { stableJson } from "@viewportai/core";
 import { loadConfig, type ResolvedConfig } from "../config.js";
 import { SCHEMAS } from "../generated/spec.js";
+import { showPath } from "../paths.js";
 import { isPlainObject } from "../util.js";
 import { parse } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
@@ -111,7 +112,7 @@ export async function schemaCommand(args: readonly string[], io: CliIo): Promise
   await mkdir(dirname(out), { recursive: true });
   await writeFile(out, `${stableJson(projectSchema(config), { indent: 2 })}\n`);
   io.stdout.write(
-    `wrote ${relative(io.cwd, out) || out}\nPoint case files at it with a path relative to each file, e.g. # yaml-language-server: $schema=../.viewport/case.schema.json\n`,
+    `wrote ${showPath(out, io.cwd)}\nPoint case files at it with a path relative to each file, e.g. # yaml-language-server: $schema=../.viewport/case.schema.json\n`,
   );
   return EXIT.ok;
 }

@@ -11,6 +11,7 @@ from viewportai.core import stable_json
 from viewportai.core.yaml import load_yaml
 
 from viewportai.evals._conformance import emit_lines, main, run_conformance
+from viewportai.evals._fake_secrets import expand_fakes
 
 ROOT = Path(__file__).resolve().parents[2] / "spec" / "conformance"
 
@@ -20,7 +21,9 @@ def expected_by_id() -> dict[str, Any]:
     for kind in ("verdicts", "runner", "worlds", "diff", "import", "replay"):
         for p in sorted((ROOT / kind).rglob("*.yaml")):
             rel = p.relative_to(ROOT).as_posix()
-            vectors: list[dict[str, Any]] = load_yaml(p.read_text(encoding="utf-8")).value.get("vectors") or []
+            vectors: list[dict[str, Any]] = (
+                expand_fakes(load_yaml(p.read_text(encoding="utf-8")).value).get("vectors") or []
+            )
             for v in vectors:
                 out[f"{rel}#{v['name']}"] = v.get("expected")
     for p in sorted((ROOT / "fixtures").glob("*.fixture.json")):

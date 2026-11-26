@@ -19,11 +19,11 @@ describe("startReplayProxy", () => {
     try {
       const res = await fetch(`${proxy.url}/v1/chat`, {
         method: "POST",
-        headers: { "x-api-key": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz" },
+        headers: { "x-api-key": "sk-ant-" + "api03-abcdefghijklmnopqrstuvwxyz" },
         body: JSON.stringify({ q: "proxy" }),
       });
       expect(await res.json()).toEqual({ n: expect.any(Number), echo: { q: "proxy" } });
-      expect(up.seen.at(-1)?.headers["x-api-key"]).toBe("sk-ant-api03-abcdefghijklmnopqrstuvwxyz");
+      expect(up.seen.at(-1)?.headers["x-api-key"]).toBe("sk-ant-" + "api03-abcdefghijklmnopqrstuvwxyz");
     } finally {
       await proxy.close();
     }

@@ -11,7 +11,8 @@ yourself (``threading.Thread``, a ``ThreadPoolExecutor``): run those with ``cont
 
 Recorded calls are served through httpx and httpx2 only. Strict replay (``replay`` mode) also guards the socket
 layer under every other client: ``requests``, ``urllib3``, ``aiohttp`` (including anthropic's optional aiohttp
-backend), ``boto3``/``botocore`` and raw sockets. A connection from any of them that is not in
+backend), ``boto3``/``botocore`` and raw sockets, including asyncio's Windows proactor, which connects through
+``ConnectEx`` instead of ``socket.connect``. A connection from any of them that is not in
 ``replay.allow_hosts`` fails with ``ReplayBlockedError`` and is counted on the session, so the case errors with
 ``evals.replay_blocked`` instead of quietly going live. Those clients are not recorded: record their model calls
 through an httpx-based client. Custom httpx transports such as ``MockTransport`` never reach the network and are
@@ -26,6 +27,7 @@ import http
 import os
 import socket
 import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
@@ -308,6 +310,26 @@ def _patch_socket() -> dict[str, Any]:
     return {"connect": connect, "connect_ex": connect_ex, "getaddrinfo": getaddrinfo}
 
 
+def _patch_proactor(proactor: type[Any]) -> Any:
+    """Guard ``IocpProactor.connect``: asyncio on Windows connects with ``ConnectEx``, never ``socket.connect``."""
+    original = proactor.connect
+
+    def guarded(self: Any, conn: socket.socket, address: Any) -> Any:
+        _guard(conn, address)
+        return original(self, conn, address)
+
+    proactor.connect = guarded
+    return original
+
+
+def _windows_proactor() -> type[Any] | None:
+    if sys.platform != "win32":
+        return None
+    from asyncio import windows_events  # noqa: PLC0415 - Windows only
+
+    return windows_events.IocpProactor
+
+
 def install() -> None:
     """Patch httpx, httpx2 and the socket guard. Idempotent and thread-safe. ``replay_scope`` calls it."""
     with _install_lock:
@@ -317,6 +339,9 @@ def install() -> None:
         if not _socket_originals:
             _socket_originals.update(_patch_socket())
             _socket_originals["popen"] = _patch_popen()
+            proactor = _windows_proactor()
+            if proactor is not None:
+                _socket_originals["proactor_connect"] = _patch_proactor(proactor)
 
 
 def uninstall() -> None:
@@ -331,6 +356,9 @@ def uninstall() -> None:
             socket.socket.connect_ex = _socket_originals["connect_ex"]  # type: ignore[method-assign]
             socket.getaddrinfo = _socket_originals["getaddrinfo"]
             subprocess.Popen.__init__ = _socket_originals["popen"]  # type: ignore[method-assign]
+            proactor = _windows_proactor()
+            if proactor is not None and "proactor_connect" in _socket_originals:
+                proactor.connect = _socket_originals["proactor_connect"]
             _socket_originals.clear()
 
 
