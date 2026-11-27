@@ -1,0 +1,17 @@
+{
+  "name": "@viewportai/evals-example-approval-gate",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc -p . && node --experimental-strip-types --disable-warning=ExperimentalWarning main.ts"
+  },
+  "dependencies": {
+    "@viewportai/evals": "workspace:*",
+    "ai": "7.0.181",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "5.9.3"
+  }
+}

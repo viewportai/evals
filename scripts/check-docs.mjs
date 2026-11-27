@@ -9,6 +9,10 @@
 //   viewport_evals plugin on (as users get it); others run as a script.
 // - A YAML block with a top-level `input:` or `cases:` key is a case file: `viewport-evals validate` must accept it.
 //
+// README.md cannot include files on GitHub, so a README block preceded by `<!-- include: examples/<path>[#region] -->`
+// must equal that file (or region) byte for byte, and a block preceded by `<!-- output: examples/<path> [...] -->`
+// must equal the stdout of running each listed example with no keys. README code and output are real, not retyped.
+//
 // Usage: node scripts/check-docs.mjs [path-filter]
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -82,6 +86,35 @@ const run = (cmd, args, cwd) =>
 
 const fence = /^```([\w-]*)([^\n]*)\n([\s\S]*?)^```$/gm;
 
+/** A file's text, or one `#region` of it (markers dropped, common indentation removed). */
+const regionOf = (abs, region) => {
+  const src = readFileSync(abs, "utf8");
+  if (!region) return src;
+  const lines = src.split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^\\s*(//|#)\\s*#?region ${region}\\s*$`).test(l));
+  const end = lines.findIndex((l, i) => i > start && /^\s*(\/\/|#)\s*#?endregion\b/.test(l));
+  if (start < 0 || end < 0) return null;
+  const body = lines.slice(start + 1, end);
+  const indent = Math.min(...body.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+  return `${body.map((l) => l.slice(indent)).join("\n")}\n`;
+};
+
+/** Run one example the way `make examples` does (keyless, CI on) and return its stdout. */
+const exampleOutput = (path) => {
+  const abs = join(root, path);
+  const ts = path.endsWith(".ts");
+  const args = ts
+    ? [process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", abs]]
+    : ["uv", ["run", "--project", py, "python", abs]];
+  return execFileSync(args[0], args[1], {
+    cwd: dirname(abs),
+    env: { ...env, CI: "true", NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 120_000,
+  }).toString();
+};
+let mirrored = 0;
+
 for (const file of files) {
   const text = readFileSync(join(root, file), "utf8");
   if (text.includes("—")) fail(`${file}: contains an em dash`);
@@ -115,6 +148,31 @@ for (const file of files) {
         if (!open.test(src) || !close.test(src)) fail(`${file}: region "${region}" not found in ${target}`);
       }
       if (!/\blang="[\w-]+"/.test(m[1])) fail(`${file}: include needs lang="...": ${m[2]}`);
+    }
+  }
+  if (file === "README.md") {
+    for (const m of text.matchAll(fence)) {
+      const marker = /<!--\s*(include|output):\s*(.+?)\s*-->\s*$/.exec(
+        text.slice(0, m.index).trimEnd().split("\n").pop(),
+      );
+      if (!marker) continue;
+      const [, kind, spec] = marker;
+      for (const target of kind === "include" ? [spec] : spec.split(/\s+/)) {
+        const [path, region] = target.split("#");
+        if (!path.startsWith("examples/") || !existsSync(join(root, path))) {
+          fail(`${file}: <!-- ${kind}: ${target} --> does not name a file under examples/`);
+          continue;
+        }
+        try {
+          const want = kind === "include" ? regionOf(join(root, path), region) : exampleOutput(path);
+          if (want === null) fail(`${file}: region "${region}" not found in ${path}`);
+          else if (want !== m[3])
+            fail(`${file}: block differs from ${kind === "include" ? target : `the output of ${path}`}:\n${want}`);
+          else mirrored++;
+        } catch (err) {
+          fail(`${file}: running ${path} failed:\n${`${err.stdout ?? ""}${err.stderr ?? ""}`.trim().slice(-2500)}`);
+        }
+      }
     }
   }
   if (filter && !file.includes(filter)) continue;
@@ -168,5 +226,7 @@ for (const file of files) {
   }
 }
 clean();
-console.log(`${files.length} files, ${ran} snippets ran, ${skipped} norun, ${includes} includes checked`);
+console.log(
+  `${files.length} files, ${ran} snippets ran, ${skipped} norun, ${includes} includes checked, ${mirrored} README blocks match an example or its output`,
+);
 if (failed > 0) process.exit(1);

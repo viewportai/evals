@@ -1,0 +1,14 @@
+name: Feature request
+description: Propose an addition or change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: Problem, description: "What you are trying to test and why it is hard today" }
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes: { label: Proposal, description: "API or YAML sketch in Python and TypeScript, if you have one. Both languages must give the same verdict." }
+  - type: textarea
+    id: alternatives
+    attributes: { label: Alternatives, description: "Workarounds you tried (plugins under `use:`, custom matchers)" }

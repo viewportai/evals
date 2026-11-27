@@ -5,7 +5,7 @@ trace into a regression test; the new version of the agent then runs against the
 the test asserts how its behavior differs from production.
 
 - `langfuse-export.json`: the production trace (a crafted sample in Langfuse's documented trace export format).
-- `#region import`: `npx @viewportai/evals import langfuse-export.json --case refund-from-prod --tag golden` wrote
+- `#region import`: `pnpm exec viewport-evals import langfuse-export.json --case refund-from-prod --tag golden` wrote
   `evals/refund-from-prod.yaml` and its fixture (the run is the trace, `source: imported`);
   `run --mode rescore --accept` filled the `~` placeholders. Online, `import langfuse:<trace id>` does the same
   with `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.

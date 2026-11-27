@@ -1,0 +1,23 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: { label: Version, description: "Package and version (npm @viewportai/evals or PyPI viewport-evals), or the commit if built from source" }
+    validations: { required: true }
+  - type: dropdown
+    id: language
+    attributes: { label: Language, options: [TypeScript, Python, Both] }
+    validations: { required: true }
+  - type: input
+    id: stack
+    attributes: { label: Agent stack, description: "For example: Anthropic SDK, OpenAI Agents SDK, LangGraph, AI SDK, Claude Agent SDK, plain loop" }
+  - type: textarea
+    id: repro
+    attributes: { label: Reproduction, description: "Smallest case file, fixture and code that show the problem. Remove any secrets from fixtures." }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Expected and actual behavior, description: "Paste the verdict or error output as printed." }
+    validations: { required: true }

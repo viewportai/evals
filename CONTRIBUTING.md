@@ -1,28 +1,67 @@
 # Contributing to Viewport Evals
 
 Thanks for helping. This repo holds two packages that implement one spec: `ts/` (npm `@viewportai/evals`) and
-`python/` (PyPI `viewport-evals`). A behavior change lands in both, with a conformance vector in `spec/` that proves
-they agree.
+`python/` (PyPI `viewport-evals`), plus the results viewer in `viewer/` that ships inside both. A behavior change
+lands in both languages, with a conformance vector in `spec/` that proves they agree.
 
 ## Setup
 
-Requirements: Node 22+, pnpm through corepack, Python 3.11+, uv.
+Requirements: Node 22+ with corepack (it provides the pinned pnpm), Python 3.11+, and uv.
+
+Until `@viewportai/core` and `viewport-core` are published, this repo builds against a sibling checkout of the
+`core` repo at `../core`: pnpm links `../core/ts` and uv installs `../core/python` in editable mode. Core's TypeScript
+package must be built once (and again after you change it):
 
 ```sh
-make setup     # installs both languages
-make check     # lint, types, tests, conformance, build, examples, docs
+git clone https://github.com/viewportai/core.git
+git clone https://github.com/viewportai/evals.git
+(cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
+cd evals
+make setup        # pnpm install and uv sync --all-extras
+make check        # everything CI runs, in order
 ```
 
-Until `@viewportai/core` is published, this repo expects the `core` repo checked out next to it (`../core`), linked
-by path in both languages.
+## Make targets
+
+| Target | What it runs |
+|---|---|
+| `make check` | `lint types test conformance build examples docs`; run it before every PR |
+| `make lint` / `make fix` | Biome for TypeScript, Ruff for Python (`fix` applies the fixes) |
+| `make types` | `tsc --noEmit`, pyright and mypy, all strict |
+| `make test` | vitest and pytest with coverage |
+| `make conformance` | every vector in `spec/conformance/` through both implementations; fails on any difference |
+| `make build` | the viewer, the npm package (publint, attw) and the wheel, plus pack and wheel checks |
+| `make examples` | every example in `examples/` with no API keys and `CI=true` (strict replay) |
+| `make docs` | README and `docs/` snippets run; includes, links and README outputs are checked |
+
+## Examples
+
+Examples are the docs: every page includes its code from `examples/`, and each example exists in both languages.
+
+```sh
+node scripts/run-examples.mjs                         # all of them (what make examples runs, after build-dist)
+node scripts/run-examples.mjs marketing-send booking  # only these, both languages
+```
+
+Inside one example: `corepack pnpm test` in `examples/ts/<name>`, or
+`uv run --project ../../../python pytest main.py` in `examples/python/<name>`. Run `make build-dist` first on a fresh
+checkout; examples import the built TypeScript package. Examples use scripted models or recorded fixtures, never keys.
+
+## Docs
+
+`docs/**/*.mdx` never contain copied code: they use `<include lang="...">../../examples/...#region</include>`. The
+README cannot include files on GitHub, so its blocks carry `<!-- include: examples/... -->` (the block must equal the
+file byte for byte) and `<!-- output: examples/... -->` (the block must equal that example's real stdout).
+`make docs` enforces both.
 
 ## Rules
 
-- Conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
+- Conventional commits: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `build:`, `chore:`, with an optional scope
+  (`fix(ts):`, `feat(viewer):`). Small commits, one change each.
 - Every behavior change has a test in both languages, and a conformance vector when it is observable across them.
 - Messages come from `spec/messages/v1.yaml`. Changing wording means a new catalog version, never an in-place edit.
 - Strict types in both languages, lint clean, coverage on the core modules stays above 90%.
-- Examples and docs snippets run with no API keys (recorded fixtures or scripted fakes).
+- Examples and docs snippets run with no API keys.
 - Writing style: direct, specific, no em dashes.
 
 ## Conformance
@@ -30,3 +69,7 @@ by path in both languages.
 `spec/conformance/` holds language-neutral vectors. `node scripts/conformance.mjs` runs both implementations and
 fails on any difference. `--fill` writes missing `expected` blocks from the TypeScript implementation; review every
 filled block before committing it.
+
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md). Never open a public issue for one.

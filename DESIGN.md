@@ -1329,7 +1329,7 @@ Shared
 - [x] v1 standout features (20.0 order; 20.10 binding): invariants, simulated clock (DBOS async + sync verified; Temporal deferred), worlds + packs, CR-EVALS-4 multi-episode, trace-to-test (importers, diff, baseline, replay.tools), exporters, results dir + ui, glob names, expect.when, model matrix + flake detection (85f8640), simulated users hook + openevals bridge (6a58c08)
 - [x] Score export reporters (langfuse, braintrust, langsmith, phoenix, otel; byte-identical goldens in spec/exporters); results viewer (static results-dir contract agreed with Console, 20.10; Console lead builds `viewer/` on a `viewer/*` branch); additions in 20.8
 - [x] Adversarial review: 3 rounds; closed with zero high/critical; final mediums fixed (770f745)
-- [x] `make check` green (2026-11-25), merged to main locally (fast-forward)
+- [x] `make check` green; merged to main and pushed; CI run 45772778660 green on Linux, macOS and Windows at 43fff80
 
 Follow-ups (found by the docs pass and Harrison, not yet done):
 - [x] Python `trace()` lacks TS's `replay` (hosts/ignore/redact) option.

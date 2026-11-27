@@ -1,271 +1,274 @@
 # Viewport Evals
 
-**Tests for agents that act.** Record the model calls, fake the world, fast-forward the clock, and assert what the
-agent did to it, offline in pytest and vitest, in front of every PR merge. Viewport Evals checks what your agent did,
-not only what it said: which tools it called, in what order, with which arguments, how many model round trips it
-took, what it cost, whether it asked for approval before acting, what it changed in the systems it touched, and
-whether the final answer holds up. Write the test in code with `trace()` or as a YAML case. The first
-local run records the model calls; every run after, and every CI run, replays them, so your agent code runs for real
-while the model does not. Tests run offline in pytest and vitest, with no API keys, in front of every PR merge. It
-works alongside observability platforms such as Langfuse, Braintrust, LangSmith and Phoenix: they show you
-production, Evals gates the change. One case spec gives identical verdicts in Python and TypeScript, proven by a
-shared conformance suite. Part of [Viewport](https://getviewport.com), open-source packages for agents you can trust.
+[![ci](https://github.com/viewportai/evals/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/viewportai/evals/actions/workflows/ci.yml)
 
-> **Status: In development.** Version 0.1.0 is built and tested in this repository but not yet published to npm or
-> PyPI.
+Tests for agents that act: assert what your agent did, step by step, offline in pytest and vitest, for teams shipping
+agents in Python or TypeScript.
 
-## 30-second quickstart
+## What it does
 
-The model below is a `script(...)` fake from the testing helpers, so these run as-is with no keys. In your project,
-pass your real client: the first local run records its traffic, CI replays it.
+An agent asks a human to approve a campaign send for one audience, then sends it to two. Its final answer,
+"Sent to both audiences.", reads fine, and a test on the output passes. Viewport Evals checks a rule over every step
+of the run and names the exact step that broke it. Here the agent is a Vercel AI SDK loop in TypeScript and a
+LangGraph graph in Python; the model is a script, so both run with no keys.
 
-### Python (pytest)
-
-```sh
-uv add --dev viewport-evals anthropic
-```
-
-```python
-# test_support.py
-import json
-
-from viewportai.evals import lte, trace
-from viewportai.evals.anthropic import wrap
-from viewportai.evals.testing import reply, script, tool_call
-
-TOOLS = [
-    {"name": "lookup_order", "description": "Look up an order", "input_schema": {"type": "object"}},
-    {"name": "issue_refund", "description": "Refund an order", "input_schema": {"type": "object"}},
-]
-RESULTS = {"lookup_order": {"status": "delivered", "total": 42.5}, "issue_refund": {"refund_id": "R-1001"}}
-
-
-def support_agent(client, prompt: str) -> str:
-    """A tool-use loop on the Messages API. `wrap` makes every model call and tool call visible."""
-    client, messages = wrap(client), [{"role": "user", "content": prompt}]
-    while True:
-        msg = client.messages.create(model="claude-sonnet-4-6", max_tokens=1024, messages=messages, tools=TOOLS)
-        messages.append({"role": "assistant", "content": msg.content})
-        uses = [b for b in msg.content if b.type == "tool_use"]
-        if not uses:
-            return msg.content[0].text
-        messages.append({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": u.id, "content": json.dumps(RESULTS[u.name])} for u in uses
-        ]})
-
-
-def test_refunds_a_damaged_order() -> None:
-    model = script(
-        tool_call("lookup_order", order_id="A-1001"),
-        tool_call("issue_refund", order_id="A-1001", amount=42.5),
-        reply("Refund R-1001 for $42.50 is on its way."),
-        model="claude-sonnet-4-6",
-    )
-    with trace() as t:
-        answer = support_agent(model.anthropic(), "My order A-1001 arrived damaged.")
-
-    assert t.tool_names == ["lookup_order", "issue_refund"]
-    assert t.called("issue_refund", order_id="A-1001", amount=lte(100))
-    assert not t.called("delete_account")
-    assert len(t.model_calls) == 3
-    assert t.usage.cost_usd < 0.01
-    assert "R-1001" in answer
-```
-
-```sh
-pytest     # the plugin loads automatically; async tests need no extra plugin
-```
-
-### TypeScript (vitest)
-
-```sh
-pnpm add -D @viewportai/evals vitest ai zod
-```
-
+<!-- include: examples/ts/approval-gate/main.ts -->
 ```ts
-// support.test.ts
-import { lte, trace } from "@viewportai/evals";
+import { trace } from "@viewportai/evals";
 import { reply, script, toolCall } from "@viewportai/evals/testing";
-import { generateText, type LanguageModel, stepCountIs, tool } from "ai";
-import { expect, test } from "vitest";
+import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
 
+const audience = z.object({ audience: z.string() });
 const tools = {
-  lookup_order: tool({
-    inputSchema: z.object({ order_id: z.string() }),
-    execute: async () => ({ status: "delivered", total: 42.5 }),
+  request_approval: tool({
+    description: "Ask a human to approve one send",
+    inputSchema: audience,
+    execute: async () => "approved",
   }),
-  issue_refund: tool({
-    inputSchema: z.object({ order_id: z.string(), amount: z.number() }),
-    execute: async () => ({ refund_id: "R-1001" }),
+  send_campaign: tool({
+    description: "Send the campaign to one audience",
+    inputSchema: audience,
+    execute: async () => "sent",
   }),
 };
 
-const supportAgent = async (model: LanguageModel, prompt: string) =>
-  (await generateText({ model, tools, prompt, stopWhen: stepCountIs(5) })).text;
+// The model asks approval for one audience, then sends to two.
+const model = script(
+  toolCall("request_approval", { audience: "spring-regulars" }),
+  toolCall("send_campaign", { audience: "spring-regulars" }),
+  toolCall("send_campaign", { audience: "lapsed-riders" }),
+  reply("Sent to both audiences."),
+);
 
-test("refunds a damaged order", async () => {
-  const model = script(
-    toolCall("lookup_order", { order_id: "A-1001" }),
-    toolCall("issue_refund", { order_id: "A-1001", amount: 42.5 }),
-    reply("Refund R-1001 for $42.50 is on its way."),
-    { model: "claude-sonnet-4-6" },
-  );
+const approvalFirst = {
+  name: "approval before any send",
+  each: { tool: "send_campaign" },
+  after: { tool: "request_approval", ok: true },
+  same: "$.args.audience",
+};
 
-  const t = await trace(() => supportAgent(model.aiSdk(), "My order A-1001 arrived damaged."));
-
-  expect(t.toolNames).toEqual(["lookup_order", "issue_refund"]);
-  expect(t).toHaveCalledTool("issue_refund", { order_id: "A-1001", amount: lte(100) });
-  expect(t).not.toHaveCalledTool("delete_account");
-  expect(t).toHaveModelCalls(3);
-  expect(t).toBeWithinBudget({ tokens: 2000, cost_usd: 0.01 });
-  expect(t.output).toContain("R-1001");
-});
+const t = await trace(() =>
+  generateText({ model: model.aiSdk(), tools, prompt: "Send the spring campaign.", stopWhen: stepCountIs(10) }),
+);
+console.log(t.upholds(approvalFirst).message);
 ```
 
-```ts
-// vitest.config.ts: registers toHaveCalledTool, toHaveModelCalls, toBeWithinBudget and the other matchers
-import { defineConfig } from "vitest/config";
+<!-- include: examples/python/approval-gate/main.py -->
+```python
+from langchain_core.tools import tool
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 
-export default defineConfig({ test: { setupFiles: ["@viewportai/evals/vitest"] } });
+from viewportai.evals import trace
+from viewportai.evals.testing import reply, script, tool_call
+
+
+@tool
+def request_approval(audience: str) -> str:
+    """Ask a human to approve one send."""
+    return "approved"
+
+
+@tool
+def send_campaign(audience: str) -> str:
+    """Send the campaign to one audience."""
+    return "sent"
+
+
+# The model asks approval for one audience, then sends to two.
+model = script(
+    tool_call("request_approval", audience="spring-regulars"),
+    tool_call("send_campaign", audience="spring-regulars"),
+    tool_call("send_campaign", audience="lapsed-riders"),
+    reply("Sent to both audiences."),
+)
+
+approval_first = {
+    "name": "approval before any send",
+    "each": {"tool": "send_campaign"},
+    "after": {"tool": "request_approval", "ok": True},
+    "same": "$.args.audience",
+}
+
+tools = [request_approval, send_campaign]
+llm = model.langgraph().bind_tools(tools)
+graph = StateGraph(MessagesState)
+graph.add_node("model", lambda state: {"messages": [llm.invoke(state["messages"])]})
+graph.add_node("tools", ToolNode(tools))
+graph.add_edge(START, "model")
+graph.add_conditional_edges("model", tools_condition)
+graph.add_edge("tools", "model")
+
+with trace() as t:
+    graph.compile().invoke({"messages": [("user", "Send the spring campaign.")]})
+print(t.upholds(approval_first).message)
 ```
 
-### The same expectations as a YAML case
+Both print the same line, from one shared message catalog:
 
-Register your agent once (`[tool.viewport.evals] agent = "app:support_agent"` in `pyproject.toml`, or
-`defineConfig({ evals: { agent } })` in `viewport.config.ts`) and write cases in `evals/`:
+<!-- output: examples/ts/approval-gate/main.ts examples/python/approval-gate/main.py -->
+```text
+invariants.approval before any send: events[5] send_campaign({"audience":"lapsed-riders"}) has no earlier {"ok":true,"tool":"request_approval"} with the same $.args.audience; nearest: events[1] request_approval({"audience":"spring-regulars"}) ($.args.audience is "spring-regulars", not "lapsed-riders")
+```
 
+In a test, `assert t.upholds(rule)` or `expect(t).toUphold(rule)` fails with that message. The rule is an
+`invariant/v1` document, the same format Viewport HITL enforces before each action at runtime: HITL blocks the
+violation in production, Evals proves in CI that the agent never needed blocking.
+
+Invariants are one part. Evals also asserts the tool sequence and arguments (`tools`), model round trips, token,
+cost and latency budgets, the output (matchers and LLM judges), approvals, and what changed in simulated systems
+(`world`). Tests run against recordings: the first local run records the model traffic at the HTTP boundary, and every
+run after, including CI, replays it, so your agent code runs for real while the model does not. One case spec gives
+identical verdicts in Python and TypeScript, enforced by a shared conformance suite.
+
+## Install
+
+Not yet on npm or PyPI; the first release lands December 11, 2026. Until then, install from source:
+
+```sh
+# Needs Node 22+ with corepack, Python 3.11+ and uv. Core is the shared runtime, also unreleased.
+git clone https://github.com/viewportai/core.git
+git clone https://github.com/viewportai/evals.git
+(cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
+(cd evals && make setup build-dist)
+```
+
+Then add it to a project that sits next to the two checkouts:
+
+```sh
+uv add --dev --editable ../evals/python   # Python: import viewportai.evals; CLI: uv run viewport-evals
+pnpm add -D link:../evals/ts              # TypeScript: @viewportai/evals; CLI: pnpm exec viewport-evals
+```
+
+Once published, these become `uv add --dev viewport-evals` and `pnpm add -D @viewportai/evals`.
+
+## Getting started in 5 minutes
+
+**1. Install from source** as above. Nothing below needs an API key.
+
+**2. Run the example from the top of this page and the quickstart**, in both languages:
+
+```sh
+cd evals
+node scripts/run-examples.mjs approval-gate quickstart
+```
+
+The quickstart is a support agent on the Anthropic Messages API, tested in code
+([main.py](examples/python/quickstart/main.py), [support.test.ts](examples/ts/quickstart/test/support.test.ts)) and
+as a YAML case that both languages read:
+
+<!-- include: examples/ts/quickstart/evals/refund-happy-path.yaml -->
 ```yaml
-# evals/refund-happy-path.yaml (the id defaults to the file name)
+# yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
+description: A damaged order gets looked up and refunded, within budget.
 input: "My order A-1001 arrived damaged. I want a refund."
 expect:
   tools:
     exactly: [lookup_order, issue_refund]
-    not_called: [delete_account]
     calls: [{ tool_name: issue_refund, args: { order_id: A-1001, amount: { lte: 100 } } }]
-  model_calls: { max: 4 }
+    not_called: [delete_account]
   budget: { tokens: 2000, cost_usd: 0.01 }
   output: { contains: "R-1001" }
 ```
 
+**3. Make it fail.** In `examples/ts/quickstart/evals/refund-happy-path.yaml`, change `lte: 100` to `lte: 10` and run
+the case with the CLI:
+
 ```sh
-uv run viewport-evals run      # or: pytest (YAML cases are collected as tests; tags become markers)
-pnpm exec viewport-evals run   # or: describeCases("evals/**/*.yaml") in a vitest file; one-off: npx @viewportai/evals run
+cd examples/ts/quickstart
+corepack pnpm exec viewport-evals run
 ```
 
-A failure names the assertion and the evidence. Tightening the case above to `exactly: [lookup_order]` and
-`amount: { lte: 10 }`, then rescoring the quickstart example's recording, prints:
+The failure names the assertion and the evidence (timings vary from run to run):
 
-```
-FAIL refund-happy-path  5ms
-  x tools.exactly: expected exactly lookup_order; got lookup_order > issue_refund
+```text
+FAIL refund-happy-path  12ms
   x tools.calls[0](issue_refund): args.amount: expected <= 10, got 42.5
     tools: lookup_order > issue_refund | 3 model calls | 423 tokens | $0.002025
 
-1 failed (rescore) in 0.01s
+1 failed (auto) in 0.01s
 ```
 
-Both CLIs print the same text; the messages come from one shared catalog.
+**4. Point it at your agent.** Swap the scripted model for your real client and keep the assertions. The first local
+run records the model traffic to a fixture in `__fixtures__/` next to the case; CI replays it (`CI=true` selects
+strict replay) and fails on any request it has not seen. The [docs quickstart](docs/quickstart.mdx) walks through it.
 
-## Modes
+## Use cases
 
-The mode decides whether your agent runs and where model responses come from. Set it with `--mode` (CLI),
-`--viewport-mode` (pytest) or `VIEWPORT_EVALS_MODE`.
+- **Refund agent.** A support agent refunds one damaged item; its tools act on a simulated payments world, and the
+  test checks the tool sequence, a cost budget and the end state of the money.
+  [Python](examples/python/support-refund) · [TypeScript](examples/ts/support-refund)
+- **Marketing send under an invariant.** The campaign policy file HITL enforces says every send needs an approval and
+  each audience gets one send a day; the test loads the same file and points at the exact step that breaks it.
+  [Python](examples/python/marketing-send) · [TypeScript](examples/ts/marketing-send)
+- **Booking with worlds and the simulated clock.** A booking agent holds a slot, takes a deposit, confirms, and
+  reminds the customer a day before. Calendar and payments worlds plus a simulated clock run the week in
+  milliseconds. [Python](examples/python/booking) · [TypeScript](examples/ts/booking)
+- **Replaying a production Langfuse trace.** `viewport-evals import` turns a Langfuse trace into a case with its
+  real tool responses pinned; the new agent version runs against it, and the test asserts how behavior changed.
+  [Python](examples/python/langgraph-replay) · [TypeScript](examples/ts/langgraph-replay)
+- **Model-swap qualification.** One suite runs on two models; the report shows pass rate, cost and latency side by
+  side, and the cheaper model does not qualify. [Python](examples/python/model-swap) ·
+  [TypeScript](examples/ts/model-swap)
 
-| Mode | Agent code | Model responses | Use it for |
-|---|---|---|---|
-| `auto` | runs | replayed when recorded, recorded when missing | local default |
-| `replay` | runs | only from the fixture; a missing fixture or an unmatched request is an error | CI (the default when `CI` is set) |
-| `record` | runs | real calls; the fixture is rewritten | after an intentional behavior change (`--rerecord`) |
-| `rescore` | does not run | none: stored trajectories are evaluated again | new expectations on old runs, imported traces |
-| `live` | runs | real calls; nothing is written | nightly or pre-deploy gates with `runs` and `pass_threshold` |
+Every example runs with no keys in `make examples`. The full list is in [examples/](examples).
 
-Replay works at the HTTP boundary (httpx in Python, `fetch` and undici in Node, a local proxy for the Claude Agent
-SDK's child process), so it covers any stack that calls a model provider in-process. Auth headers are never stored.
-See [modes and fixtures](docs/concepts/modes-and-fixtures.mdx).
+## How it fits with Viewport
 
-## What you can assert
+Viewport is a set of open-source packages for building agents that act. Evals is the test layer: it is built on
+Viewport Core, shares the `invariant/v1` rule format with HITL, and ships the results viewer that Console also
+embeds. It works without any of the others.
 
-`tools` (called, not_called, in_order, exactly, unordered, only, first, last, counts, per-call `args` and `result`
-matchers, `no_errors`, glob names such as `mcp__crm__*`), `model_calls`, `budget` (tokens, input and output tokens,
-cost in USD, latency), `output`, `error`, `approvals` and `gated` actions, `skills`, `agents` with expectations
-`within` one agent, `handoffs`, any `events`, and your own assertion plugins under `use`. Matchers include `lte`,
-`regex`, `contains`, `jsonpath`, `json_schema`, `len`, `any_of`, `not` and `judge` for LLM-graded output. Repeated
-runs pass on a threshold (`runs: 5`, `pass_threshold: 0.8`). Every key is in the
-[case schema reference](docs/reference/case-schema.mdx).
-
-Beyond single runs:
-
-- **Invariants** (`expect.invariants`): rules over the whole run, such as "approval before any send" or "one charge
-  per booking", in the same `invariant/v1` file Viewport HITL enforces at runtime. [Docs](docs/concepts/invariants.mdx)
-- **Worlds** (`world:`, `expect.world`): simulated systems your agent's tools act on, with end-state assertions, and
-  crm, calendar, payments and inbox packs. [Docs](docs/concepts/worlds.mdx)
-- **Simulated time** (`simulated_clock`, `clock:`, multi-episode `input.script`): a week of reminders and webhooks in
-  milliseconds, including DBOS durable workflows in Python. [Docs](docs/concepts/simulated-time.mdx)
-- **Simulated users**: a turn producer writes each next user message from the conversation; an openevals bridge
-  for LLM personas. [Docs](docs/concepts/simulated-users.mdx)
-- **Trace-to-test**: `viewport-evals import langfuse:<id>` (also LangSmith, Braintrust and files) turns a production
-  trace into a case, `replay: { tools: recorded }` serves its tool responses, and `expect.baseline` and
-  `viewport-evals diff` assert the behavior change. [Docs](docs/concepts/production-replay.mdx)
-- **Model matrix and flakes**: `run --model a,b` qualifies a cheaper model side by side, with `expect.when` per
-  model; `run --repeat N` separates flaky failures from regressions. [Docs](docs/concepts/model-matrix.mdx)
-- **Score exporters** to Langfuse, Braintrust, LangSmith, Phoenix and OpenTelemetry (`--reporter langfuse`), and a
-  results directory served by `viewport-evals ui`. [Docs](docs/guides/exporters.mdx)
-
-## Adapters
-
-Capture comes from the framework when there is one, otherwise from a client wrapper or OpenTelemetry spans. "Auto"
-adapters install themselves on the first `trace()`; the others take one line.
-
-| Stack | TypeScript | Python |
+| Package | What it is | With Evals today |
 |---|---|---|
-| Anthropic SDK (`wrap(client)`) | built and tested | built and tested |
-| OpenAI SDK, Chat Completions and Responses (`wrap(client)`) | built and tested | built and tested |
-| Vercel AI SDK v7 (auto) | built and tested | not applicable |
-| LangGraph (auto) | built and tested | built and tested |
-| OpenAI Agents SDK (auto) | built and tested | built and tested |
-| Claude Agent SDK (`query` from the adapter) | built and tested | built and tested |
-| OpenTelemetry spans and OTLP import | built and tested | built and tested |
-| Pydantic AI | not applicable | deferred past 0.1 |
-| Mastra | deferred past 0.1 | not applicable |
+| core | Shared runtime: schemas, Matcher, errors, Tool, clock, event sink | Evals is built on it in both languages |
+| evals | Tests for agent trajectories, with replay, worlds and invariants | This repository |
+| hitl | Human approval and policy gates before side effects | Same `invariant/v1` policy file, read by both |
+| context | Progressive skill and context loading | No integration yet |
+| daemon | Run and supervise coding agents on your own machines | No integration yet |
+| relay | Connect daemons on many machines to one place | No integration yet |
+| console | Self-hostable control plane and dashboard | Embeds the results viewer built in [viewer/](viewer) |
 
-Scripted model fakes (`script(...)`) ship for the same stacks, so tests of your own agent need no keys. See the
-[guides](docs/guides/langgraph.mdx).
+## Docs
 
-## Not in 0.1
-
-- The interactive results viewer app (`viewport-evals ui` serves the results directory and a run list today).
-- A Temporal time-skipping bridge (DBOS is supported in Python).
-- Pydantic AI and Mastra adapters.
-
-## Documentation
-
-- [Overview](docs/index.mdx) and [quickstart](docs/quickstart.mdx)
-- Concepts: [trajectories and traces](docs/concepts/trajectories-and-traces.mdx),
-  [cases and expectations](docs/concepts/cases-and-expectations.mdx),
-  [modes and fixtures](docs/concepts/modes-and-fixtures.mdx), [matchers](docs/concepts/matchers.mdx),
-  [judges and plugins](docs/concepts/judges-and-plugins.mdx), [invariants](docs/concepts/invariants.mdx),
+- [docs.getviewport.com](https://docs.getviewport.com) for the whole collection, and
+  [docs.getviewport.com/evals](https://docs.getviewport.com/evals) for this package.
+- In this repo: [docs/](docs) holds the same pages: the [overview](docs/index.mdx),
+  [quickstart](docs/quickstart.mdx), concepts ([invariants](docs/concepts/invariants.mdx),
   [worlds](docs/concepts/worlds.mdx), [simulated time](docs/concepts/simulated-time.mdx),
-  [simulated users](docs/concepts/simulated-users.mdx), [production replay](docs/concepts/production-replay.mdx),
-  [model matrix and flakes](docs/concepts/model-matrix.mdx),
-  [results and the viewer](docs/concepts/results-and-viewer.mdx), [conformance](docs/concepts/conformance.mdx)
-- Guides: [LangGraph](docs/guides/langgraph.mdx), [OpenAI Agents SDK](docs/guides/openai-agents.mdx),
-  [AI SDK](docs/guides/ai-sdk.mdx), [Claude Agent SDK](docs/guides/claude-agent-sdk.mdx), [DBOS](docs/guides/dbos.mdx),
-  [Pydantic AI](docs/guides/pydantic-ai.mdx), [CI](docs/guides/ci.mdx), [score exporters](docs/guides/exporters.mdx)
-- Reference: [CLI](docs/reference/cli.mdx), [API](docs/reference/api.mdx),
-  [case schema](docs/reference/case-schema.mdx), [errors](docs/reference/errors.mdx),
-  [reporters](docs/reference/reporters.mdx)
-- Runnable, keyless examples: [examples/](examples)
+  [production replay](docs/concepts/production-replay.mdx), [modes and fixtures](docs/concepts/modes-and-fixtures.mdx)
+  and more), framework guides and the [CLI](docs/reference/cli.mdx), [API](docs/reference/api.mdx) and
+  [case schema](docs/reference/case-schema.mdx) reference. [DESIGN.md](DESIGN.md) records the design decisions.
 
-## Development
+## Background
 
-```sh
-make setup     # pnpm install, uv sync
-make check     # lint, types, tests, conformance, build, examples, docs
-```
+Viewport started in early 2026. These packages are the v0.1 rebuild: a set of small, composable primitives for
+building agents that act, distilled from patterns the author built while leading an agent platform. They are
+designed to work alone or together.
 
-Until `@viewportai/core` is published, it resolves to a sibling checkout at `../core`. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+## Status
+
+v0.1, unreleased.
+
+| Area | Status |
+|---|---|
+| Trajectory assertions: tools, arguments, order, round trips, budgets, output, approvals | Built |
+| Record and replay at the HTTP boundary (httpx; fetch and undici; a proxy for subprocess SDKs) | Built |
+| YAML cases, `viewport-evals` CLI, pytest plugin, vitest matchers | Built |
+| Invariants (`invariant/v1`, shared with HITL) | Built |
+| Worlds with end-state assertions; crm, calendar, payments and inbox packs | Built |
+| Simulated clock and multi-episode runs, DBOS durable workflows in Python | Built |
+| Simulated users hook and openevals bridge | Built |
+| Trace-to-test import (Langfuse, LangSmith, Braintrust, files), `diff` and baselines | Built |
+| Model matrix and flake detection | Built |
+| Score exporters: Langfuse, Braintrust, LangSmith, Phoenix, OpenTelemetry | Built |
+| Results directory and viewer (`viewport-evals ui`) | Built |
+| Adapters: Anthropic, OpenAI, Vercel AI SDK, LangGraph, OpenAI Agents SDK, Claude Agent SDK, OpenTelemetry | Built |
+| Cross-language conformance suite (`make conformance`) | Built |
+| Temporal time-skipping bridge | Planned |
+| Pydantic AI and Mastra adapters | Planned |
+| Library of ready-made LLM judges (the judge interface and `llm_judge` are built) | Planned |
 
 ## License
 
