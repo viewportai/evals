@@ -254,11 +254,27 @@ corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
 
 `file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it.
 
+The packages under `examples/` depend on `@viewportai/evals` with `workspace:*`, which links this checkout. To copy an
+example out of the repo, change that to `^0.1.0`.
+
 ## Getting started in 5 minutes
 
-**1. Install from source** (see [From source](#from-source)). Nothing below needs an API key.
+**1. Install from the registry and run the example from the top of this page.** Nothing below needs an API key. Save
+the TypeScript example as `refunds.test.ts` and the Python example as `test_refunds.py`, then:
 
-**2. Run the example from the top of this page and the quickstart**, in both languages:
+```sh
+# TypeScript: the example imports the AI SDK, zod and vitest
+npm install -D @viewportai/evals ai zod vitest
+npx vitest run
+
+# Python: the example is a LangGraph agent
+pip install "viewport-evals[langgraph]" pytest        # or: uv add --dev "viewport-evals[langgraph]" pytest
+pytest
+```
+
+Both CLIs are named `viewport-evals`. Without installing: `npx -p @viewportai/evals viewport-evals --help`.
+
+**2. Run the repo's quickstart** from a clone (see [From source](#from-source)), in both languages:
 
 ```sh
 cd evals
@@ -390,11 +406,6 @@ embeds. It works without any of the others.
   [production replay](docs/concepts/production-replay.mdx), [modes and fixtures](docs/concepts/modes-and-fixtures.mdx)
   and more), framework guides and the [CLI](docs/reference/cli.mdx), [API](docs/reference/api.mdx) and
   [case schema](docs/reference/case-schema.mdx) reference. [DESIGN.md](DESIGN.md) records the design decisions.
-
-## Background
-
-I started Viewport in early 2026. These packages are the v0.1 rebuild: small, composable pieces for agents that act,
-shaped by what I learned leading an agent platform in production.
 
 ## Status
 

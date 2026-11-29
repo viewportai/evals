@@ -75,8 +75,12 @@ async def test_refunds_a_damaged_order() -> None:
 The pytest plugin loads on install, and `async def` tests run without pytest-asyncio.
 
 ```sh
-pip install viewport-evals    # or: uv add --dev viewport-evals
+pip install "viewport-evals[langgraph]" pytest    # or: uv add --dev "viewport-evals[langgraph]" pytest
 ```
+
+The example above is a LangGraph agent, so it needs the `langgraph` extra; save it as `test_refunds.py` and run
+`pytest`. Other adapters are separate extras. The package also installs
+a `viewport-evals` command (run YAML cases, show recorded runs, serve the results viewer): `viewport-evals --help`.
 
 Needs Python 3.11 or later. To build from source, see the [repository README](https://github.com/viewportai/evals#from-source).
 

@@ -66,8 +66,12 @@ test("refunds a damaged order", async () => {
 ```
 
 ```sh
-npm install -D @viewportai/evals    # or: pnpm add -D @viewportai/evals
+npm install -D @viewportai/evals ai zod vitest    # or: pnpm add -D @viewportai/evals ai zod vitest
 ```
+
+The example above imports the AI SDK (`ai`), `zod` and `vitest`; save it as `refunds.test.ts` and run `npx vitest run`.
+The package also installs a `viewport-evals` command (run YAML cases, show recorded runs, serve the results viewer):
+`npx -p @viewportai/evals viewport-evals --help`.
 
 Needs Node 22.3 or later. To build from source, see the [repository README](https://github.com/viewportai/evals#from-source).
 
