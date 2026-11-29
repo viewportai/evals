@@ -124,7 +124,7 @@ identical verdicts in Python and TypeScript, enforced by a shared conformance su
 
 ## Install
 
-Not yet on npm or PyPI; the first release is planned for December 2026. Until then, install from source:
+Packages are not on npm/PyPI yet; install from source:
 
 ```sh
 # Needs Node 22+ with corepack, and uv (it provides Python 3.11+ itself). Core is the shared runtime, also unreleased.

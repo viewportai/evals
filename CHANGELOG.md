@@ -41,6 +41,12 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - Keyless examples (most in both languages) and docs that include their code from them.
 - A JSON Schema for the shared price table (`evals/pricing/v1`).
 
+### Fixed
+
+- The YAML case runner installs framework adapters from `instrument` (config or `VIEWPORT_EVALS_INSTRUMENT`), like
+  `trace()` does. A case agent on LangGraph, the OpenAI Agents SDK or the AI SDK is captured without wrapping itself
+  in `trace()`; `instrument: false` turns capture off.
+
 ### Not in this release
 
 - Temporal time-skipping bridge.

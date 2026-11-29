@@ -40,7 +40,7 @@ test("refunds a damaged order", async () => {
 });
 ```
 
-Not yet on npm; the first release is planned for December 2026. Until then, install from source as the
+Packages are not on npm/PyPI yet; install from source as the
 [repository README](https://github.com/viewportai/evals#install) shows.
 
 - Repository, examples and status: [github.com/viewportai/evals](https://github.com/viewportai/evals)

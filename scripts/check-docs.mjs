@@ -129,6 +129,9 @@ for (const file of files) {
     if (![base, `${base}.mdx`, join(base, "index.mdx")].some((c) => existsSync(c)))
       fail(`${file}: broken link ${m[1]}`);
   }
+  // Markdown images need alt text (their targets are checked with the links above).
+  for (const m of prose.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g))
+    if (!m[1].trim()) fail(`${file}: image without alt text: ${m[2]}`);
   // Local images (<img src>, <picture> <source srcset>) must exist, and every <img> needs alt text.
   for (const m of prose.matchAll(/<(img|source)\b[^>]*>/g)) {
     if (m[1] === "img" && !/\balt="[^"]+"/.test(m[0])) fail(`${file}: <img> without alt text: ${m[0].slice(0, 80)}`);

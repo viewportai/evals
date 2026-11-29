@@ -64,6 +64,7 @@ from .._fixture import (
     staleness,
 )
 from .._generated import VERSION
+from .._instrument import instrument, instrument_scope
 from .._invariants.load import union_invariants
 from .._matrix import classify_flake, flake_counts, model_summary
 from .._messages import msg
@@ -259,11 +260,13 @@ async def run_agent_once(
     model: str | None = None,
     user: UserTurn | None = None,
     max_turns: int = DEFAULT_MAX_TURNS,
+    adapters: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Run the agent once across every turn (or episode) of the case, capturing events. Never raises for agent
     errors. Every call gets fresh instances of ``worlds``, shared by the turns of this run. ``on_start`` gets the
     trajectory header before the agent runs; ``on_event`` gets every event as the recorder keeps it (with its id), as
-    JSON data. A case with ``clock`` runs on its own simulated clock (``timeout_ms`` stays on wall time)."""
+    JSON data. A case with ``clock`` runs on its own simulated clock (``timeout_ms`` stays on wall time). With
+    ``adapters`` (from ``instrument()``), each agent call captures through those framework adapters only."""
     history, turns, context = _turns_of(c)
     script = _script_of(c)
     sim = _case_clock(c)
@@ -289,6 +292,10 @@ async def run_agent_once(
         recorder.emit(e.model_copy(update=update) if update else e)
         if on_event is not None:
             on_event(cast("dict[str, Any]", to_json_value(recorder.events[-1])))
+
+    def scoped() -> contextlib.AbstractContextManager[None]:
+        """One agent call captures through ``adapters`` only (``None``: whatever is installed)."""
+        return contextlib.nullcontext() if adapters is None else instrument_scope(adapters)
 
     messages = list(history)
     session: dict[str, Any] = {}
@@ -354,7 +361,7 @@ async def run_agent_once(
                     model=model,
                 )
             )
-            with with_sink(sink):
+            with scoped(), with_sink(sink):
                 r = await _call(agent, arg, threaded=timeout_ms is not None)
             finish_call(r)
 
@@ -385,6 +392,7 @@ async def run_agent_once(
                     # Spans read the scope's clock: put the simulated one there.
                     scopes.enter_context(InScope(dataclasses.replace(current_scope(), clock=sim)))
                     scopes.enter_context(with_sink(driver.sink))
+                scopes.enter_context(scoped())
                 scopes.enter_context(with_sink(sink))
                 return await _call(agent, arg, threaded=timeout_ms is not None)
 
@@ -770,6 +778,11 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                 passes += 1 if res["passed"] else 0
         else:
             _, agent = resolve_agent(c.get("agent"), config)
+            # Framework adapters from ``config.instrument`` (``True``: auto, ``False``: none, or slugs), so an agent on
+            # LangGraph or the OpenAI Agents SDK is captured without wrapping itself in ``trace()``. Their hooks are
+            # process-wide and installed at most once per process, so this is cheap on every case; each agent call
+            # captures through these adapters only, so ``instrument=False`` holds per case.
+            adapters = instrument(config.instrument)
             expects_error = c.get("expect", {}).get("error", False) is not False
             plan = min(total, len(fixture["runs"])) if effective == "replay" and fixture is not None else total
             for i in range(plan):
@@ -824,6 +837,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                                 model=opts.model,
                                 user=opts.user,
                                 max_turns=opts.max_turns,
+                                adapters=adapters,
                             )
                     if session.blocked:
                         return done(

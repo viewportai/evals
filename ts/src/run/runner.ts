@@ -71,6 +71,7 @@ import {
 import { RecordedTools, type ToolMiss } from "../replay/tools.js";
 import { DEFAULT_MAX_TURNS, nextMessage, simulatedMessage, type UserTurn } from "../simulate.js";
 import { dedupeEvents } from "../trace/dedupe.js";
+import { instrument, withInstrumentation } from "../trace/instrument.js";
 import { latencyMs, modelCalls, tokenTotals, toolNames } from "../trajectory.js";
 import { isPlainObject } from "../util.js";
 import { rebuildState } from "../world/expect.js";
@@ -350,6 +351,13 @@ async function withClockLock<T>(fn: () => Promise<T>): Promise<T> {
 
 const named = (name: string, message: string): Error => Object.assign(new Error(message), { name });
 
+/** The adapters `runCases` resolved once for the whole run. `runCase` on its own resolves them from its config. */
+const ADAPTERS = Symbol("viewportai.evals.adapters");
+type WithAdapters = RunOptions & { [ADAPTERS]?: readonly string[] };
+
+/** Install the framework adapters `config.instrument` names (`true`: auto, `false`: none, or slugs). */
+const adaptersFor = (config: ResolvedConfig): Promise<string[]> => instrument(config.instrument);
+
 /**
  * Run the agent once across every turn (or episode) of the case, capturing events. Never throws for agent errors. A
  * case with `clock` runs on its own simulated clock (`timeout_ms` stays on wall time).
@@ -375,6 +383,11 @@ export async function runAgentOnce(
     /** A simulated user writing the turns after the case's own (see `RunOptions.user`). */
     user?: UserTurn;
     maxTurns?: number;
+    /**
+     * Installed framework adapters (`instrument()`): every agent call enters their hooks in its own scope, so a case
+     * agent on LangGraph, the OpenAI Agents SDK or the AI SDK is captured without wrapping itself in `trace()`.
+     */
+    adapters?: readonly string[];
   } = {},
 ): Promise<Trajectory> {
   const { history, turns, context } = turnsOf(c);
@@ -401,6 +414,9 @@ export async function runAgentOnce(
   });
   let turn = 0;
   const { onEvent } = opts;
+  const adapters = opts.adapters ?? [];
+  /** One agent call: captured into this run, inside the adapters' scope. */
+  const callAgent = (input: CaseInput) => withSink(sink, () => withInstrumentation(adapters, () => agent(input)));
   const sink: Sink = {
     emit: (e: Event) => {
       let kept = e.turn === undefined ? { ...e, turn } : e;
@@ -472,7 +488,7 @@ export async function runAgentOnce(
       } else break;
       turn = i;
       if (text !== undefined) messages.push({ role: "user", content: text });
-      const r = await withSink(sink, () => agent(inputFor(i, null)));
+      const r = await callAgent(inputFor(i, null));
       finishCall(r);
     }
   };
@@ -507,7 +523,7 @@ export async function runAgentOnce(
       }
     };
     const call = async (input: CaseInput): Promise<unknown> => {
-      const run = async () => await withSink(sink, () => agent(input));
+      const run = async () => await callAgent(input);
       if (!sim || !busy) return await run();
       // Spans read the scope's clock: a trace scope puts the simulated clock there (its events reach our sinks too).
       return (await coreTrace(() => withSink(busy, run), { clock: sim })).result;
@@ -796,6 +812,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
       }
     } else {
       const { agent } = resolveAgent(c.agent, config);
+      const adapters = (opts as WithAdapters)[ADAPTERS] ?? (await adaptersFor(config));
       const expectsError = c.expect?.error !== undefined && c.expect.error !== false;
       const plan = effective === "replay" ? Math.min(total, (fixture as Fixture).runs.length) : total;
       for (let i = 0; i < plan; i++) {
@@ -842,6 +859,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
                 ...(opts.model !== undefined ? { model: opts.model } : {}),
                 ...(opts.user ? { user: opts.user } : {}),
                 ...(opts.maxTurns !== undefined ? { maxTurns: opts.maxTurns } : {}),
+                adapters,
                 ...observe,
               }),
             );
@@ -943,9 +961,10 @@ export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): 
   const models = [...(opts.models ?? opts.config.models ?? [])];
   const repeat = opts.repeat ?? 0;
   const jobs = cases.flatMap((lc) => (models.length ? models : [undefined]).map((model) => ({ lc, model })));
+  const adapters = await adaptersFor(opts.config);
   const verdicts = await pool(jobs, opts.concurrency ?? opts.config.concurrency, async ({ lc, model }) => {
     opts.onCaseStart?.(lc);
-    const caseOpts: RunOptions = { ...opts, mode, ...(model !== undefined ? { model } : {}) };
+    const caseOpts: WithAdapters = { ...opts, mode, ...(model !== undefined ? { model } : {}), [ADAPTERS]: adapters };
     let v = await runCase(lc, caseOpts);
     if (repeat > 0 && v.status === "fail") v = { ...v, flake: await rerun(lc, caseOpts, repeat) };
     opts.onCaseDone?.(v);

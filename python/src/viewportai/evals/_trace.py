@@ -54,7 +54,7 @@ from ._expect.plugins import AssertionPlugin, registered_assertions
 from ._expect.sequence import name_matches
 from ._fixture import FIXTURE_SCHEMA_URL, Fixture, FixtureStore, file_fixture_store
 from ._generated import VERSION
-from ._instrument import InstrumentOption, instrument
+from ._instrument import InstrumentOption, instrument, instrument_scope
 from ._invariants.evaluate import Violation, assert_invariants, find_violations
 from ._invariants.load import ResolveResult, invariant_list, resolve_expect_invariants
 from ._messages import msg
@@ -238,7 +238,7 @@ class Trace:
     def __enter__(self) -> Trace:
         if self._recorder is not None or self._final is not None:
             raise ViewportEvalsError("evals.config_invalid", "a Trace can be entered once")
-        instrument(self._instrument)
+        active = instrument(self._instrument)
         mode: Mode = self._mode or default_mode()  # pyright: ignore[reportAssignmentType]
         self._target = self._resolve_target()
         session_mode = _SESSION_MODE[mode] if self._target else None
@@ -284,6 +284,7 @@ class Trace:
             driver = self._driver
             enter(lambda: with_sink(driver.sink))
         recorder = self._recorder
+        enter(lambda: instrument_scope(active))
         enter(lambda: with_sink(recorder))
         if self._sink is not None:
             user_sink = self._sink

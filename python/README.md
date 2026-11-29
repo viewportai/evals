@@ -41,7 +41,7 @@ async def test_refunds_a_damaged_order() -> None:
 
 The pytest plugin loads on install, and `async def` tests run without pytest-asyncio.
 
-Not yet on PyPI; the first release is planned for December 2026. Until then, install from source as the
+Packages are not on npm/PyPI yet; install from source as the
 [repository README](https://github.com/viewportai/evals#install) shows.
 
 - Repository, examples and status: [github.com/viewportai/evals](https://github.com/viewportai/evals)

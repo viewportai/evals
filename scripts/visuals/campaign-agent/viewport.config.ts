@@ -1,6 +1,6 @@
 // The demo project behind the README visuals (scripts/capture-visuals.mjs copies it to /tmp/demo/campaign-agent).
 // The approval-gate example from the README, as a config agent so `viewport-evals run` can run its YAML case.
-import { defineConfig, trace } from "@viewportai/evals";
+import { defineConfig } from "@viewportai/evals";
 import { reply, script, toolCall } from "@viewportai/evals/testing";
 import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
@@ -30,16 +30,10 @@ const model = () =>
 
 export default defineConfig({
   evals: {
-    // trace() installs the AI SDK capture and returns the trajectory, which the runner adopts.
-    agent: (input) =>
-      trace(async () => {
-        const r = await generateText({
-          model: model().aiSdk(),
-          tools,
-          prompt: input.prompt,
-          stopWhen: stepCountIs(10),
-        });
-        return r.text;
-      }).then((t) => t.toTrajectory()),
+    // The runner installs the AI SDK capture (`instrument`, on by default), so the agent is plain AI SDK code.
+    agent: async (input) => {
+      const r = await generateText({ model: model().aiSdk(), tools, prompt: input.prompt, stopWhen: stepCountIs(10) });
+      return r.text;
+    },
   },
 });

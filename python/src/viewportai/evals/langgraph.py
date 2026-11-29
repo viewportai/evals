@@ -35,6 +35,7 @@ from pydantic import ConfigDict
 from viewportai.core import SinkLike
 
 from ._capture import Json, Timer, arr, emit_captured, model_call_event, obj, parse_args, usage_of
+from ._instrument import capturing
 from .testing import Script
 
 __all__ = ["ENV_VAR", "ScriptedChatModel", "ViewportCallbackHandler", "auto_instrument", "langchain_usage"]
@@ -104,6 +105,9 @@ class ViewportCallbackHandler(BaseCallbackHandler):
         self._runs: dict[UUID, _Run] = {}
 
     def _emit(self, e: Json) -> None:
+        # The global hook follows the scope's instrument option; a handler given a sink is always explicit.
+        if self.sink is None and not capturing("langgraph"):
+            return
         emit_captured(e, "framework", sink=self.sink)
 
     def _parent_of(self, parent: UUID | None) -> str | None:
@@ -297,10 +301,10 @@ _installed = False
 def auto_instrument() -> None:
     """Attach the handler to every LangChain run (opt out with ``VIEWPORT_EVALS_LANGCHAIN=false``). Idempotent."""
     global _installed  # noqa: PLW0603 - one registration per process
+    os.environ.setdefault(ENV_VAR, "true")  # an explicit "false" stays
     if _installed:
         return
     register_configure_hook(_hook_var, True, ViewportCallbackHandler, ENV_VAR)
-    os.environ.setdefault(ENV_VAR, "true")
     _installed = True
 
 

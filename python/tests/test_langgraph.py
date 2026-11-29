@@ -151,3 +151,92 @@ def test_instrument_warns_when_the_framework_is_there_but_its_adapter_fails(
     assert "langchain_core is installed but its capture adapter failed to install" in caplog.text
     assert "hook API changed" in caplog.text
     reset_instrumentation()
+
+
+def test_yaml_case_runner_captures_a_langgraph_agent_without_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner installs adapters from ``config.instrument``: a case agent that only runs a graph, with no
+    ``trace()`` of its own, is captured through ``run_cases``. ``instrument=False`` installs nothing."""
+    from viewportai.evals import LoadedCase, MemoryFixtureStore, run_cases
+    from viewportai.evals import langgraph as adapter
+    from viewportai.evals._config import resolve_config
+    from viewportai.evals._instrument import reset_instrumentation
+
+    # Start as a fresh process would: no adapter installed, hook not enabled. setenv first so monkeypatch restores
+    # the original state (absent included) after the test, whatever the install sets.
+    monkeypatch.setenv(adapter.ENV_VAR, "")
+    monkeypatch.delenv(adapter.ENV_VAR)
+    reset_instrumentation()
+
+    def agent(prompt: str) -> str:
+        _, graph = agent_for(
+            tool_call("lookup_order", order_id="A-1001"),
+            tool_call("issue_refund", order_id="A-1001", amount=42.5),
+            reply("Refund R-1001 issued."),
+        )
+        out = graph.invoke({"messages": [("user", prompt)]})
+        return str(out["messages"][-1].content)
+
+    lc = LoadedCase(
+        {
+            "id": "refund",
+            "input": "My order A-1001 arrived damaged.",
+            "expect": {
+                "tools": {"in_order": ["lookup_order", "issue_refund"]},
+                "output": {"contains": "R-1001"},
+            },
+        },
+        "evals/refund.yaml",
+        0,
+    )
+
+    def run(instrument: bool) -> Any:
+        config = resolve_config(agent=agent, instrument=instrument)
+        return run_cases([lc], config=config, mode="live", store=MemoryFixtureStore())["verdicts"][0]
+
+    off = run(False)
+    assert off["status"] == "fail"
+    assert off["runs"][0]["stats"]["tools"] == []
+
+    on = run(True)
+    assert on["status"] == "pass", on
+    assert on["runs"][0]["stats"]["tools"] == ["lookup_order", "issue_refund"]
+    assert on["runs"][0]["stats"]["model_calls"] == 3  # the framework's view replaced the fake's own: no doubles
+
+    # The hook is installed process-wide now; instrument=False still holds per case.
+    again = run(False)
+    assert again["status"] == "fail"
+    assert again["runs"][0]["stats"]["tools"] == []
+
+    # And per trace: trace(instrument=False) captures no framework events, trace() does.
+    with trace(fixture=False, allow_empty=True, instrument=False) as t:
+        agent("x")
+    assert t.tool_names == []
+    with trace(fixture=False) as t:
+        agent("x")
+    assert t.tool_names == ["lookup_order", "issue_refund"]
+    reset_instrumentation()
+
+
+async def test_concurrent_cases_keep_their_own_instrument_scope() -> None:
+    """Two cases at once, one capturing and one not: neither scope leaks into the other."""
+    import asyncio
+
+    from viewportai.evals import LoadedCase
+    from viewportai.evals._run.runner import run_agent_once
+
+    auto_instrument()
+    gate = asyncio.Event()
+
+    async def agent(prompt: str) -> str:
+        _, graph = agent_for(tool_call("lookup_order", order_id="A-1"), reply("done"))
+        await gate.wait()  # both calls are in flight before either graph runs
+        out = await graph.ainvoke({"messages": [("user", prompt)]})
+        return str(out["messages"][-1].content)
+
+    c = LoadedCase({"id": "c", "input": "hi"}, "evals/c.yaml", 0).case
+    on = asyncio.create_task(run_agent_once(c, agent, adapters=["langgraph"]))
+    off = asyncio.create_task(run_agent_once(c, agent, adapters=[]))
+    await asyncio.sleep(0)
+    gate.set()
+    tools = [[e["tool_name"] for e in t["events"] if e["type"] == "tool_call"] for t in await asyncio.gather(on, off)]
+    assert tools == [["lookup_order"], []]

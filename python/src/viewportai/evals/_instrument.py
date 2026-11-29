@@ -8,7 +8,9 @@ import importlib
 import importlib.util
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal
 
 AUTO_INSTRUMENT: tuple[str, ...] = ("langgraph", "openai_agents")
@@ -64,6 +66,27 @@ def instrument(option: InstrumentOption = "auto") -> list[str]:
             if _done[slug]:
                 active.append(slug)
     return active
+
+
+_scope: ContextVar[frozenset[str] | None] = ContextVar("viewportai_evals_instrument_scope", default=None)
+"""The adapters the current trace or case asked for. ``None`` outside any scope: an installed adapter captures."""
+
+
+@contextmanager
+def instrument_scope(active: Sequence[str]) -> Generator[None]:
+    """Capture only through ``active`` adapters in this scope. Installed hooks are process-wide; this keeps
+    ``instrument=False`` (or a slug list) true per trace and per case, concurrent ones included."""
+    token = _scope.set(frozenset(s.replace("-", "_") for s in active))
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
+def capturing(slug: str) -> bool:
+    """Whether an installed adapter's ambient hook should capture here."""
+    active = _scope.get()
+    return active is None or slug in active
 
 
 def reset_instrumentation() -> None:

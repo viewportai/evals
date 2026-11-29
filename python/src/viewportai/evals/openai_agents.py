@@ -37,6 +37,7 @@ from openai.types.responses.response_usage import InputTokensDetails, OutputToke
 from viewportai.core import SinkLike
 
 from ._capture import Json, arr, emit_captured, model_call_event, obj, parse_args, usage_of
+from ._instrument import capturing
 from .openai import responses_usage
 from .testing import ResolvedTurn, Script
 
@@ -167,7 +168,7 @@ class ViewportProcessor(TracingProcessor):
     def on_span_end(self, span: Span[Any]) -> None:
         e = self._event(span)
         self._parents.pop(span.span_id, None)
-        if e is not None:
+        if e is not None and (self.sink is not None or capturing("openai_agents")):
             emit_captured(e, "framework", sink=self.sink)
         if getattr(span.span_data, "type", None) == "agent":
             self._agents.discard(span.span_id)

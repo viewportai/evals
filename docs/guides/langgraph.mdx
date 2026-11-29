@@ -8,8 +8,8 @@ description: Test LangGraph agents in Python and TypeScript. Capture is automati
 
 ## What is captured
 
-The first `trace()` registers a LangChain callback handler through LangChain's configure hook, so every graph run
-inside the scope is captured with no code change:
+The first `trace()` or YAML case run registers a LangChain callback handler through LangChain's configure hook, so
+every graph run inside the scope is captured with no code change:
 
 | LangChain callback | Event |
 |---|---|
