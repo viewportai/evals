@@ -10,6 +10,15 @@ Two outputs:
 - **A prebuilt static app** (`dist/app/`) with its own CSS, the Viewport tokens and self-hosted Inter and
   JetBrains Mono. It needs no Node at runtime and no CDN.
 
+## Install
+
+```sh
+npm install @viewportai/evals-viewer    # or: pnpm add @viewportai/evals-viewer
+```
+
+Needs React 19 for the component library. Most people never install it directly: `@viewportai/evals` ships the static
+app for `viewport-evals ui`.
+
 ## Embed it (Console)
 
 ```tsx
