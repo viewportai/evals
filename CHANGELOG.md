@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and both packages follow semantic versioning in lockstep.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-11-29
 
 First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on Viewport Core.
 
