@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Final
 
-VERSION: Final[str] = "0.1.0"
+VERSION: Final[str] = "0.1.1"
 CATALOG_VERSION: Final[int] = 1
 NOUNS: Final[Any] = json.loads(
     r"""{"tools":"tool calls","agents":"agent runs","skills":"skill loads","handoffs":"handoffs","approvals":"approvals","gated":"gated actions"}"""

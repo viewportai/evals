@@ -1,6 +1,6 @@
 {
   "name": "@viewportai/evals",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Viewport Evals: trajectory tests for AI agents. Record model traffic once, replay it offline, and assert on tools, arguments, round trips, cost and output. Works with any agent stack.",
   "license": "Apache-2.0",
   "type": "module",

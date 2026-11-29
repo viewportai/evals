@@ -1,6 +1,6 @@
 {
   "name": "@viewportai/evals-viewer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Viewport Evals results viewer: React components for runs, cases, timelines, world diffs, invariants and trajectory diffs, plus a prebuilt static app.",
   "license": "Apache-2.0",
   "type": "module",

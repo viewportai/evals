@@ -1,6 +1,6 @@
 [project]
 name = "viewport-evals"
-version = "0.1.0"
+version = "0.1.1"
 description = "Viewport Evals: declarative trajectory tests for AI agents. Record once, replay offline, assert on tools, arguments, round trips, cost and output."
 readme = "README.md"
 license = "Apache-2.0"

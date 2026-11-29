@@ -33,7 +33,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_help_version_and_unknown(tmp_path: Path) -> None:
     assert cli(tmp_path)[0] == 2
     assert cli(tmp_path, "--help")[0] == 0
-    assert cli(tmp_path, "--version")[1].strip() == "0.1.0"
+    assert cli(tmp_path, "--version")[1].strip() == "0.1.1"
     code, _, err = cli(tmp_path, "nope")
     assert code == 2 and 'unknown command "nope"' in err
     code, _, err = cli(tmp_path, "run", "--bogus")

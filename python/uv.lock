@@ -2742,7 +2742,7 @@ wheels = [
 
 [[package]]
 name = "viewport-core"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../../core/python" }
 dependencies = [
     { name = "google-re2" },
@@ -2771,7 +2771,7 @@ dev = [
 
 [[package]]
 name = "viewport-evals"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
