@@ -100,3 +100,24 @@ export function emit(text: string, options: ReporterOptions): void {
     writeFileSync(options.path, text);
   } else (options.out ?? (process.stdout as Writer)).write(text);
 }
+
+/**
+ * Untrusted text as one Markdown code span: newlines become spaces, and the fence is one backtick longer than the
+ * longest backtick run inside (padded with a space when the text starts or ends with a backtick, or with a space at
+ * both ends), so the span cannot end early. GitHub renders nothing inside a code span: no HTML, no autolinked URL or
+ * `www.`, no `@user` or `@org/team` mention, no `#123` issue reference. In a table cell pass `cell`, which escapes `|`
+ * (GitHub reads `\|` as a pipe inside a span too). Empty text gives "". Python's `md_code` is byte-identical.
+ */
+export function mdCode(s: string, cell = false): string {
+  let text = s.replace(/\r\n|\r|\n/g, " ");
+  if (cell) text = text.replace(/\|/g, "\\|");
+  if (text === "") return "";
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  const fence = "`".repeat(longest + 1);
+  const pad =
+    text.startsWith("`") || text.endsWith("`") || (text.startsWith(" ") && text.endsWith(" ") && text.trim() !== "")
+      ? " "
+      : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}

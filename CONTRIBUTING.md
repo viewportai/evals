@@ -15,7 +15,7 @@ Until `@viewportai/core` and `viewport-core` are published, this repo builds aga
 package must be built once (and again after you change it):
 
 ```sh
-git clone https://github.com/viewportai/core.git
+git clone https://github.com/viewportai/core.git && git -C core checkout ed0dabc   # core 0.1.0
 git clone https://github.com/viewportai/evals.git
 (cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
 cd evals

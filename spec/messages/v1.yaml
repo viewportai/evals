@@ -9,7 +9,7 @@
 #   value     core formatValue (sorted-key JSON, ECMAScript numbers, truncated)
 #   range     core formatRange
 #   n, index  core formatNumber
-#   usd       "$" + formatNumber(floor(x * 1e6 + 0.5) / 1e6)
+#   usd       "$" + x rounded half up to 10 decimals (ECMAScript toFixed(10)), trailing zeros and "." trimmed, "-0" as "0"
 #   failures  matcher failures rendered "{at}{path}: {message}" and joined by "; "
 #   error     ErrorInfo rendered "{type}: {message}"
 #   event     an event in an invariant message: "events[<index>]" (0-based), then " (turn T, step S)" with whichever

@@ -17,6 +17,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs
 import { join, relative, resolve } from "node:path";
 import { type Event, isoTimestamp, newId, stableJson } from "@viewportai/core";
 import type { LoadedCase } from "../../case/load.js";
+import { assertContainedSync } from "../../fixture.js";
 import { VERSION } from "../../generated/spec.js";
 import type { Invariant } from "../../invariants/types.js";
 import type { Report, TrajectoryHeader, Verdict } from "../../run/runner.js";
@@ -134,8 +135,17 @@ export class ResultsWriter {
     }
   }
 
+  /**
+   * Refuse a results directory inside the project that a symlinked directory (a committed `.viewport -> ~`) sends
+   * outside it, as the fixture store does. A results directory configured outside the project is written as given.
+   */
+  #contain(): void {
+    assertContainedSync(join(this.runDir, "run.json"), this.#cwd);
+  }
+
   start(info: RunStartInfo): void {
     this.#guard(() => {
+      this.#contain();
       this.#startedMs = Date.now();
       const run: Doc = {
         $schema: RESULTS_SCHEMAS.run,
@@ -164,6 +174,9 @@ export class ResultsWriter {
       }
       if (this.#options.tenant !== undefined) run.tenant = this.#options.tenant;
       this.#run = run;
+      mkdirSync(this.runDir, { recursive: true });
+      // Again after mkdir, in case a link appeared while the directories were created.
+      this.#contain();
       writeAtomic(join(this.runDir, "run.json"), documentText(run));
       this.#writeCases();
       upsertRun(this.dir, run, this.#options.lock);
@@ -205,6 +218,7 @@ export class ResultsWriter {
       const a = s.attempts.get(n) ?? { n, status: "running" };
       if (a.fd !== undefined) closeSync(a.fd);
       a.status = "running";
+      this.#contain();
       mkdirSync(this.#caseDir(s), { recursive: true });
       a.fd = openSync(join(this.#caseDir(s), attemptFile(n, "trajectory")), "w");
       writeSync(a.fd, `${stableJson(header)}\n`);

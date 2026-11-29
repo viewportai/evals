@@ -190,7 +190,7 @@ Runtime: Node 22.3 or later (Viewport Core needs it); building from source: Node
 ```sh
 # Building needs Node 22.18 or later and uv (it provides Python 3.11+). Core is the shared runtime, also unreleased.
 # Node 25 and later ship without corepack: run `npm install -g corepack` first (`make` falls back to npm on its own).
-git clone https://github.com/viewportai/core.git
+git clone https://github.com/viewportai/core.git && git -C core checkout ed0dabc   # core 0.1.0
 git clone https://github.com/viewportai/evals.git
 (cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
 (cd evals && make setup build-dist)
@@ -199,7 +199,7 @@ git clone https://github.com/viewportai/evals.git
 Then create a project next to the two checkouts. Python (the Anthropic SDK is for the quickstart's agent):
 
 ```sh
-mkdir my-agent && cd my-agent
+mkdir my-agent-py && cd my-agent-py
 uv init --bare
 uv add --dev --editable ../evals/python
 uv add --dev anthropic pytest
@@ -208,7 +208,7 @@ uv add --dev anthropic pytest
 TypeScript (the override points Core at the checkout until it is published):
 
 ```sh
-mkdir my-agent && cd my-agent
+mkdir my-agent-ts && cd my-agent-ts
 echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
 corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
 ```
@@ -231,8 +231,8 @@ project needs a `tsconfig.json` like the quickstart's:
 }
 ```
 
-The [docs quickstart](docs/quickstart.mdx) continues from here: the files to copy into `my-agent` and the commands
-that run them. Once published, the installs become `uv add --dev viewport-evals` and
+The [docs quickstart](docs/quickstart.mdx) continues from here: the files to copy into `my-agent-py` or `my-agent-ts`
+and the commands that run them. Once published, the installs become `uv add --dev viewport-evals` and
 `corepack pnpm add -D @viewportai/evals`.
 
 ## Getting started in 5 minutes

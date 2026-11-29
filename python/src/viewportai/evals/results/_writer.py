@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from viewportai.core import iso_timestamp, new_id, stable_json
 
+from .._fixture import assert_contained
 from .._generated import VERSION
 from ..reporters import BaseReporter, RunStartInfo, format_json_report
 from ._documents import (
@@ -148,8 +149,15 @@ class ResultsWriter:
 
     # ---------------------------------------------------------------- run
 
+    def _contain(self) -> None:
+        """Refuse a results directory inside the project that a symlinked directory (a committed ``.viewport -> ~``)
+        sends outside it, as the fixture store does. A results directory configured outside the project is written as
+        given."""
+        assert_contained(os.path.join(self.run_dir, "run.json"), self._cwd)
+
     def start(self, info: RunStartInfo) -> None:
         def go() -> None:
+            self._contain()
             self._started = time.time()
             run: Doc = {
                 "$schema": RESULTS_SCHEMAS["run"],
@@ -175,6 +183,9 @@ class ResultsWriter:
             if self._tenant is not None:
                 run["tenant"] = self._tenant
             self._run = run
+            os.makedirs(self.run_dir, exist_ok=True)
+            # Again after makedirs, in case a link appeared while the directories were created.
+            self._contain()
             write_atomic(os.path.join(self.run_dir, "run.json"), document_text(run))
             self._write_cases()
             upsert_run(self.dir, run)
@@ -219,6 +230,7 @@ class ResultsWriter:
             if a.stream is not None:
                 a.stream.close()
             a.status = "running"
+            self._contain()
             os.makedirs(self._case_dir(s), exist_ok=True)
             path = os.path.join(self._case_dir(s), attempt_file(attempt, "trajectory"))
             a.stream = open(path, "w", encoding="utf-8", newline="")  # noqa: SIM115 - closed at case_done

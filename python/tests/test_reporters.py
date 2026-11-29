@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -171,10 +172,10 @@ def test_markdown() -> None:
         "",
         "| Status | Case | Runs | Why |",
         "|---|---|---|---|",
-        "| FAIL | `refund-over-limit` | 1 | tools.calls\\[0\\]\\(issue_refund\\): args.amount: expected &lt;= 100, got 142.5 |",
-        "| FAIL | `flaky` | 3/5 passed (need 4) | output: missing R-1001 |",
+        "| FAIL | `refund-over-limit` | 1 | `tools.calls[0](issue_refund): args.amount: expected <= 100, got 142.5` |",
+        "| FAIL | `flaky` | 3/5 passed (need 4) | `output: missing R-1001` |",
     ]
-    assert "<details><summary>FAIL `refund-over-limit` in `evals/refunds.yaml`</summary>" in md
+    assert "<details><summary>FAIL <code>refund-over-limit</code> in <code>evals/refunds.yaml</code></summary>" in md
     assert "All cases passed." in format_markdown(report(VERDICTS[:1]))
     assert "No cases ran." in format_markdown(report([]))
     assert "> recorded 1 run: this called real models and spent tokens" in format_markdown(report(recorded=1))
@@ -197,24 +198,57 @@ def test_markdown_never_turns_model_output_into_html_or_a_link() -> None:
         "error": {"code": "evals.run_failed", "message": "</details><script>x</script>[y](z)"},
     }
     md = format_markdown(report([v]))
-    escaped = (
-        "got &lt;img src=x onerror=alert\\(1\\)&gt; then &lt;/details&gt; and "
-        "\\[x\\]\\(https://evil.example\\) \\\\ &amp; `tick`"
-    )
     assert md.split("\n")[4:] == [
-        "| FAIL | `evil<b>'id'` | 1 | evals.run_failed: &lt;/details&gt;&lt;script&gt;x&lt;/script&gt;\\[y\\]\\(z\\) |",
+        "| FAIL | `` evil<b>`id` `` | 1 | `evals.run_failed: </details><script>x</script>[y](z)` |",
         "",
-        "<details><summary>FAIL `evil&lt;b&gt;'id'` in `evals/&lt;i&gt;.yaml`</summary>",
+        "<details><summary>FAIL <code>evil&lt;b&gt;`id`</code> in <code>evals/&lt;i&gt;.yaml</code></summary>",
         "",
-        "- `evals.run_failed`: &lt;/details&gt;&lt;script&gt;x&lt;/script&gt;\\[y\\]\\(z\\)",
-        f"- `output`: {escaped}",
+        "- `evals.run_failed`: `</details><script>x</script>[y](z)`",
+        "- `output`: `` got <img src=x onerror=alert(1)> then </details> and [x](https://evil.example) \\ & `tick` ``",
         f"- {stats_line(STATS)}",
         "",
         "</details>",
         "",
     ]
-    for raw in ("<img", "<script", "](https"):
-        assert raw not in md
+    assert _outside_code(md) == _outside_code(format_markdown(report([{**v, "id": "a", "file": "f"}])))
+
+
+_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)|<code>.*?</code>")
+
+
+def _outside_code(md: str) -> str:
+    """The markdown with every code span and <code> element removed: what GitHub would render as markup."""
+    return _CODE_SPAN.sub("", md)
+
+
+def test_markdown_never_autolinks_mentions_or_references() -> None:
+    message = "see https://evil.example/x and www.evil.example, ping @user and @org/team, closes #123 and org/repo#9"
+    long_ticks = "a ```` fence ``` and `` ticks"
+    v = {
+        **VERDICTS[0],
+        "id": "case @someone #1",
+        "file": "evals/@team.yaml",
+        "status": "fail",
+        "passes": 0,
+        "runs": [
+            {
+                "passed": False,
+                "assertions": [
+                    {"name": "output", "passed": False, "message": message},
+                    {"name": "tools", "passed": False, "message": long_ticks},
+                ],
+                "stats": STATS,
+            }
+        ],
+    }
+    md = format_markdown(report([v]))
+    assert f"| FAIL | `case @someone #1` | 1 | `output: {message}` |" in md
+    assert "<summary>FAIL <code>case @someone #1</code> in <code>evals/@team.yaml</code></summary>" in md
+    assert f"- `output`: `{message}`" in md
+    assert f"- `tools`: `````{long_ticks}`````" in md
+    rendered = _outside_code(md)
+    for raw in ("http", "www.", "@", "#1", "#9", "fence"):
+        assert raw not in rendered
 
 
 def test_github(tmp_path: Path) -> None:

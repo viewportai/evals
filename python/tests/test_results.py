@@ -365,6 +365,19 @@ def test_a_write_error_warns_once_and_the_run_continues(shop: Path) -> None:
     assert err.count("results not written") == 1
 
 
+def test_results_are_not_written_through_a_symlinked_viewport_dir(
+    shop: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    (shop / ".viewport").symlink_to(outside, target_is_directory=True)
+    (shop / "evals" / "shop.yaml").write_text("input: r:A-1\n")
+    code, _, err = cli(shop, "run", "--mode", "live")
+    assert code == 0
+    assert err.count("results not written") == 1
+    assert "not writing outside the project" in err
+    assert list(outside.iterdir()) == []
+
+
 def test_case_dir_names_and_layout_paths() -> None:
     assert case_dir_name("refund-once") == "refund-once"
     assert case_dir_name("tests/test_x.py::test_a[1/2]").startswith("tests_test_x.py__test_a_1_2_-")

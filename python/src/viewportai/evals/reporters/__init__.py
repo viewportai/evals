@@ -24,6 +24,7 @@ from ._format import (
     emit_text,
     failed_runs,
     headline,
+    md_code,
     millis,
     recorded_text,
     runs_text,
@@ -300,50 +301,34 @@ def junit_reporter(
 
 MARKDOWN_LIMIT = 60_000
 
-_LINK = re.compile(r"[\[\]()]")
-
 
 def _html(s: str) -> str:
-    """Model output, tool results and error messages reach PR comments and ``$GITHUB_STEP_SUMMARY``, so none of it
-    may become HTML or a link: ``&``, ``<`` and ``>`` are escaped. TypeScript's markdown reporter is byte-identical."""
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _prose(s: str) -> str:
-    """Also backslashes and the link brackets ``[``, ``]``, ``(`` and ``)``."""
-    return _LINK.sub(lambda m: "\\" + m.group(0), _html(s.replace("\\", "\\\\")))
-
-
-def _cell(s: str) -> str:
-    """Also keeps a table row on one line."""
-    return re.sub(r"\r?\n", " ", _prose(s).replace("|", "\\|"))
-
-
-def _code(s: str) -> str:
-    """A code span; a backtick inside becomes ``'``, so the span cannot end early. Markdown renders no HTML in one."""
-    return "`" + s.replace("`", "'") + "`"
-
-
-def _code_cell(s: str) -> str:
-    """A code span in a table cell: ``|`` escaped (GitHub reads ``\\|`` as a pipe in a span too), one line."""
-    return _code(re.sub(r"\r?\n", " ", s.replace("|", "\\|")))
+def _html_code(s: str) -> str:
+    """Model output, tool results, error messages, case ids and file names reach PR comments and
+    ``$GITHUB_STEP_SUMMARY``, so none of it may become HTML, a link, a mention or an issue reference: each sits in a
+    code span (``md_code``), where GitHub renders nothing. The ``<summary>`` line is an HTML block, where Markdown does
+    not apply, so there the value is HTML-escaped inside a ``<code>`` element. TypeScript's markdown reporter is
+    byte-identical."""
+    return "<code>" + _html(re.sub(r"\r\n|\r|\n", " ", s)) + "</code>"
 
 
 def _case_details(v: Verdict) -> str:
     lines = [
-        # The summary line is an HTML block, where a code span is not markdown: escape what it holds.
-        f"<details><summary>{LABELS[v['status']]} {_code(_html(v['id']))}"
-        + (f" in {_code(_html(v['file']))}" if v.get("file") else "")
+        f"<details><summary>{LABELS[v['status']]} {_html_code(v['id'])}"
+        + (f" in {_html_code(v['file'])}" if v.get("file") else "")
         + "</summary>",
         "",
     ]
     if v.get("error"):
-        lines.append(f"- {_code(v['error']['code'])}: {_prose(v['error']['message'])}")
+        lines.append(f"- {md_code(v['error']['code'])}: {md_code(v['error']['message'])}")
     for index, run, failed in failed_runs(v):
         if v["total"] > 1:
             lines.append(f"- run {index} of {v['total']}")
         pad = "  " if v["total"] > 1 else ""
-        lines.extend(f"{pad}- {_code(a['name'])}: {_prose(a['message'])}" for a in failed)
+        lines.extend(f"{pad}- {md_code(a['name'])}: {md_code(a['message'])}" for a in failed)
         lines.append(f"{pad}- {stats_line(run['stats'])}")
     lines.extend(["", "</details>"])
     return "\n".join(lines)
@@ -372,7 +357,8 @@ def format_markdown(report: Report, limit: int = MARKDOWN_LIMIT) -> str:
     for v in bad:
         name = f"{v['id']} [{v['model']}]" if v.get("model") is not None else v["id"]
         why = "; ".join(x for x in (headline(v), flake_line(v)) if x)
-        table.append(f"| {LABELS[v['status']]} | {_code_cell(name)} | {runs_text(v) or '1'} | {_cell(why)} |")
+        runs = runs_text(v) or "1"
+        table.append(f"| {LABELS[v['status']]} | {md_code(name, cell=True)} | {runs} | {md_code(why, cell=True)} |")
     text = "\n".join(head) + "\n".join(table) + "\n"
 
     def note(n: int) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import sys
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -112,3 +113,27 @@ def emit_text(text: str, *, out: Writer | None, path: str | None) -> None:
         p.write_text(text, encoding="utf-8", newline="\n")
     else:
         (out or sys.stdout).write(text)
+
+
+_NEWLINE = re.compile(r"\r\n|\r|\n")
+_TICKS = re.compile(r"`+")
+
+
+def md_code(s: str, *, cell: bool = False) -> str:
+    """Untrusted text as one Markdown code span.
+
+    Newlines become spaces, and the fence is one backtick longer than the longest backtick run inside (padded with a
+    space when the text starts or ends with a backtick, or with a space at both ends), so the span cannot end early.
+    GitHub renders nothing inside a code span: no HTML, no autolinked URL or ``www.``, no ``@user`` or ``@org/team``
+    mention, no ``#123`` issue reference. In a table cell pass ``cell=True``, which escapes ``|`` (GitHub reads
+    ``\\|`` as a pipe inside a span too). Empty text gives "". TypeScript's ``mdCode`` is byte-identical.
+    """
+    text = _NEWLINE.sub(" ", s)
+    if cell:
+        text = text.replace("|", "\\|")
+    if not text:
+        return ""
+    fence = "`" * (max((len(m) for m in _TICKS.findall(text)), default=0) + 1)
+    both_spaces = text.startswith(" ") and text.endswith(" ") and text.strip(" ") != ""
+    pad = " " if text.startswith("`") or text.endswith("`") or both_spaces else ""
+    return f"{fence}{pad}{text}{pad}{fence}"

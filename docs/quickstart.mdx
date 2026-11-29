@@ -11,7 +11,7 @@ Runtime: Node 22.3 or later (Viewport Core needs it); building from source: Node
 ```sh
 # Building needs Node 22.18 or later and uv (it provides Python 3.11+). Core is the shared runtime, also unreleased.
 # Node 25 and later ship without corepack: run `npm install -g corepack` first (`make` falls back to npm on its own).
-git clone https://github.com/viewportai/core.git
+git clone https://github.com/viewportai/core.git && git -C core checkout ed0dabc   # core 0.1.0
 git clone https://github.com/viewportai/evals.git
 (cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
 (cd evals && make setup build-dist)
@@ -20,7 +20,7 @@ git clone https://github.com/viewportai/evals.git
 Then create a project next to the two checkouts. Python (the Anthropic SDK is for the agent on this page):
 
 ```sh
-mkdir my-agent && cd my-agent
+mkdir my-agent-py && cd my-agent-py
 uv init --bare
 uv add --dev --editable ../evals/python
 uv add --dev anthropic pytest
@@ -29,7 +29,7 @@ uv add --dev anthropic pytest
 TypeScript (the override points Core at the checkout until it is published):
 
 ```sh
-mkdir my-agent && cd my-agent
+mkdir my-agent-ts && cd my-agent-ts
 echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
 corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
 ```
@@ -50,8 +50,8 @@ Once published, the installs become `uv add --dev viewport-evals anthropic pytes
 `corepack pnpm add -D @viewportai/evals vitest @anthropic-ai/sdk typescript`. Adapters for other stacks are optional
 extras or peer dependencies, for example `viewport-evals[langgraph]` or the `ai` package you already have.
 
-Every file below is the complete file from `examples/*/quickstart`. Copy each into `my-agent` at the path in its
-title.
+Every file below is the complete file from `examples/*/quickstart`. Copy each into `my-agent-py` or `my-agent-ts` at
+the path in its title.
 
 ## Write a test in code
 

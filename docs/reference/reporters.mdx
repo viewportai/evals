@@ -43,8 +43,12 @@ FAIL refund-happy-path  5ms
 
 | Status | Case | Runs | Why |
 |---|---|---|---|
-| FAIL | `refund-happy-path` | 1 | tools.exactly: expected exactly lookup_order; got lookup_order > issue_refund |
+| FAIL | `refund-happy-path` | 1 | `tools.exactly: expected exactly lookup_order; got lookup_order > issue_refund` |
 ```
+
+Case ids, file names, messages, model output and tool results sit in code spans (and in `<code>` in the
+`<summary>` line), fenced longer than any backtick run inside, so nothing in them renders as HTML, a link, an
+`@` mention or a `#123` issue reference.
 
 `github`:
 

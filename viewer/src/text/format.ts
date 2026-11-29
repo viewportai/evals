@@ -23,11 +23,16 @@ export function formatCost(usd: number | undefined | null): string {
   return `${sign}$${int.format(a)}`;
 }
 
-/** A run's cost exactly as the CLI prints it: dollars rounded to the micro-dollar, shortest form ($0.001899). */
+/**
+ * A run's cost as the CLI prints it: dollars rounded half up to 10 decimals, trailing zeros trimmed ($0.001899,
+ * $0.0000004), so a tiny cost never shows as $0.
+ */
 export function formatUsd(usd: number | undefined | null): string {
   if (usd === undefined || usd === null || !Number.isFinite(usd)) return "-";
-  const micro = Math.floor(Math.abs(usd) * 1e6 + 0.5) / 1e6;
-  return `${usd < 0 && micro > 0 ? "-" : ""}$${String(micro)}`;
+  const digits = Math.abs(usd)
+    .toFixed(10)
+    .replace(/\.?0+$/, "");
+  return `${usd < 0 && digits !== "0" ? "-" : ""}$${digits}`;
 }
 
 const S = 1000;

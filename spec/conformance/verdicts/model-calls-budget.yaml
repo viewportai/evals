@@ -191,6 +191,32 @@ vectors:
       status: fail
       tags: []
       total: 1
+  - name: a tiny budget and cost print at full precision, not as $0
+    trajectories: [ { events: [ { type: model_call, model: mystery, usage: { input_tokens: 1, output_tokens: 1, cost_usd: 0.0000012 } } ] } ]
+    expect: { budget: { cost_usd: 0.0000004 } }
+    expected:
+      id: v
+      passes: 0
+      required: 1
+      runs:
+        - assertions:
+            - actual: 0.0000012
+              expected: 4e-7
+              message: $0.0000012 exceeds budget $0.0000004
+              name: budget.cost_usd
+              passed: false
+          passed: false
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: 0.0000012
+            latency_ms: 0
+            model_calls: 1
+            tokens: 2
+            tools: []
+      status: fail
+      tags: []
+      total: 1
   - name: unpriced model fails clearly
     trajectories: [ { events: [ { type: model_call, model: mystery, usage: { input_tokens: 10, output_tokens: 10 } } ] } ]
     expect: { budget: { cost_usd: 1 } }

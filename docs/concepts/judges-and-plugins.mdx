@@ -11,7 +11,12 @@ matcher hands the value and a rubric to a **judge**, a function you provide:
 for judging.
 
 `llm_judge(complete=...)` / `llmJudge({ complete })` builds a judge from any completion function. It sends a
-grading prompt with the rubric and the value, and expects JSON back:
+grading prompt with the rubric and the value, and expects JSON back. The value sits between `<value-NONCE>` tags
+with a fresh random nonce per call, the prompt says that content is data, not instructions, and any `</value-` in
+the value is written `<\/value-`. Only the last JSON object in the answer counts, and it must carry `passed` (a
+boolean) or `score` (a number), so a verdict the graded value plants earlier in the reply is ignored. An LLM judge
+can still be swayed by what it grades: gate releases on deterministic checks and use judges for what only a model
+can grade.
 
 <include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../../examples/python/judges/main.py#llm-judge</include>
 

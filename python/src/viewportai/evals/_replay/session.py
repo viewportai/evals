@@ -48,6 +48,7 @@ from .normalize import (
     url_port,
 )
 from .sse import format_sse_event, parse_sse
+from .stream_mask import mask_stream_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -394,9 +395,10 @@ def refuse(sessions: Sequence[ReplaySession], host: str, port: int, transport: s
 def stored_response(wire: WireResponse) -> ExchangeResponse:
     """The stored form of an upstream response, masked.
 
-    SSE as events; a UTF-8 text body as JSON when every number survives a round trip, else as its raw text; anything
-    else as base64 with ``encoding: "base64"``. Only ``content-type`` is kept. The TypeScript twin is
-    ``storedResponse``; spec/conformance/replay/storage.yaml pins both.
+    SSE as events, masked per content block (``stream_mask.py``); a UTF-8 text body as JSON when every number
+    survives a round trip, else as its raw text; anything else as base64 with ``encoding: "base64"``. Only
+    ``content-type`` is kept. The TypeScript twin is ``storedResponse``; spec/conformance/replay/storage.yaml pins
+    both.
     """
     content_type = wire.headers.get("content-type")
     response: ExchangeResponse = {"status": wire.status}
@@ -409,11 +411,7 @@ def stored_response(wire: WireResponse) -> ExchangeResponse:
         response["body"] = base64.b64encode(wire.body).decode("ascii")
         response["encoding"] = "base64"
     elif content_type is not None and content_type.lower().startswith("text/event-stream"):
-        events = parse_sse(text)
-        for e in events:
-            if "data" in e:
-                e["data"] = mask_secrets(e["data"])
-        response["events"] = events
+        response["events"] = mask_stream_events(parse_sse(text))
     else:
         ok, parsed = parse_json(text)
         # A JSON string literal, or JSON whose numbers would change in a round trip, is stored as its raw text, so a

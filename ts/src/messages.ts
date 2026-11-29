@@ -26,8 +26,14 @@ export const names = (xs: readonly string[]): string => (xs.length ? xs.join(", 
 /** `a > b > c` or `(none)`. */
 export const sequence = (xs: readonly string[]): string => (xs.length ? xs.join(" > ") : "(none)");
 
-/** `$0.004123`: rounded half up to 6 decimals, printed with the ECMAScript formatter. */
-export const usd = (x: number): string => `$${formatNumber(Math.floor(x * 1e6 + 0.5) / 1e6)}`;
+/**
+ * `$0.004123`, `$0.0000004`: rounded half up to 10 decimals (`toFixed(10)`, the precision costs are kept at), trailing
+ * zeros trimmed, never in exponent form, so a tiny budget or cost does not print as `$0`. `-0` prints `$0`.
+ */
+export const usd = (x: number): string => {
+  const fixed = x.toFixed(10).replace(/\.?0+$/, "");
+  return `$${fixed === "-0" ? "0" : fixed}`;
+};
 
 /** Matcher failures under a location prefix, joined with `; `. */
 export const failures = (at: string, fs: readonly MatchFailure[]): string =>

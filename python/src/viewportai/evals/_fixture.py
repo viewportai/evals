@@ -105,8 +105,9 @@ def _real_dir(directory: str) -> str:
 
 
 def assert_contained(path: str, root: str) -> None:
-    """Refuse a path inside the project (a fixture, an imported case) whose directory really lives outside it, through
-    a symlinked directory (a cloned repo can commit ``__fixtures__ -> ~/.ssh``). A path outside the project is an
+    """Refuse a path inside the project (a fixture, an imported case, a results file) whose directory really lives
+    outside it, through a symlinked directory (a cloned repo can commit ``__fixtures__ -> ~/.ssh`` or
+    ``.viewport -> ~``). A path outside the project is an
     explicit choice and is written as given; the file itself is replaced by rename, which never writes through a
     symlink. Same rule as TypeScript's ``assertContained``."""
     base = os.path.abspath(root)

@@ -24,6 +24,7 @@ import {
   removePath,
 } from "./normalize.js";
 import { formatSseEvent, parseSse } from "./sse.js";
+import { maskStreamEvents } from "./stream-mask.js";
 import type {
   Exchange,
   ReplayBlocked,
@@ -326,9 +327,9 @@ export function refuse(sessions: readonly ReplaySession[], host: string, port: n
 }
 
 /**
- * The stored form of an upstream response, masked: SSE as events; a UTF-8 text body as JSON when every number
- * survives a round trip, else as its raw text; anything else as base64 with `encoding: "base64"`. Only
- * `content-type` is kept. The Python twin is `stored_response`; spec/conformance/replay/storage.yaml pins both.
+ * The stored form of an upstream response, masked: SSE as events, masked per content block (`stream-mask.ts`); a
+ * UTF-8 text body as JSON when every number survives a round trip, else as its raw text; anything else as base64
+ * with `encoding: "base64"`. Only `content-type` is kept. The Python twin is `stored_response`; spec/conformance/replay/storage.yaml pins both.
  */
 export function storedResponse(wire: WireResponse): Exchange["response"] {
   const contentType = wire.headers["content-type"];
@@ -340,7 +341,7 @@ export function storedResponse(wire: WireResponse): Exchange["response"] {
     response.body = Buffer.from(wire.body).toString("base64");
     response.encoding = "base64";
   } else if (contentType?.toLowerCase().startsWith("text/event-stream")) {
-    response.events = parseSse(text).map((e) => (e.data === undefined ? e : { ...e, data: maskSecrets(e.data) }));
+    response.events = maskStreamEvents(parseSse(text));
   } else {
     let parsed: JsonValue = text;
     try {

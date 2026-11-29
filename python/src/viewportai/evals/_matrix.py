@@ -9,7 +9,7 @@ from viewportai.core import round_ms
 
 from ._expect.result import round4
 from ._messages import usd
-from .reporters._format import seconds, to_fixed
+from .reporters._format import md_code, seconds, to_fixed
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -96,7 +96,9 @@ def models_markdown(rows: Sequence[Mapping[str, Any]]) -> list[str]:
         cost = "-" if r["cost_usd"] is None else usd(r["cost_usd"])
         lat = "-" if r["latency_ms"] is None else seconds(r["latency_ms"])
         c = r["counts"]
-        out.append(f"| `{r['model']}` | {c['pass']} | {c['fail']} | {c['error']} | {rate} | {cost} | {lat} |")
+        out.append(
+            f"| {md_code(r['model'], cell=True)} | {c['pass']} | {c['fail']} | {c['error']} | {rate} | {cost} | {lat} |"
+        )
     return out
 
 

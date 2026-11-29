@@ -87,4 +87,10 @@ that field, in `tools.calls[].args`, an invariant or `use:`, sees the marker str
 `{ regex: "^\\[redacted hmac:" }` checks that it was masked, and a match on the real value fails. Assert on the
 non-secret arguments, or on the tool's result.
 
+This masking covers the trajectory: the `tool_call` events matchers read, and everything built from them (fixture
+trajectories, the results directory, reporters, exporters). It does not reach the model traffic in a fixture's
+`exchanges`: if the model writes the secret into a tool call, or a later request carries it back in its messages, the
+stored exchange holds it as sent unless it has a credential shape the redaction list masks or `replay.redact`
+removes it. See [redaction](modes-and-fixtures#redaction).
+
 Next: [judges and plugins](judges-and-plugins).

@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -419,6 +420,21 @@ describe("results directory", () => {
     const r = await cli(["run", "--mode", "live"], dir);
     expect(r.code).toBe(0);
     expect(r.err.match(/results not written/g)).toHaveLength(1);
+  });
+
+  it("does not write results through a symlinked .viewport directory", async () => {
+    const dir = project({ "viewport.config.mjs": SHOP_CONFIG, "evals/a.yaml": "input: r:A-1\n" });
+    const outside = mkdtempSync(join(tmpdir(), "viewport-outside-"));
+    try {
+      symlinkSync(outside, join(dir, ".viewport"), "dir");
+      const r = await cli(["run", "--mode", "live"], dir);
+      expect(r.code).toBe(0);
+      expect(r.err.match(/results not written/g)).toHaveLength(1);
+      expect(r.err).toContain("not writing outside the project");
+      expect(readdirSync(outside)).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("names case dirs safely", () => {

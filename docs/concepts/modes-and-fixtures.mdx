@@ -108,7 +108,7 @@ Services that commonly need an entry:
 Database drivers are a different case. In Node, a driver on `net` or `tls` (node-postgres, mysql2) is blocked like
 any socket and needs an entry. In Python, drivers with their own C sockets (libpq through psycopg, grpcio) are not
 intercepted, so strict replay does not block their connections and they need no entry; see the known limits in
-[SECURITY.md](https://github.com/viewportai/evals/blob/main/SECURITY.md#known-limits).
+[SECURITY.md](https://github.com/viewportai/evals/blob/main/SECURITY.md#known-limits-in-010).
 
 ```yaml
 # a case
@@ -237,6 +237,20 @@ trajectory in every mode, so a run is judged on what it stores and a record run 
 will. For anything else, `replay.redact` runs on every exchange and `replay.redact_trajectory` (`redactTrajectory` in
 TypeScript) on every trajectory before it is written or reported; events streamed while a run is in progress reach
 the hook one at a time, as a trajectory with one event. Binary bodies are stored as base64 and are not masked.
+
+A streamed response is checked per content block before it is stored: the text, tool argument and reasoning deltas
+of each block (Anthropic `text_delta`, `input_json_delta` and `thinking_delta`; OpenAI Chat Completions
+`delta.content`, `delta.refusal`, `delta.reasoning_content` and `delta.tool_calls[].function.arguments`; every OpenAI
+Responses `response.*.delta` event) are joined, and when the joined text holds a credential shape, that block is
+stored merged: its first delta carries the whole masked text, the later deltas are empty, and their logprobs are
+dropped. A key streamed in 4-character pieces is masked like one sent whole, and replay serves a stream the SDKs
+accept.
+
+Tool arguments marked `writeOnly: true` are masked by core in trajectories (see
+[secret arguments](matchers#secret-arguments)), not in exchanges. A stored exchange keeps the request and response
+bodies the provider saw and sent, so a secret argument the model wrote (`tool_use.input`,
+`tool_calls[].function.arguments`) or that a later request repeats in its messages is stored as it is, unless it has
+a credential shape listed above or `replay.redact` removes it.
 
 ## Rescore and imported traces
 

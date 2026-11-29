@@ -4,7 +4,7 @@
  */
 import { round4 } from "./expect/result.js";
 import { usd } from "./messages.js";
-import { seconds } from "./report/format.js";
+import { mdCode, seconds } from "./report/format.js";
 
 export const STATUSES = ["pass", "fail", "error", "skip", "xfail", "xpass"] as const;
 export type MatrixStatus = (typeof STATUSES)[number];
@@ -109,7 +109,7 @@ export function modelsMarkdown(rows: readonly ModelRow[]): string[] {
     "|---|---:|---:|---:|---:|---:|---:|",
     ...rows.map(
       (r) =>
-        `| \`${r.model}\` | ${r.counts.pass} | ${r.counts.fail} | ${r.counts.error} | ${rate(r)} | ${cost(r)} | ${latency(r)} |`,
+        `| ${mdCode(r.model, true)} | ${r.counts.pass} | ${r.counts.fail} | ${r.counts.error} | ${rate(r)} | ${cost(r)} | ${latency(r)} |`,
     ),
   ];
 }

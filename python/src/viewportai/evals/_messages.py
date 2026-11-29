@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from viewportai.core import MatchFailure, format_number
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 _SLOT = re.compile(r"\{(\w+)\}")
+_TEN_DECIMALS = Decimal(1).scaleb(-10)
 
 
 def msg(code: str, slots: Mapping[str, str | int | float] | None = None) -> str:
@@ -46,8 +47,13 @@ def sequence(xs: Sequence[str]) -> str:
 
 
 def usd(x: float) -> str:
-    """``$0.004123``: rounded half up to 6 decimals."""
-    return f"${format_number(math.floor(x * 1e6 + 0.5) / 1e6)}"
+    """``$0.004123``, ``$0.0000004``: rounded half up to 10 decimals (ECMAScript ``toFixed(10)``, the precision costs
+    are kept at), trailing zeros trimmed, never in exponent form, so a tiny budget or cost does not print as ``$0``.
+    ``-0`` prints ``$0``."""
+    fixed = format(Decimal(x).quantize(_TEN_DECIMALS, rounding=ROUND_HALF_UP), "f")
+    if "." in fixed:
+        fixed = fixed.rstrip("0").rstrip(".")
+    return "$0" if fixed == "-0" else f"${fixed}"
 
 
 def failures(at: str, fs: Sequence[MatchFailure]) -> str:

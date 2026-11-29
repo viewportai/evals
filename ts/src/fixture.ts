@@ -3,7 +3,8 @@
  * (sorted keys, ECMAScript numbers, 2-space indent), atomically, so diffs are minimal and parallel workers never
  * see a half-written file.
  */
-import { mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stableJson, type Trajectory } from "@viewportai/core";
 import type { Case } from "./case/types.js";
@@ -110,12 +111,12 @@ const outside = (root: string, p: string): boolean => {
 };
 
 /** The real path of `dir`: its nearest existing ancestor resolved, plus the parts that do not exist yet. */
-async function realDir(dir: string): Promise<string> {
+function realDir(dir: string): string {
   const rest: string[] = [];
   let at = dir;
   for (;;) {
     try {
-      return join(await realpath(at), ...rest);
+      return join(realpathSync(at), ...rest);
     } catch (err) {
       const parent = dirname(at);
       if ((err as NodeJS.ErrnoException).code !== "ENOENT" || parent === at) throw err;
@@ -126,22 +127,28 @@ async function realDir(dir: string): Promise<string> {
 }
 
 /**
- * Refuse a path inside the project (a fixture, an imported case) whose directory really lives outside it, through a symlinked directory
- * (a cloned repo can commit `__fixtures__ -> ~/.ssh`). A path outside the project is an explicit choice and is
- * written as given; the file itself is replaced by rename, which never writes through a symlink.
+ * Refuse a path inside the project (a fixture, an imported case, a results file) whose directory really lives outside
+ * it, through a symlinked directory (a cloned repo can commit `__fixtures__ -> ~/.ssh` or `.viewport -> ~`). A path
+ * outside the project is an explicit choice and is written as given; the file itself is replaced by rename, which
+ * never writes through a symlink. `assertContained` is the same check for async callers.
  */
-export async function assertContained(path: string, root: string): Promise<void> {
+export function assertContainedSync(path: string, root: string): void {
   const base = resolve(root);
   const target = resolve(path);
   if (outside(base, target)) return;
-  const realBase = await realDir(base);
-  const real = await realDir(dirname(target));
+  const realBase = realDir(base);
+  const real = realDir(dirname(target));
   if (outside(realBase, real)) {
     throw new FixtureError(
       "evals.fixture_invalid",
       `${path}: not writing outside the project: its directory resolves to ${real}, outside ${realBase} (a symlinked directory?)`,
     );
   }
+}
+
+/** `assertContainedSync` for async callers. */
+export async function assertContained(path: string, root: string): Promise<void> {
+  assertContainedSync(path, root);
 }
 
 /**

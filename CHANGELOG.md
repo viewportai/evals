@@ -63,7 +63,10 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - A framework function tool that calls a world tool (or any core-recorded tool) of the same name counts once in
   `tools`, invariants and budgets. Tool calls from different capture layers now dedupe by call id, nesting, time or
   equal arguments; the kept call carries the agent parent and its `world_change`.
-- The viewer's attempt summary shows the cost the CLI reports (the verdict's priced `cost_usd`, to the micro-dollar)
+- Costs and cost budgets print rounded to 10 decimals with trailing zeros trimmed (`$0.0000004`), in messages,
+  reporters, `show` and the viewer. They used to round to 6 decimals, so a tiny budget printed as `$0`. Both
+  languages, through the catalog's `usd` rule, with a vector.
+- The viewer's attempt summary shows the cost the CLI reports (the verdict's priced `cost_usd`, to 10 decimals)
   instead of `-` when the trajectory's events carry no cost.
 
 ### Security
@@ -73,13 +76,26 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
   invariants files), to every reporter and to every exporter unmasked; only record mode masked. Each run's
   trajectory, its streamed header and events, and error messages now get the fixtures' masks and
   `replay.redact_trajectory`, and assertions read the masked values in every mode.
+- A streamed response is masked per content block before it is stored. Masking used to run per SSE event, so a key
+  the model streamed in small `text_delta`, `input_json_delta`, `delta.content`, tool argument or Responses deltas
+  survived in the fixture and could be rejoined. The deltas of each block are now joined, and a block holding a
+  credential is stored merged (masked text in the first delta, later deltas empty, logprobs dropped), which the
+  Anthropic and OpenAI SDKs replay as before. Both languages, with vectors.
 - `import` redacts every key with a credential segment (`secret`, `password`, `passwd`, `pwd`, `token`,
   `credential(s)`, `cookie`, `authorization`, `auth`) or compound (`api_key`, `private_key`, `client_secret`,
   `access_key`, `secret_key`), split on `-`, `_`, spaces and camelCase. `client_secret`, `token`, `db_password` and
   `private_key` used to pass through; `author` and `session_id` stay readable. Both languages, with vectors.
-- The markdown reporter (PR comments, `$GITHUB_STEP_SUMMARY`) escapes model output, tool results and error messages:
-  `<`, `>` and `&` become entities and link brackets are escaped, so a reply cannot inject HTML, close the
-  `<details>` block or add a link.
+- The default LLM judge fences the graded value in a per-call random `<value-NONCE>` tag, says it is data, and
+  neutralizes closing tags inside it; `parseJudgeAnswer` / `parse_judge_answer` read only the last JSON object of
+  the answer and require `passed` or `score` with the right types. The value used to sit in plain `<value>` tags and
+  the first JSON object won, so graded output could close the block or plant a passing verdict. Both languages,
+  with vectors.
+- The markdown reporter (PR comments, `$GITHUB_STEP_SUMMARY`) puts case ids, file names, model output, tool results
+  and error messages in code spans (fenced longer than any backtick run inside, one line each) and in HTML-escaped
+  `<code>` in the `<summary>` line, so a reply cannot inject HTML, close the `<details>` block, add a link, autolink
+  a bare URL or `www.` address, mention `@user` or `@org/team`, or reference `#123`.
+- The results directory refuses a path inside the project whose directory resolves outside it, as the fixture
+  store does, so a committed `.viewport` symlink cannot send results elsewhere. Both languages.
 - `serveScript` and `ScriptServer` refuse a request whose Host is not their loopback address and port (DNS
   rebinding).
 - `@viewportai/evals` declares `engines.node` `>=22.3`, the runtime Viewport Core needs.
@@ -90,10 +106,10 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - Pydantic AI and Mastra adapters.
 - A library of ready-made LLM judges (the judge interface and `llm_judge` / `llmJudge` are included).
 
-### Known limits
+### Known limits in 0.1.0
 
-Security-relevant limits (replay egress, CI detection, masking, masked tool arguments, file writes) are listed in
-[SECURITY.md](SECURITY.md#known-limits). Others:
+Security-relevant limits (replay egress, CI detection, masking, masked tool arguments, file writes, LLM judges) are
+listed in [SECURITY.md](SECURITY.md#known-limits-in-010). Others:
 
 - Replaying HTTP exchanges recorded in one language from the other is best effort, because provider SDKs send
   different defaults. Trajectories, and therefore `rescore`, are fully portable.
@@ -108,6 +124,14 @@ Security-relevant limits (replay egress, CI detection, masking, masked tool argu
 - Python records model calls through `httpx` only; a `boto3` or `requests` model call is blocked in replay rather than
   recorded.
 - `migrate` is TypeScript only, because the pre-v1 format was.
+- The multi-episode runner's settle step waits for worker threads in Python; TypeScript still settles each script step
+  with a short fixed real-time wait, so thread work slower than that can land in the next episode.
+- Since core 0.1.0, a gated `tool_call` (refused, or waiting on an approval) emits no start event, and arguments a plain
+  middleware rewrote without `next()` are recorded as what ran (`substituted_by: "unrecorded middleware"`). Evals'
+  assertions read finished events only, but the viewer timeline and custom assertions over start events have not
+  been re-checked against this.
+- Masking of exchange bodies and the LLM judge prompt were hardened in the last review round; that round's fixes are
+  covered by CI, and an outside review of them continues after release.
 
 ## Planned for v0.2
 
