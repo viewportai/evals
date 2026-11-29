@@ -54,6 +54,7 @@ __all__ = [
     "json_reporter",
     "junit_reporter",
     "markdown_reporter",
+    "note_lines",
     "pretty_reporter",
     "report_data",
     "reporter_for",
@@ -142,7 +143,19 @@ def verdict_lines(v: Verdict, paint: Paint = _plain) -> list[str]:
         hidden = sum(1 for r in v["runs"] if not r["passed"]) - len(runs)
         if hidden > 0:
             lines.append(f"  ... {hidden} more failed run{'' if hidden == 1 else 's'}")
+    lines.extend(f"  {paint('note', 'yellow')} {name}: {note}" for name, note in note_lines(v))
     return lines
+
+
+def note_lines(v: Verdict) -> list[tuple[str, str]]:
+    """Each assertion note of a verdict (an invariant whose ``each`` matched nothing), once per name and note, in run
+    order."""
+    seen: dict[tuple[str, str], None] = {}
+    for run in v["runs"]:
+        for a in run["assertions"]:
+            if isinstance(a.get("note"), str):
+                seen.setdefault((a["name"], a["note"]), None)
+    return list(seen)
 
 
 def summary_lines(report: Report, paint: Paint = _plain) -> list[str]:

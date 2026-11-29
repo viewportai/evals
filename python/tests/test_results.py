@@ -21,7 +21,7 @@ from viewportai.evals._case.files import load_cases
 from viewportai.evals._config import resolve_config
 from viewportai.evals._run.runner import RunOptions, arun_cases
 from viewportai.evals.cli import CliIo, main
-from viewportai.evals.reporters import RunStartInfo
+from viewportai.evals.reporters import BaseReporter, RunStartInfo
 from viewportai.evals.results import (
     LOCK_FILE,
     ResultsServer,
@@ -267,6 +267,74 @@ async def test_streams_attempts_and_a_retry_truncates(tmp_path: Path) -> None:
     assert read(case_dir / "index.json")["items"][0]["status"] == "passed"
     assert read(case_dir / "index.json")["items"][0]["retries"] == 1
     assert read(Path(reporter.writer.run_dir) / "run.json")["status"] == "passed"
+
+
+def test_run_cases_drives_reporters_and_writes_results_like_the_cli(shop: Path) -> None:
+    """Dogfood finding 7: run_cases never called on_run_start, on_case_done or on_run_end, so run.json stayed
+    "running"; and RunOptions needed a config positional."""
+    from viewportai.evals import load_cases, run_cases
+
+    seen: list[str] = []
+
+    class Spy:
+        name = "spy"
+
+        def on_run_start(self, info: RunStartInfo) -> None:
+            seen.append(f"start:{info.mode}:{info.cases}")
+
+        def on_case_done(self, verdict: dict[str, Any]) -> None:
+            seen.append(f"done:{verdict['id']}")
+
+        def on_run_end(self, report: dict[str, Any]) -> None:
+            seen.append(f"end:{report['ok']}")
+
+        def case_start(self, lc: Any) -> None:
+            seen.append(f"case:{lc.case['id']}")
+
+    report = run_cases(load_cases(), mode="live", concurrency=1, reporters=[Spy()], results=True)
+    assert report["ok"] is False
+    assert seen == [
+        "start:live:3",
+        *[f"{k}:{c}" for c in ("refund-once", "refund-twice", "no-world") for k in ("case", "done")],
+        "end:False",
+    ]
+    run = only_run(shop)
+    run_doc = read(run / "run.json")
+    valid("run", run_doc)
+    assert run_doc["status"] == "failed" and run_doc["counts"]["pass"] == 2
+    assert run_doc["config"]["file"] == "pyproject.toml"
+    twice = run / "cases" / "refund-twice"
+    assert read(twice / "verdict.json")["status"] == "fail"
+    assert [e["type"] for e in lines(twice / "attempt-1.trajectory.jsonl")[1:]][:2] == ["model_call", "tool_call"]
+    assert (twice / "attempt-1.world.json").exists() and (twice / "attempt-1.invariants.json").exists()
+
+
+def test_run_options_resolve_the_project_config_and_results_takes_a_dir(shop: Path) -> None:
+    from viewportai.evals import load_cases, run_cases
+
+    opts = RunOptions(mode="live")  # no config: the nearest pyproject, as the CLI reads it
+    assert opts.config.root_dir == str(shop)
+    reporter = results_reporter(str(shop / "mine"), git=False)
+    report = run_cases(load_cases(), opts, reporters=[reporter], results="elsewhere")
+    assert report["counts"]["pass"] == 2
+    for root in (shop / "mine", shop / "elsewhere"):
+        [run] = [p for p in root.iterdir() if p.name.startswith("evr_")]
+        assert read(run / "run.json")["status"] == "failed"
+    assert not runs_dir(shop).exists()  # off unless asked
+
+
+async def test_arun_cases_marks_results_interrupted_when_a_reporter_raises(shop: Path) -> None:
+    from viewportai.evals import load_cases
+
+    class Boom(BaseReporter):
+        name = "boom"
+
+        def on_case_done(self, verdict: dict[str, Any]) -> None:
+            raise RuntimeError("reporter broke")
+
+    with pytest.raises(RuntimeError, match="reporter broke"):
+        await arun_cases(load_cases(), mode="live", concurrency=1, reporters=[Boom()], results=True)
+    assert read(only_run(shop) / "run.json")["status"] == "interrupted"
 
 
 def test_interrupt_marks_unfinished_work(tmp_path: Path) -> None:
@@ -677,7 +745,11 @@ def test_shipped_bundle_resolution(tmp_path: Path) -> None:
     assert shipped_bundle(str(bundle)) == str(bundle)
     # The default is the package data dir next to the results package, shipped in the wheel.
     assert Path(_cli.SHIPPED_BUNDLE) == Path(_cli.__file__).resolve().parent / "_viewer"
-    assert len(NO_BUNDLE_HINT.strip().splitlines()) == 1
+    # Dogfood finding 11: a git install has no bundle; the note says how to build one or pass one.
+    assert "make build-dist" in NO_BUNDLE_HINT
+    assert "cd viewer && corepack pnpm run build && node ../scripts/copy-viewer.mjs" in NO_BUNDLE_HINT
+    assert "viewport-evals ui --bundle <dir>" in NO_BUNDLE_HINT
+    assert len(NO_BUNDLE_HINT.splitlines()) == 3 and NO_BUNDLE_HINT.endswith(")\n")
 
 
 def test_ui_command_falls_back_to_the_placeholder_with_a_hint(

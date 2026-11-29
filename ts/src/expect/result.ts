@@ -11,6 +11,8 @@ export interface AssertionResult {
   actual?: unknown;
   /** 0 to 1, reported and never gated (sequence similarity, judge score). */
   score?: number;
+  /** A passing assertion worth a second look, never a failure: an invariant whose `each` matched no event. */
+  note?: string;
 }
 
 export function result(

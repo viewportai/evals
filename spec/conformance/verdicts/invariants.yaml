@@ -953,3 +953,73 @@ vectors:
       status: fail
       tags: []
       total: 1
+  - name: an invariant whose each matches no event passes with a note, never a failure
+    expect:
+      invariants:
+        - { name: approval before any text, each: { tool: send_sms }, after: { approval: { tool: send_sms, status: approved } } }
+        - { name: one charge, each: { tool: charge }, limit: { max: 1 } }
+        - { name: no deletes, never: { tool: delete_user } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: lookup, call_id: c1 }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 0"
+              name: invariants.approval before any text
+              note: each {"tool":"send_sms"} matched no event in this run, so nothing was checked
+              passed: true
+            - message: "held; guarded events checked: 0"
+              name: invariants.one charge
+              note: each {"tool":"charge"} matched no event in this run, so nothing was checked
+              passed: true
+            - message: no event matches {"tool":"delete_user"}
+              name: invariants.no deletes
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - lookup
+      status: pass
+      tags: []
+      total: 1
+  - name: an invariant that guards at least one event carries no note
+    expect:
+      invariants:
+        - { name: one charge, each: { tool: charge }, limit: { max: 1 } }
+    trajectories:
+      - events:
+          - { type: model_call, model: m }
+          - { type: tool_call, tool_name: charge, call_id: c1 }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - message: "held; guarded events checked: 1"
+              name: invariants.one charge
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 0
+            tools:
+              - charge
+      status: pass
+      tags: []
+      total: 1

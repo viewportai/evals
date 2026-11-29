@@ -237,6 +237,28 @@ def test_reporter_for_and_combine() -> None:
     assert seen == ["a:start", "b:start", "a:case", "b:case", "a:end", "b:end"]
 
 
+def test_pretty_prints_invariant_notes_once() -> None:
+    """Dogfood finding 10: an invariant whose `each` matched nothing passed silently."""
+    note = 'each {"tool":"send_sms"} matched no event in this run, so nothing was checked'
+    held = {"name": "invariants.texts after approval", "passed": True, "message": "held; guarded events checked: 0"}
+    noted = {**held, "note": note}
+    v = {
+        "id": "quiet", "tags": [], "status": "pass", "mode": "replay", "passes": 2, "required": 2, "total": 2,
+        "duration_ms": 3,
+        "runs": [
+            {"passed": True, "assertions": [noted], "stats": STATS},
+            {"passed": True, "assertions": [noted, {**held, "name": "invariants.other"}], "stats": STATS},
+        ],
+    }  # fmt: skip
+    out = io.StringIO()
+    pretty_reporter(out=out, color=False).on_case_done(v)
+    assert out.getvalue() == (
+        "PASS quiet  2/2 passed (need 2)  3ms\n"
+        '  note invariants.texts after approval: each {"tool":"send_sms"} matched no event in this run, so nothing was'
+        " checked\n"
+    )
+
+
 def test_model_matrix_and_flakes_in_pretty_and_markdown() -> None:
     from viewportai.evals._matrix import model_summary
     from viewportai.evals.reporters import summary_lines, verdict_lines

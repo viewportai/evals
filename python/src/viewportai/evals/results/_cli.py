@@ -47,8 +47,17 @@ class _Parser(argparse.ArgumentParser):
         raise UsageError(message)
 
 
-NO_BUNDLE_HINT = "viewer bundle not found, serving a plain run list; run `make build` or pass --bundle <dir>\n"
-"""Printed when no viewer ships with this install (a source checkout before ``make build``)."""
+NO_BUNDLE_HINT = (
+    "viewport-evals ui: no viewer bundle in this install (a source checkout or a git install that skipped"
+    " the build), so it serves a plain run list.\n"
+    "  Build it in the evals checkout: make build-dist (or: cd viewer && corepack pnpm run build && node "
+    "../scripts/copy-viewer.mjs)\n"
+    "  Or serve a built viewer: viewport-evals ui --bundle <dir> (a directory with index.html, such as ev"
+    "als/viewer/dist/app)\n"
+)
+"""Printed when no viewer ships with this install: a source checkout before ``make build-dist``, or a package vendored
+from git (the bundle is gitignored build output). Says how to build it and how to point at one. Same text as
+TypeScript's."""
 
 SHIPPED_BUNDLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_viewer")
 """Where the wheel ships the viewer bundle: package data copied in by ``scripts/copy-viewer.mjs``."""

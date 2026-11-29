@@ -28,8 +28,8 @@ in TypeScript). Wire data, such as `expect:` blocks, verdicts and reports, uses 
 | Assertion matchers | plain `assert` on the Trace | `toHaveCalledTool`, `toHaveModelCalls`, `toBeWithinBudget`, `toHaveRequestedApproval`, `toHaveLoadedSkill`, `toUphold`, `toMeet` from `@viewportai/evals/vitest` |
 | Repeated runs | `@pytest.mark.viewport(runs=, pass_threshold=, min_passes=)` | `repeat({ runs, passThreshold, minPasses }, fn)`, throws `RepeatError` |
 | YAML cases as tests | collected automatically by the pytest plugin | `describeCases(globs, options?)` from `@viewportai/evals/vitest/cases` |
-| Load cases | `load_cases(globs, cwd=)`, `parse_case_file(text, file)`, `find_case_files` | `loadCases(globs, { cwd })`, `loadCasesSync`, `parseCaseFile(text, file)` |
-| Run cases | `run_cases(cases, config=, mode=, ci=, concurrency=, store=)`, `run_case`, `arun_cases`, `arun_case` | `runCases(cases, { config, mode, ci, concurrency, store, clock, ids, signal, onCaseStart, onCaseDone })`, `runCase` |
+| Load cases | `load_cases(globs, cwd=)`, `parse_case_file(text, file)`, `find_case_files`, `is_case_document`, `CaseFileWarning` | `loadCases(globs, { cwd, onWarning })`, `loadCasesSync`, `parseCaseFile(text, file)`, `isCaseDocument` |
+| Run cases | `run_cases(cases, config=, mode=, ci=, concurrency=, store=, reporters=, results=)`, `run_case`, `arun_cases`, `arun_case`, `RunOptions` (every field optional) | `runCases(cases, { config, mode, ci, concurrency, store, clock, ids, signal, onCaseStart, onCaseDone, reporters, results })`, `runCase` |
 | Evaluate a trajectory | `evaluate(expect, trajectory, ctx)`, `aevaluate` | `evaluate(expect, trajectory, ctx)` (async) |
 | Config file | `[tool.viewport.evals]` in `pyproject.toml` | `viewport.config.ts`, key `evals` |
 | Build config in code | `resolve_config(agent=, agents=, cases=, ...)`, `load_config()` | `defineConfig({ evals })`, `resolveConfig(config)`, `loadConfig()`, `validateConfig`, `configFromEnv` |
@@ -43,6 +43,17 @@ in TypeScript). Wire data, such as `expect:` blocks, verdicts and reports, uses 
 | Adapters | `instrument(option)` | `instrument(option)`, `AUTO_INSTRUMENT` |
 | Errors | `ViewportEvalsError`, `FixtureError`, `ConfigError`, `CaseLoadError` | same, plus `ReplayMissError` |
 | Version | `__version__` | `version` in `package.json` |
+
+Loading by glob keeps only case files: a `$schema` naming the case schema, or a top-level `input` or `cases`.
+Other YAML under `evals/` is skipped by the pytest plugin, `load_cases` / `loadCases` and both CLIs; one that looks
+like a mistyped case (`inputs:`, or `expect` without `input`) warns `not a case file?`. A file given by path always
+loads, so its errors show.
+
+`config` is optional everywhere: without it, `run_cases` reads the nearest `pyproject.toml` and `runCases` loads
+`viewport.config.*` from the working directory, as the CLI does. `reporters` get every hook in order (`on_run_start`,
+`on_case_done`, `on_run_end`, plus the live hooks of `results_reporter`), and `results=True` / `results: true` writes
+the [results directory](../concepts/results-and-viewer) to the config's `results_dir` (or pass a directory). Both
+are off by default in code; the CLI and the pytest plugin turn results on outside CI.
 
 Both re-export Viewport Core's `emit` and its tool helpers (`tool` in Python, `defineTool` and `Tool` in TypeScript).
 TypeScript also exports the replay internals (`ReplaySession`, `withReplay`), the dedupe helpers

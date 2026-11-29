@@ -102,6 +102,84 @@ const onlyRun = (dir: string): string => {
 };
 
 describe("results directory", () => {
+  it("runCases drives reporters and writes results like the CLI, with the project's config by default", async () => {
+    // Dogfood finding 7: runCases never called onRunStart, onCaseDone or onRunEnd, so run.json stayed "running".
+    const dir = project({ "viewport.config.mjs": SHOP_CONFIG, "evals/shop.yaml": SHOP_SUITE });
+    const seen: string[] = [];
+    const spy = {
+      name: "spy",
+      onRunStart: (i: { mode: string; cases: number }) => void seen.push(`start:${i.mode}:${i.cases}`),
+      onCaseStart: (lc: LoadedCase) => void seen.push(`case:${lc.case.id}`),
+      onCaseDone: async (v: { id: string }) => {
+        await new Promise((r) => setTimeout(r, 1));
+        seen.push(`done:${v.id}`);
+      },
+      onRunEnd: (r: { ok: boolean }) => void seen.push(`end:${r.ok}`),
+    };
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const report = await runCases(loadCasesSync(["evals/*.yaml"], { cwd: dir }), {
+        mode: "live",
+        concurrency: 1,
+        reporters: [spy],
+        results: true,
+      });
+      expect(report.ok).toBe(false);
+    } finally {
+      process.chdir(cwd);
+    }
+    // Async onCaseDone hooks run in verdict order and all finish before onRunEnd, as in viewport-evals run.
+    const ids = ["refund-once", "refund-twice", "no-world"];
+    expect(seen[0]).toBe("start:live:3");
+    expect(seen.filter((s) => s.startsWith("case:"))).toEqual(ids.map((c) => `case:${c}`));
+    expect(seen.filter((s) => s.startsWith("done:"))).toEqual(ids.map((c) => `done:${c}`));
+    expect(seen.at(-1)).toBe("end:false");
+    const run = onlyRun(dir);
+    const runDoc = json(join(run, "run.json"));
+    valid("run", runDoc);
+    expect(runDoc).toMatchObject({ status: "failed", counts: { pass: 2 }, config: { file: "viewport.config.mjs" } });
+    const twice = join(run, "cases", "refund-twice");
+    expect(json(join(twice, "verdict.json")).status).toBe("fail");
+    expect(existsSync(join(twice, "attempt-1.world.json"))).toBe(true);
+    expect(existsSync(join(twice, "attempt-1.invariants.json"))).toBe(true);
+  });
+
+  it("runCases takes a results directory and leaves results off unless asked", async () => {
+    const dir = project({ "evals/shop.yaml": SHOP_SUITE });
+    const config = resolveConfig(
+      { agent: () => ({ $schema: "https://getviewport.com/schemas/trajectory/v1.json", events: [] }) },
+      dir,
+    );
+    const cases = loadCasesSync(["evals/*.yaml"], { cwd: dir });
+    await runCases(cases, { config, mode: "live", results: join(dir, "elsewhere") });
+    const [run] = readdirSync(join(dir, "elsewhere")).filter((n) => n.startsWith("evr_"));
+    expect(json(join(dir, "elsewhere", run as string, "run.json")).status).toBe("failed");
+    await runCases(cases, { config, mode: "live" });
+    expect(existsSync(runsDir(dir))).toBe(false);
+  });
+
+  it("runCases marks the results run interrupted when a reporter throws", async () => {
+    const dir = project({ "evals/shop.yaml": SHOP_SUITE });
+    const config = resolveConfig({ agent: () => "x" }, dir);
+    const boom = {
+      name: "boom",
+      onCaseDone: () => {
+        throw new Error("reporter broke");
+      },
+    };
+    await expect(
+      runCases(loadCasesSync(["evals/*.yaml"], { cwd: dir }), {
+        config,
+        mode: "live",
+        concurrency: 1,
+        reporters: [boom],
+        results: true,
+      }),
+    ).rejects.toThrow("reporter broke");
+    expect(json(join(onlyRun(dir), "run.json")).status).toBe("interrupted");
+  });
+
   it("writes the whole layout during viewport-evals run", async () => {
     const dir = project({ "viewport.config.mjs": SHOP_CONFIG, "evals/shop.yaml": SHOP_SUITE });
     const r = await cli(["run", "--mode", "live", "--tenant", "acme"], dir);

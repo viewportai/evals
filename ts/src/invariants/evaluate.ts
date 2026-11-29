@@ -369,9 +369,12 @@ export function assertInvariants(invariants: readonly unknown[], t: Trajectory):
     const { guarded, violations } = check(inv, events);
     const first = violations[0];
     if (!first) {
-      return inv.kind === "never"
-        ? result(name, true, msg("invariants.never.pass", { selector: formatValue(inv.target) }))
-        : result(name, true, msg("invariants.pass", { n: guarded }));
+      if (inv.kind === "never")
+        return result(name, true, msg("invariants.never.pass", { selector: formatValue(inv.target) }));
+      const held = result(name, true, msg("invariants.pass", { n: guarded }));
+      // Vacuous: nothing to guard, often because the tool was never recorded. A note, never a failure.
+      if (guarded === 0) held.note = msg("invariants.note.unmatched", { selector: formatValue(inv.each) });
+      return held;
     }
     const message =
       violations.length === 1

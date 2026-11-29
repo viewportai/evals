@@ -38,7 +38,7 @@ import {
 import type { LoadedCase } from "../case/load.js";
 import type { Case, ChatMessage, Expect, ScriptStep } from "../case/types.js";
 import { runOnClock, SimulatedClock, toolBusySink, wallSleep } from "../clock/index.js";
-import { type Agent, type CaseInput, type ResolvedConfig, resolveAgent, resolveWorld } from "../config.js";
+import { type Agent, type CaseInput, loadConfig, type ResolvedConfig, resolveAgent, resolveWorld } from "../config.js";
 import { ViewportEvalsError } from "../errors.js";
 import { assertBaseline } from "../expect/baseline.js";
 import { type AssertionResult, evaluate, MODEL_ATTRIBUTE, readsTrajectory } from "../expect/evaluate.js";
@@ -69,6 +69,9 @@ import {
   withReplay,
 } from "../replay/index.js";
 import { RecordedTools, type ToolMiss } from "../replay/tools.js";
+import { combineReporters } from "../report/index.js";
+import { type ResultsReporter, resultsReporter } from "../report/results/reporter.js";
+import type { Reporter } from "../report/types.js";
 import { DEFAULT_MAX_TURNS, nextMessage, simulatedMessage, type UserTurn } from "../simulate.js";
 import { dedupeEvents } from "../trace/dedupe.js";
 import { instrument, withInstrumentation } from "../trace/instrument.js";
@@ -205,7 +208,8 @@ function withWorldInvariants(
 
 export interface RunOptions {
   mode?: Mode;
-  config: ResolvedConfig;
+  /** Default: `loadConfig()`, the `viewport.config.*` in the working directory, as `viewport-evals run` reads it. */
+  config?: ResolvedConfig;
   /** Treat as CI (strict replay). Default: `process.env.CI` is set and not "false". */
   ci?: boolean;
   concurrency?: number;
@@ -239,6 +243,18 @@ export interface RunOptions {
   user?: UserTurn;
   /** Most user turns with `user`, the case's own included. Default 10. */
   maxTurns?: number;
+  /**
+   * `runCases`: reporters it drives the way `viewport-evals run` does: `onRunStart` before the first case,
+   * `onCaseDone` per verdict, `onRunEnd` with the report, plus the live hooks (`onCaseStart`, `onAttemptStart`,
+   * `onEvent`, `onWorlds`) on reporters that have them (`resultsReporter`).
+   */
+  reporters?: readonly Reporter[];
+  /**
+   * `runCases`: also write the results directory the viewer reads (`viewport-evals ui`): `true` for the config's
+   * `resultsDir`, or a directory (relative to the working directory). Same layout as the CLI writes. Default off;
+   * the CLI turns it on outside CI.
+   */
+  results?: boolean | string;
 }
 
 export const isCi = (env: Record<string, string | undefined> = process.env): boolean =>
@@ -309,7 +325,7 @@ class Timeout extends Error {
 /** Run the agent once across every turn of the case, capturing events. Never throws for agent errors. */
 type Step = {
   user?: string | undefined;
-  approval?: Record<string, unknown>;
+  approval?: ApprovalStep;
   event?: Record<string, unknown>;
   advance?: string;
 };
@@ -327,6 +343,8 @@ function eventOf(step: Step): Record<string, unknown> {
   if (step.event) return { ...step.event };
   return { type: "user", content: step.user ?? "" };
 }
+
+type ApprovalStep = Extract<ScriptStep, { approval: unknown }>["approval"];
 
 const caseClock = (c: Case): SimulatedClock | undefined =>
   c.clock === undefined
@@ -673,7 +691,7 @@ const errorVerdict = (code: string, message: string) => ({ code, message });
 export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict> {
   const started = performance.now();
   const c = lc.case;
-  const config = opts.config;
+  const config = opts.config ?? (await loadConfig());
   const ci = opts.ci ?? isCi();
   const mode = opts.mode ?? defaultMode();
   const store = opts.store ?? fileFixtureStore;
@@ -955,7 +973,75 @@ async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T) => P
   return out;
 }
 
-export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): Promise<Report> {
+/**
+ * Run cases with bounded concurrency and return the report. Verdicts keep load order (per case, one per model in a
+ * model matrix). `reporters` get every hook, in order, as in `viewport-evals run`; `results: true` (or a directory)
+ * writes the results directory the viewer reads.
+ */
+export async function runCases(cases: readonly LoadedCase[], opts: RunOptions = {}): Promise<Report> {
+  const config = opts.config ?? (await loadConfig());
+  const targets: Reporter[] = [...(opts.reporters ?? [])];
+  const written = resultsOf(opts.results, config);
+  if (written) targets.push(written);
+  if (!targets.length) return runAll(cases, { ...opts, config });
+  const reporter = combineReporters(targets);
+  let pending: Promise<void> = Promise.resolve();
+  const { onCaseStart, onCaseDone, observer } = opts;
+  try {
+    await reporter.onRunStart({ mode: opts.mode ?? defaultMode(), cases: cases.length, ci: opts.ci ?? isCi() });
+    const report = await runAll(cases, {
+      ...opts,
+      config,
+      onCaseStart: (lc) => {
+        onCaseStart?.(lc);
+        reporter.onCaseStart(lc);
+      },
+      observer: {
+        attemptStart: (lc, n, header) => {
+          observer?.attemptStart?.(lc, n, header);
+          reporter.onAttemptStart(lc, n, header);
+        },
+        event: (lc, n, event) => {
+          observer?.event?.(lc, n, event);
+          reporter.onEvent(lc, n, event);
+        },
+        // The runner rebuilds world states only for an observer with a `worlds` hook.
+        ...(observer?.worlds || targets.some((t) => t.onWorlds)
+          ? {
+              worlds: (lc: LoadedCase, n: number, states: Readonly<Record<string, WorldStates>>) => {
+                observer?.worlds?.(lc, n, states);
+                reporter.onWorlds(lc, n, states);
+              },
+            }
+          : {}),
+      },
+      onCaseDone: (v) => {
+        onCaseDone?.(v);
+        // Async reporters finish in verdict order, before onRunEnd.
+        pending = pending.then(() => reporter.onCaseDone(v));
+      },
+    });
+    await pending;
+    await reporter.onRunEnd(report);
+    return report;
+  } finally {
+    // Marks unfinished work after an error; a no-op after a normal end.
+    for (const t of targets) if (isResultsReporter(t)) t.writer.interrupt();
+  }
+}
+
+function resultsOf(results: boolean | string | undefined, config: ResolvedConfig): ResultsReporter | undefined {
+  if (results === undefined || results === false) return undefined;
+  return resultsReporter({
+    dir: results === true ? config.resultsDir : results,
+    ...(config.path !== undefined ? { configPath: config.path } : {}),
+  });
+}
+
+const isResultsReporter = (r: Reporter): r is ResultsReporter =>
+  r.name === "results" && typeof (r as Partial<ResultsReporter>).writer?.interrupt === "function";
+
+async function runAll(cases: readonly LoadedCase[], opts: RunOptions & { config: ResolvedConfig }): Promise<Report> {
   const started = performance.now();
   const mode = opts.mode ?? defaultMode();
   const models = [...(opts.models ?? opts.config.models ?? [])];
@@ -964,7 +1050,8 @@ export async function runCases(cases: readonly LoadedCase[], opts: RunOptions): 
   const adapters = await adaptersFor(opts.config);
   const verdicts = await pool(jobs, opts.concurrency ?? opts.config.concurrency, async ({ lc, model }) => {
     opts.onCaseStart?.(lc);
-    const caseOpts: WithAdapters = { ...opts, mode, ...(model !== undefined ? { model } : {}), [ADAPTERS]: adapters };
+    const { reporters: _reporters, results: _results, ...rest } = opts;
+    const caseOpts: WithAdapters = { ...rest, mode, ...(model !== undefined ? { model } : {}), [ADAPTERS]: adapters };
     let v = await runCase(lc, caseOpts);
     if (repeat > 0 && v.status === "fail") v = { ...v, flake: await rerun(lc, caseOpts, repeat) };
     opts.onCaseDone?.(v);

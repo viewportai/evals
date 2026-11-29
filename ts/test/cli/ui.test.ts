@@ -33,9 +33,16 @@ describe("shippedBundle", () => {
     expect(shippedBundle(pkg(false).cliDir)).toBeUndefined();
   });
 
-  it("defaults to this package's own viewer/ when built, and the hint is one line", () => {
+  it("defaults to this package's own viewer/ when built", () => {
     const found = shippedBundle();
     if (found !== undefined) expect(found).toBe(join(import.meta.dirname, "..", "..", "viewer"));
-    expect(NO_BUNDLE_HINT.trim().split("\n")).toHaveLength(1);
+  });
+
+  it("says how to build the bundle or pass one (dogfood finding 11: a git install has no bundle)", () => {
+    expect(NO_BUNDLE_HINT).toContain("make build-dist");
+    expect(NO_BUNDLE_HINT).toContain("cd viewer && corepack pnpm run build && node ../scripts/copy-viewer.mjs");
+    expect(NO_BUNDLE_HINT).toContain("viewport-evals ui --bundle <dir>");
+    expect(NO_BUNDLE_HINT.endsWith(")\n")).toBe(true);
+    expect(NO_BUNDLE_HINT.split("\n")).toHaveLength(4);
   });
 });

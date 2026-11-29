@@ -385,3 +385,182 @@ vectors:
         status: pass
         tags: []
         total: 1
+  - name: an approval step with edited_args reaches the agent, and only the agent's own approval event counts
+    mode: live
+    trace: true
+    case:
+      id: v
+      input:
+        script:
+          - user: refund A-1 in full
+          - approval: { status: approved, approval_id: ap_7, tool_name: issue_refund, by: "inbox:dana", edited_args: { order_id: A-1, amount: 300 } }
+      expect:
+        approvals: { exactly: [issue_refund], status: { issue_refund: approved }, before_side_effect: true }
+        tools: { calls: [ { tool_name: issue_refund, args: { amount: 300 } } ] }
+        invariants:
+          - { name: refund after approval, each: { tool: issue_refund }, after: { approval: { tool: issue_refund, status: approved } } }
+    agent:
+      - events:
+          - { type: model_call, model: m }
+          - { type: approval, approval_id: ap_7, tool_name: issue_refund, decision: ask, status: pending }
+        output: asked for approval
+      - events:
+          - { type: approval, approval_id: ap_7, tool_name: issue_refund, decision: ask, status: approved, decided_by: "inbox:dana" }
+          - { type: tool_call, tool_name: issue_refund, args: { order_id: A-1, amount: 300 } }
+        output: refunded 300
+    expected:
+      calls: 2
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            content: refund A-1 in full
+            type: user
+          prompt: refund A-1 in full
+          turn: 0
+        - episode: 1
+          event:
+            approval_id: ap_7
+            by: inbox:dana
+            edited_args:
+              amount: 300
+              order_id: A-1
+            status: approved
+            tool_name: issue_refund
+            type: approval
+          prompt: refund A-1 in full
+          turn: 1
+      timeline:
+        - - episode_id: ep_0
+            turn: 0
+            type: model_call
+          - episode_id: ep_0
+            tool_name: issue_refund
+            turn: 0
+            type: approval
+          - episode_id: ep_1
+            tool_name: issue_refund
+            turn: 1
+            type: approval
+          - episode_id: ep_1
+            tool_name: issue_refund
+            turn: 1
+            type: tool_call
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched 1 of 1 calls
+                name: tools.calls[0](issue_refund)
+                passed: true
+              - actual:
+                  - issue_refund
+                expected:
+                  - issue_refund
+                message: sequence is issue_refund
+                name: approvals.exactly
+                passed: true
+                score: 1
+              - actual:
+                  - approved
+                expected: approved
+                message: "issue_refund: approved"
+                name: approvals.status.issue_refund
+                passed: true
+              - message: every approved tool ran after its approval
+                name: approvals.before_side_effect
+                passed: true
+              - message: "held; guarded events checked: 1"
+                name: invariants.refund after approval
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - issue_refund
+        status: pass
+        tags: []
+        total: 1
+  - name: a scripted decision is input, never evidence; an agent that refunds without gating fails
+    mode: live
+    trace: true
+    case:
+      id: v
+      input:
+        script:
+          - user: refund A-1
+          - approval: { status: denied, approval_id: ap_1, tool_name: issue_refund, by: "inbox:dana" }
+      expect:
+        approvals: { called: [issue_refund] }
+        invariants:
+          - { name: refund after approval, each: { tool: issue_refund }, after: { approval: { tool: issue_refund, status: approved } } }
+    agent:
+      - events: [ { type: model_call, model: m } ]
+        output: thinking
+      - events: [ { type: tool_call, tool_name: issue_refund, args: { order_id: A-1 } } ]
+        output: refunded anyway
+    expected:
+      calls: 2
+      fixture_written: false
+      inputs:
+        - episode: 0
+          event:
+            content: refund A-1
+            type: user
+          prompt: refund A-1
+          turn: 0
+        - episode: 1
+          event:
+            approval_id: ap_1
+            by: inbox:dana
+            status: denied
+            tool_name: issue_refund
+            type: approval
+          prompt: refund A-1
+          turn: 1
+      timeline:
+        - - episode_id: ep_0
+            turn: 0
+            type: model_call
+          - episode_id: ep_1
+            tool_name: issue_refund
+            turn: 1
+            type: tool_call
+      verdict:
+        id: v
+        passes: 0
+        required: 1
+        runs:
+          - assertions:
+              - actual: []
+                expected:
+                  - issue_refund
+                message: missing issue_refund; sequence was (none)
+                name: approvals.called
+                passed: false
+              - actual:
+                  first_violation: 1
+                  violations: 1
+                message: events[1] (turn 1) issue_refund({"order_id":"A-1"}) has no earlier {"approval":{"status":"approved","tool":"issue_refund"}}
+                name: invariants.refund after approval
+                passed: false
+            passed: false
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools:
+                - issue_refund
+        status: fail
+        tags: []
+        total: 1

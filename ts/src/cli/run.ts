@@ -5,14 +5,14 @@ import { loadCases } from "../case/files.js";
 import type { LoadedCase } from "../case/load.js";
 import { loadConfig, type ResolvedConfig } from "../config.js";
 import { showPath } from "../paths.js";
-import { combineReporters, prettyReporter, reporterFor } from "../report/index.js";
+import { prettyReporter, reporterFor } from "../report/index.js";
 import { type ResultsReporter, resultsEnabled, resultsReporter } from "../report/results/reporter.js";
 import type { Reporter } from "../report/types.js";
 import { resolveMode } from "../run/mode.js";
 import { defaultMode, isCi, MODES, type Mode, type Report, runCases } from "../run/runner.js";
 import { acceptPlaceholders } from "./accept.js";
 import { parse, positiveInt } from "./args.js";
-import { type CliIo, EXIT, UsageError } from "./io.js";
+import { type CliIo, EXIT, UsageError, warnTo } from "./io.js";
 
 /** `--model a,b --model c` to `["a", "b", "c"]`, first occurrence kept. */
 export const modelList = (values: readonly string[]): string[] => [
@@ -169,8 +169,8 @@ async function runOnce(
 ): Promise<{ code: number; report?: Report }> {
   const config = await loadConfig(values.config, { cwd: io.cwd, env: io.env, fresh });
   const loaded = positionals.length
-    ? await loadCases(positionals, { cwd: io.cwd })
-    : await loadCases(config.cases, { cwd: config.rootDir });
+    ? await loadCases(positionals, { cwd: io.cwd, onWarning: warnTo(io) })
+    : await loadCases(config.cases, { cwd: config.rootDir, onWarning: warnTo(io) });
   const cases = selectCases(loaded, { tags: values.tag, excludeTags: values["exclude-tag"], grep: values.grep });
   if (!cases.length) {
     io.stderr.write(
@@ -183,31 +183,19 @@ async function runOnce(
   const reporters = reportersFor(values.reporter, io, values["strict-export"] === true);
   const results = resultsFor(values, config, io);
   if (results) reporters.push(results);
-  const reporter = combineReporters(reporters);
   let failed = false;
-  let pending: Promise<void> = Promise.resolve();
-  let report: Report;
-  try {
-    await reporter.onRunStart({ mode, cases: cases.length, ci });
-    report = await runCases(values.bail ? bailable(cases, () => failed) : cases, {
-      mode,
-      config,
-      ci,
-      concurrency: positiveInt("concurrency", values.concurrency) ?? config.concurrency,
-      ...(values.model?.length ? { models: modelList(values.model) } : {}),
-      ...(values.repeat !== undefined ? { repeat: positiveInt("repeat", values.repeat) ?? 0 } : {}),
-      onCaseStart: reporter.onCaseStart,
-      observer: { attemptStart: reporter.onAttemptStart, event: reporter.onEvent, worlds: reporter.onWorlds },
-      onCaseDone: (v) => {
-        if (v.status === "fail" || v.status === "error") failed = true;
-        pending = pending.then(() => reporter.onCaseDone(v));
-      },
-    });
-    await pending;
-    await reporter.onRunEnd(report);
-  } finally {
-    results?.writer.interrupt(); // no-op after a normal end
-  }
+  const report = await runCases(values.bail ? bailable(cases, () => failed) : cases, {
+    mode,
+    config,
+    ci,
+    concurrency: positiveInt("concurrency", values.concurrency) ?? config.concurrency,
+    ...(values.model?.length ? { models: modelList(values.model) } : {}),
+    ...(values.repeat !== undefined ? { repeat: positiveInt("repeat", values.repeat) ?? 0 } : {}),
+    reporters,
+    onCaseDone: (v) => {
+      if (v.status === "fail" || v.status === "error") failed = true;
+    },
+  });
   if (results?.writer.ok && io.stderr.isTTY)
     io.stderr.write(`results: ${showPath(results.writer.runDir, io.cwd)} (open with viewport-evals ui)\n`);
   if (values.accept) {

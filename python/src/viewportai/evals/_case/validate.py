@@ -515,17 +515,31 @@ def _instant(v: object, at: str, out: list[SpecIssue]) -> None:
 _clock = _object({"start": _instant, "max_simulated": _duration}, required=["start"], hints={"at": "start"})
 
 _STEP_KINDS = ("user", "approval", "event", "advance")
-_approval_step = _object(
+_approval_fields = _object(
     {
         "status": _enum_of("approved", "denied", "expired", "cancelled"),
         "approval_id": _str(1),
         "tool_name": _str(1),
         "by": _str(1),
         "reason": _str(),
+        "edited_args": _any_object,
     },
     required=["status"],
-    hints={"decision": "status", "id": "approval_id", "tool": "tool_name"},
+    hints={
+        "decision": "status",
+        "id": "approval_id",
+        "tool": "tool_name",
+        "args": "edited_args",
+        "edits": "edited_args",
+    },
 )
+
+
+def _approval_step(v: object, at: str, out: list[SpecIssue]) -> None:
+    """An edit is an approval with changed arguments (HITL approve-with-edit), so ``edited_args`` needs ``approved``."""
+    _approval_fields(v, at, out)
+    if is_plain_object(v) and "edited_args" in v and v.get("status") != "approved":
+        _issue(out, _key(at, "edited_args"), "edit_not_approved", "edited_args needs status approved")
 
 
 def _event_step(v: object, at: str, out: list[SpecIssue]) -> None:

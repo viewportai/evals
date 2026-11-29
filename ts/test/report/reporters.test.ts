@@ -21,6 +21,37 @@ import { report, sink, stats, verdicts } from "./sample.js";
 const tmp = () => mkdtempSync(join(tmpdir(), "vpe-report-"));
 
 describe("pretty", () => {
+  it("prints each invariant note once (dogfood finding 10: a vacuous invariant passed silently)", async () => {
+    const note = 'each {"tool":"send_sms"} matched no event in this run, so nothing was checked';
+    const held = { name: "invariants.texts after approval", passed: true, message: "held; guarded events checked: 0" };
+    const v = {
+      ...verdicts[0],
+      id: "quiet",
+      passes: 2,
+      required: 2,
+      total: 2,
+      duration_ms: 3,
+      runs: [
+        { passed: true, assertions: [{ ...held, note }], stats },
+        {
+          passed: true,
+          assertions: [
+            { ...held, note },
+            { ...held, name: "invariants.other" },
+          ],
+          stats,
+        },
+      ],
+    } as (typeof verdicts)[number];
+    const s = sink();
+    await prettyReporter({ out: s.out, color: false }).onCaseDone?.(v);
+    expect(s.text()).toBe(
+      "PASS quiet  2/2 passed (need 2)  3ms\n" +
+        '  note invariants.texts after approval: each {"tool":"send_sms"} matched no event in this run, so nothing was' +
+        " checked\n",
+    );
+  });
+
   it("prints verdicts, failures, stats and the summary", async () => {
     const s = sink();
     const r = prettyReporter({ out: s.out, color: false });

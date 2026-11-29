@@ -138,6 +138,42 @@ describe("run", () => {
   });
 });
 
+describe("non-case YAML under the case globs", () => {
+  it("is skipped by run, validate and loadCases; a mistyped case warns; a file given by path still loads", async () => {
+    const dir = project({
+      "viewport.config.mjs": AGENT_CONFIG,
+      "evals/suite.yaml": SUITE,
+      "evals/legacy/harness.yaml": "name: old harness\nsteps: [ { run: send_sms } ]\n",
+      "evals/typo.yaml": "id: t\ninputs: hi\n",
+      "evals/orphan.yaml": "expect: { tools: [lookup] }\n",
+    });
+    const v = await cli(["validate"], dir);
+    expect(v.code).toBe(0);
+    // `file` is relative to the process's working directory, as in verdicts.
+    const lines = v.err.trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(
+      /^warning: .*evals\/orphan\.yaml: skipped: not a case file\? \(it has expect but no input or cases\)$/,
+    );
+    expect(lines[1]).toMatch(
+      /^warning: .*evals\/typo\.yaml: skipped: not a case file\? \(it has "inputs"; did you mean "input"\?\)$/,
+    );
+    const r = await cli(["run", "--mode", "live", "--no-results"], dir);
+    expect(r.out).toContain("refund");
+    expect(r.out + r.err).not.toContain("harness");
+    const one = await cli(["validate", "evals/typo.yaml"], dir);
+    expect(one.code).toBe(2);
+    expect(one.out + one.err).toContain('missing required key "input"');
+    const warned: string[] = [];
+    const { loadCasesSync } = await import("../../src/case/files.js");
+    const ids = loadCasesSync(["evals/**/*.yaml"], { cwd: dir, onWarning: (m) => warned.push(m) }).map(
+      (c) => c.case.id,
+    );
+    expect(ids).toEqual(["refund", "wrong"]);
+    expect(warned).toHaveLength(2);
+  });
+});
+
 describe("selectCases", () => {
   it("matches description too", () => {
     const cases = [{ case: { id: "a", input: "x", description: "hello" }, file: "f", index: 0 }] as LoadedCase[];

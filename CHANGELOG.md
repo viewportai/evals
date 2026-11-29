@@ -40,6 +40,18 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - A shared message catalog and a cross-language conformance suite: both languages give identical verdicts.
 - Keyless examples (most in both languages) and docs that include their code from them.
 - A JSON Schema for the shared price table (`evals/pricing/v1`).
+- `run_cases` / `runCases` drive reporters (`reporters=[...]`) and write the results directory (`results=True` or a
+  directory) exactly as `viewport-evals run` does, so `run.json` is finalized. `config` is optional in both
+  languages (Python `RunOptions` no longer needs it) and resolves from the project like the CLI.
+- Loading cases by glob (the pytest plugin, `load_cases` / `loadCases`, `run_cases`, `viewport-evals run` and
+  `validate`) keeps only Viewport case files (a `$schema` naming the case schema, or a top-level `input` or
+  `cases`). Other YAML under `evals/` is skipped; one that looks like a mistyped case warns `not a case file?`.
+- `input.script` approval steps take `edited_args` (approve with edits, `status: approved` only). The agent gets it
+  in `CaseInput.event`. A step is input, never evidence: it is not recorded as an `approval` event.
+- An invariant whose `each` matches no event in a run still passes, but its assertion carries a `note`
+  (`invariants.note.unmatched`) that the pretty reporter prints, so a vacuous guard no longer passes silently.
+- `viewport-evals ui` without a viewer bundle (a source checkout, or a package vendored from git) prints how to build
+  one (`make build-dist`, or the viewer build plus `scripts/copy-viewer.mjs`) or pass `--bundle <dir>`.
 
 ### Fixed
 
@@ -52,3 +64,12 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - Temporal time-skipping bridge.
 - Pydantic AI and Mastra adapters.
 - A library of ready-made LLM judges (the judge interface and `llm_judge` / `llmJudge` are included).
+
+## Planned for v0.2
+
+- Judging agents whose episodes run on a durable queue: a case run reads its trajectory from a durable store
+  (`read_trajectory(store, id)`), so cases can drive the real queue path instead of calling the workflow inline.
+- Fixture or session hooks for collected YAML items in the pytest plugin (a database, a launched DBOS, fake servers),
+  for example a `pytest_viewport_case_setup` hook or a fixture name in config.
+- Synchronous world tool execution (`instance.call(name, args)`) for hosts whose tool layer is synchronous, such as
+  DBOS steps.

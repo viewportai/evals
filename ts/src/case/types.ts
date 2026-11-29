@@ -160,6 +160,8 @@ export type ScriptStep =
         tool_name?: string;
         by?: string;
         reason?: string;
+        /** Approve with edits (HITL's `Review.edited_args`): the arguments the human approved. Needs `approved`. */
+        edited_args?: Record<string, unknown>;
       };
     }
   | { event: { type: string; [key: string]: unknown } }

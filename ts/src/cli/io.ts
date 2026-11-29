@@ -25,3 +25,9 @@ export const EXIT = { ok: 0, failed: 1, usage: 2 } as const;
 export class UsageError extends Error {
   override name = "UsageError";
 }
+
+/** Prints a loader warning (a skipped file that looks like a mistyped case) as `warning: ...` on stderr. */
+export const warnTo =
+  (io: CliIo) =>
+  (message: string): void =>
+    void io.stderr.write(`warning: ${message}\n`);

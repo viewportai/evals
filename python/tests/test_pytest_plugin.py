@@ -48,6 +48,33 @@ def test_yaml_cases_are_tests(project: pytest.Pytester) -> None:
     run(project, "evals", "-m", "golden").assert_outcomes(passed=1)
 
 
+def test_collects_only_viewport_case_files(project: pytest.Pytester) -> None:
+    """Dogfood finding 8: any other YAML under evals/ crashed collection with CaseLoadError."""
+    evals = project.path / "evals"
+    (evals / "legacy").mkdir()
+    (evals / "legacy" / "harness.yaml").write_text("name: old harness\nsteps:\n  - run: send_sms\n    expect: ok\n")
+    (evals / "settings.yaml").write_text("- just\n- a list\n")
+    (evals / "broken-other.yaml").write_text("matrix: [unclosed\n")
+    (evals / "single.yaml").write_text("id: single\ninput: hi\nexpect: { tools: [lookup_order] }\n")
+    (evals / "schema-only.yaml").write_text(
+        "$schema: https://getviewport.com/schemas/evals/case/v1.json\nid: typed\nprompt: hi\n"
+    )
+    r = run(project, "evals", "--collect-only", "-q")
+    out = r.stdout.str()
+    assert "evals/cases.yaml::good" in out and "evals/single.yaml::single" in out
+    assert "harness" not in out and "settings" not in out and "broken-other" not in out
+    # A file that declares the case schema is collected even when malformed, so its error is reported.
+    assert "ERROR collecting evals/schema-only.yaml" in out and 'missing required key "input"' in out
+    assert r.ret != 0
+
+
+def test_a_broken_case_file_still_reports_its_error(project: pytest.Pytester) -> None:
+    (project.path / "evals" / "cases.yaml").write_text("cases:\n  - { id: a, input: [unclosed\n")
+    r = run(project, "evals")
+    r.stdout.fnmatch_lines(["*cases.yaml*"])
+    assert r.ret != 0
+
+
 def test_trace_in_code_async_and_repeat(project: pytest.Pytester) -> None:
     project.makepyfile(
         test_agent="""

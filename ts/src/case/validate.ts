@@ -400,17 +400,24 @@ const clock = object({
 });
 
 const STEP_KINDS = ["user", "approval", "event", "advance"] as const;
-const approvalStep = object({
+const approvalFields = object({
   props: {
     status: enumOf("approved", "denied", "expired", "cancelled"),
     approval_id: str(1),
     tool_name: str(1),
     by: str(1),
     reason: str(),
+    edited_args: anyObject,
   },
   required: ["status"],
-  hints: { decision: "status", id: "approval_id", tool: "tool_name" },
+  hints: { decision: "status", id: "approval_id", tool: "tool_name", args: "edited_args", edits: "edited_args" },
 });
+/** An edit is an approval with changed arguments (HITL approve-with-edit), so `edited_args` needs `approved`. */
+const approvalStep: Check = (v, at, out) => {
+  approvalFields(v, at, out);
+  if (isPlainObject(v) && "edited_args" in v && v.status !== "approved")
+    issue(out, key(at, "edited_args"), "edit_not_approved", "edited_args needs status approved");
+};
 const eventStep: Check = (v, at, out) => {
   if (!expectType(v, at, out, "object")) return;
   const o = v as Record<string, unknown>;

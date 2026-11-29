@@ -1433,7 +1433,19 @@
           "required": [
             "status"
           ],
-          "description": "A human's decision arrives; the agent runs with it as CaseInput.event ({type: approval, ...}).",
+          "description": "A human's decision arrives; the agent runs with it as CaseInput.event ({type: approval, ...}). Input only: it is never recorded as an approval event.",
+          "if": {
+            "required": [
+              "edited_args"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "const": "approved"
+              }
+            }
+          },
           "properties": {
             "status": {
               "enum": [
@@ -1457,6 +1469,10 @@
             },
             "reason": {
               "type": "string"
+            },
+            "edited_args": {
+              "type": "object",
+              "description": "Approve with edits (Viewport HITL's Review.edited_args): the arguments the human approved instead of the requested ones. Needs status approved."
             }
           }
         },

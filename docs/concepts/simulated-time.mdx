@@ -59,12 +59,17 @@ replaces `prompt` with a list of episodes:
 | Step | Does |
 |---|---|
 | `user: "..."` | a user message; the agent runs with it as the prompt |
-| `approval: { status, approval_id?, tool_name?, by?, reason? }` | a human's decision arrives; the agent runs with it as `event` |
+| `approval: { status, approval_id?, tool_name?, by?, reason?, edited_args? }` | a human's decision arrives; the agent runs with it as `event`. `edited_args` approves with edits (`status: approved` only) |
 | `event: { type, ... }` | an external typed event, such as a webhook; the agent runs with it as `event` |
 | `advance: 5d` | the case clock moves forward and due timers wake; the agent is not called |
 
 The agent receives `event` (the episode's typed event; user messages arrive as `{ type: "user" }`) and `episode`
-(its index) in `CaseInput`, and keeps state across episodes in `session`. Events carry `episode_id`
+(its index) in `CaseInput`, and keeps state across episodes in `session`. A script step is input, never evidence:
+an `approval` step is not an `approval` event in the trajectory (the step itself stays in the trajectory's
+`input.script`). `approvals:`, `gated:` and invariant approval selectors see only the approval events the agent or
+its gate records, so an agent that ignores a scripted denial and acts anyway fails them. To exercise approve with
+edits, pass the step's `edited_args` to your gate (HITL: `approve(edited_args=...)`) and assert the call it ran.
+Events carry `episode_id`
 (`ep_0`, `ep_1`, ...), so `events[].where` can pin an event to the episode it happened in. Inside an episode
 simulated time stands still; work started in one episode that waits on the clock, such as a durable sleep, completes
 on a later `advance` step. `timeout_ms` stays on wall time.

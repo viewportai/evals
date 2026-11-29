@@ -30,7 +30,7 @@ export { annotation, caseLine, escapeData, escapeProperty, githubReporter } from
 export { formatJsonReport, jsonReporter, reportData } from "./json.js";
 export { formatJunit, junitReporter } from "./junit.js";
 export { formatMarkdown, MARKDOWN_LIMIT, markdownReporter } from "./markdown.js";
-export { type PrettyOptions, prettyReporter, summaryLines, useColor, verdictLines } from "./pretty.js";
+export { noteLines, type PrettyOptions, prettyReporter, summaryLines, useColor, verdictLines } from "./pretty.js";
 export type { Reporter, ReporterOptions, RunStartInfo, Writer } from "./types.js";
 
 export const REPORTERS: Readonly<Record<string, (options: ExporterOptions) => Reporter>> = {

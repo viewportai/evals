@@ -1,0 +1,34 @@
+{
+  "issues": [
+    {
+      "code": "edit_not_approved",
+      "column": 48,
+      "line": 5,
+      "message": "edited_args needs status approved",
+      "path": "input.script[0].approval.edited_args"
+    },
+    {
+      "code": "type",
+      "column": 50,
+      "line": 6,
+      "message": "expected object, got array",
+      "path": "input.script[1].approval.edited_args"
+    },
+    {
+      "code": "unknown_key",
+      "column": 37,
+      "line": 7,
+      "message": "unknown key",
+      "path": "input.script[2].approval.edits",
+      "suggestion": "edited_args"
+    },
+    {
+      "code": "unknown_key",
+      "column": 36,
+      "line": 8,
+      "message": "unknown key",
+      "path": "input.script[3].approval.args",
+      "suggestion": "edited_args"
+    }
+  ]
+}

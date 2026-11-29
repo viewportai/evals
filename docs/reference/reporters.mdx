@@ -75,4 +75,5 @@ A reporter is an object with a `name` and three optional hooks: `on_run_start(in
 The built-ins are exported (`pretty_reporter`, `json_reporter`, `junit_reporter`, `markdown_reporter`,
 `github_reporter`, `reporter_for(spec)`, `combine_reporters`; TypeScript uses camelCase), along with the formatters
 behind them (`verdict_lines`, `format_junit`, `format_markdown`, `format_json_report`), for use with
-`run_cases` / `runCases`. The CLI accepts only the built-in names in 0.1.
+`run_cases(..., reporters=[...])` / `runCases(cases, { reporters })`, which call every hook in the same order as the
+CLI. The CLI accepts only the built-in names in 0.1.

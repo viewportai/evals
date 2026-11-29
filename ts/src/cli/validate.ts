@@ -3,7 +3,7 @@ import { formatIssue, SpecError } from "@viewportai/core";
 import { loadCases } from "../case/files.js";
 import { loadConfig } from "../config.js";
 import { parse } from "./args.js";
-import { type CliIo, EXIT } from "./io.js";
+import { type CliIo, EXIT, warnTo } from "./io.js";
 
 export const VALIDATE_HELP = `Usage: viewport-evals validate [globs...] [--config <path>]
 
@@ -19,8 +19,8 @@ export async function validateCommand(args: readonly string[], io: CliIo): Promi
   const config = await loadConfig(values.config, { cwd: io.cwd, env: io.env });
   try {
     const cases = positionals.length
-      ? await loadCases(positionals, { cwd: io.cwd })
-      : await loadCases(config.cases, { cwd: config.rootDir });
+      ? await loadCases(positionals, { cwd: io.cwd, onWarning: warnTo(io) })
+      : await loadCases(config.cases, { cwd: config.rootDir, onWarning: warnTo(io) });
     // Warnings never fail validation; one policy file referenced twice warns once.
     const warned = new Set<string>();
     for (const w of cases.flatMap((c) => c.warnings ?? [])) {

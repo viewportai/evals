@@ -210,13 +210,18 @@ describe("loadCases", () => {
   it("reports issues across every file at once, and duplicate ids across files", async () => {
     const bad = mkdtempSync(join(tmpdir(), "vp-evals-bad-"));
     writeFileSync(join(bad, "x.yaml"), "input: hi\nexpect: { tool: [] }\n");
-    writeFileSync(join(bad, "y.yaml"), "inputs: hi\n");
-    const err = await loadCases("*.yaml", { cwd: bad }).catch((e: unknown) => e);
-    expect((err as { issues: Array<{ path: string }> }).issues.map((i) => i.path)).toEqual([
-      "expect.tool",
-      "inputs",
-      "input",
+    writeFileSync(join(bad, "y.yaml"), "input: hi\nrunz: 2\n");
+    // Not a case file (no input or cases): skipped by the glob, with a warning because it looks like a mistyped one.
+    writeFileSync(join(bad, "z.yaml"), "inputs: hi\n");
+    const warned: string[] = [];
+    const err = await loadCases("*.yaml", { cwd: bad, onWarning: (m) => warned.push(m) }).catch((e: unknown) => e);
+    expect((err as { issues: Array<{ path: string }> }).issues.map((i) => i.path)).toEqual(["expect.tool", "runz"]);
+    expect(warned).toEqual([
+      expect.stringMatching(/z\.yaml: skipped: not a case file\? \(it has "inputs"; did you mean "input"\?\)$/),
     ]);
+    // Given by path, it loads, so its errors show.
+    const one = await loadCases(join(bad, "z.yaml")).catch((e: unknown) => e);
+    expect((one as { issues: Array<{ path: string }> }).issues.map((i) => i.path)).toEqual(["inputs", "input"]);
     const dup = mkdtempSync(join(tmpdir(), "vp-evals-dup-"));
     writeFileSync(join(dup, "a.yaml"), "id: same\ninput: hi\n");
     writeFileSync(join(dup, "b.yaml"), "id: same\ninput: hi\n");

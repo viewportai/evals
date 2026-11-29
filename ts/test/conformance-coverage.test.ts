@@ -14,6 +14,7 @@ interface Assertion {
   name: string;
   passed: boolean;
   message: string;
+  note?: string;
 }
 interface VerdictOut {
   runs?: Array<{ assertions: Assertion[] }>;
@@ -114,6 +115,7 @@ describe("conformance coverage (DESIGN 7.3)", () => {
   it("every catalog message is rendered by some vector", () => {
     const texts = [
       ...assertions.map((a) => a.message),
+      ...assertions.map((a) => a.note).filter((n): n is string => !!n),
       ...verdicts.map((v) => v.error?.message).filter((m): m is string => !!m),
     ];
     const missing = Object.entries(MESSAGES)

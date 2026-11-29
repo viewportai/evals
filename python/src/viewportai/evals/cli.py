@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+import warnings
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
 from viewportai.core import SpecError, ViewportError, format_issue, format_value, stable_json
 
 from ._accept import accept_placeholders
-from ._case.files import load_cases
+from ._case.files import CaseFileWarning, load_cases
 from ._case.load import LoadedCase
 from ._config import MODES, EvalsConfig, Mode, load_config
 from ._conformance import emit_lines, run_conformance
@@ -34,7 +35,7 @@ from ._pricing import PriceTable, call_cost, trajectory_cost
 from ._run.mode import resolve_mode
 from ._run.runner import RunOptions, arun_cases, default_mode, imported_of, is_ci
 from ._trajectory import latency_ms, model_calls, token_totals, tool_names
-from .reporters import Reporter, RunStartInfo, combine_reporters, pretty_reporter, reporter_for, stats_line
+from .reporters import Reporter, pretty_reporter, reporter_for, stats_line
 from .results import ResultsReporter, results_enabled, results_reporter
 from .results._cli import UsageError as ResultsUsageError
 from .results._cli import results_command, ui_command
@@ -102,9 +103,15 @@ def _load(io: CliIo, config: str | None) -> EvalsConfig:
 
 
 def _cases(positionals: Sequence[str], cfg: EvalsConfig, io: CliIo) -> list[LoadedCase]:
-    if positionals:
-        return load_cases(list(positionals), cwd=io.cwd)
-    return load_cases(cfg.cases, cwd=cfg.root_dir)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", CaseFileWarning)
+        loaded = load_cases(list(positionals), cwd=io.cwd) if positionals else load_cases(cfg.cases, cwd=cfg.root_dir)
+    for w in caught:
+        if issubclass(w.category, CaseFileWarning):
+            io.stderr.write(f"warning: {w.message}\n")
+        else:
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+    return loaded
 
 
 # ---------------------------------------------------------------- run
@@ -229,14 +236,12 @@ def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
     results = _results_for(ns, cfg, io)
     if results is not None:
         reporters.append(results)
-    reporter = combine_reporters(reporters)
     failed = False
 
     def done(v: Verdict) -> None:
         nonlocal failed
         if v["status"] in ("fail", "error"):
             failed = True
-        reporter.on_case_done(v)
 
     if ns.bail:
         cases = [_Bailable(lc, lambda: failed) for lc in cases]
@@ -248,16 +253,9 @@ def _run_once(ns: argparse.Namespace, io: CliIo) -> int:
         models=model_list(ns.model) if ns.model else None,
         repeat=(_positive_int("repeat", ns.repeat) or 0) if ns.repeat is not None else 0,
         on_case_done=done,
-        on_case_start=results.case_start if results is not None else None,
-        observer=results,
+        reporters=reporters,
     )
-    try:
-        reporter.on_run_start(RunStartInfo(mode, len(cases), ci))
-        report = asyncio.run(arun_cases(cases, opts))
-        reporter.on_run_end(report)
-    finally:
-        if results is not None:
-            results.writer.interrupt()  # no-op after a normal end
+    report = asyncio.run(arun_cases(cases, opts))
     if results is not None and results.writer.ok and io.stderr.isatty():
         io.stderr.write(f"results: {show_path(results.writer.run_dir, io.cwd)} (open with viewport-evals ui)\n")
     if ns.accept:

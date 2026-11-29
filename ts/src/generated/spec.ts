@@ -74,6 +74,7 @@ export const MESSAGES = {
   "events.fail": "expected {range} matching {type} events; got {n}",
   "invariants.pass": "held; guarded events checked: {n}",
   "invariants.never.pass": "no event matches {selector}",
+  "invariants.note.unmatched": "each {selector} matched no event in this run, so nothing was checked",
   "invariants.after.fail": "{event} has no earlier {selector}{same}{nearest}",
   "invariants.not_after.fail": "{event} comes after {other}, which matches {selector}{same}",
   "invariants.followed_by.fail": "{event} is not followed by {selector}{same}{within}{nearest}",
@@ -1831,7 +1832,19 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
             "required": [
               "status"
             ],
-            "description": "A human's decision arrives; the agent runs with it as CaseInput.event ({type: approval, ...}).",
+            "description": "A human's decision arrives; the agent runs with it as CaseInput.event ({type: approval, ...}). Input only: it is never recorded as an approval event.",
+            "if": {
+              "required": [
+                "edited_args"
+              ]
+            },
+            "then": {
+              "properties": {
+                "status": {
+                  "const": "approved"
+                }
+              }
+            },
             "properties": {
               "status": {
                 "enum": [
@@ -1855,6 +1868,10 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
               },
               "reason": {
                 "type": "string"
+              },
+              "edited_args": {
+                "type": "object",
+                "description": "Approve with edits (Viewport HITL's Review.edited_args): the arguments the human approved instead of the requested ones. Needs status approved."
               }
             }
           },
@@ -2457,6 +2474,10 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "A non-failing note on a passing assertion, such as an invariant whose each matched no event in the run (nothing was checked)."
                   }
                 }
               }

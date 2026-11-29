@@ -49,7 +49,7 @@ from viewportai.core import (
 )
 from viewportai.core._sink import InScope, coerce_event, current_scope  # pyright: ignore[reportPrivateUsage]
 
-from .._config import MODES, CaseInput, EvalsConfig, Mode, resolve_agent, resolve_world, wants_prompt
+from .._config import MODES, CaseInput, EvalsConfig, Mode, load_config, resolve_agent, resolve_world, wants_prompt
 from .._dedupe import dedupe_events
 from .._errors import ViewportEvalsError
 from .._expect.baseline import assert_baseline
@@ -75,6 +75,8 @@ from .._replay.transport import outside_replay
 from .._trajectory import latency_ms, model_calls, token_totals, tool_names
 from .._world import rebuild_state
 from ..clock import _REAL_SLEEP, DEFAULT_MAX_SIMULATED, Driver, SimulatedClock, wall_sleep  # pyright: ignore[reportPrivateUsage]
+from ..reporters import Reporter, RunStartInfo, combine_reporters
+from ..results import ResultsReporter, results_reporter
 from ..simulate import DEFAULT_MAX_TURNS, Conversation, UserTurn, next_message, simulated_message
 
 if TYPE_CHECKING:
@@ -577,7 +579,9 @@ class RunObserver(Protocol):
 
 @dataclass(slots=True)
 class RunOptions:
-    config: EvalsConfig
+    config: EvalsConfig = field(default_factory=load_config)
+    """Default: the nearest pyproject's ``[tool.viewport.evals]``, read from the working directory, as
+    ``viewport-evals run`` reads it."""
     mode: Mode | None = None
     ci: bool | None = None
     """Treat as CI (strict replay). Default: ``CI`` is set and not ``""``, ``false`` or ``0``."""
@@ -602,6 +606,14 @@ class RunOptions:
     repeat: int = 0
     """``arun_cases``: re-run each failed case this many times and classify it flaky (some re-run passed) or regressed
     (none did). ``ok`` ignores flaky failures. Re-runs never write fixtures."""
+    reporters: Sequence[Reporter] = ()
+    """``arun_cases``: reporters it drives the way ``viewport-evals run`` does: ``on_run_start`` before the first case,
+    ``on_case_done`` per verdict, ``on_run_end`` with the report, plus the live hooks ``case_start``,
+    ``attempt_start``, ``event`` and ``worlds`` on reporters that have them (``results_reporter``)."""
+    results: str | bool = False
+    """``arun_cases``: also write the results directory the viewer reads (``viewport-evals ui``): ``True`` for the
+    config's ``results_dir``, or a directory (relative to the working directory). Same layout as the CLI writes.
+    Default off; the CLI and the pytest plugin turn it on outside CI."""
     extra: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
@@ -908,11 +920,37 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
 def _options(opts: RunOptions | None, kwargs: dict[str, Any]) -> RunOptions:
     if opts is not None:
         return dataclasses.replace(opts, **kwargs) if kwargs else opts
-    if "config" not in kwargs or kwargs["config"] is None:
-        from .._config import load_config  # noqa: PLC0415 - reading pyproject only when no config is given
-
-        kwargs["config"] = load_config()
     return RunOptions(**kwargs)
+
+
+class _Observers:
+    """Streams attempts and events to every live hook: the caller's observer and the reporters that have them."""
+
+    def __init__(self, targets: Sequence[object]) -> None:
+        self._attempt = [f for t in targets if callable(f := getattr(t, "attempt_start", None))]
+        self._event = [f for t in targets if callable(f := getattr(t, "event", None))]
+        self._worlds = [f for t in targets if callable(f := getattr(t, "worlds", None))]
+        # The runner computes world states only for an observer with a `worlds` hook.
+        self.worlds = self._on_worlds if self._worlds else None
+
+    def attempt_start(self, c: LoadedCase, attempt: int, header: TrajectoryHeader) -> None:
+        for f in self._attempt:
+            f(c, attempt, header)
+
+    def event(self, c: LoadedCase, attempt: int, event: dict[str, Any]) -> None:
+        for f in self._event:
+            f(c, attempt, event)
+
+    def _on_worlds(self, c: LoadedCase, attempt: int, states: Mapping[str, WorldStates]) -> None:
+        for f in self._worlds:
+            f(c, attempt, states)
+
+
+def _results_of(results: str | bool, config: EvalsConfig) -> ResultsReporter | None:
+    if results is False:
+        return None
+    directory = config.results_dir if results is True else results
+    return results_reporter(directory, config_path=config.path)
 
 
 async def arun_cases(
@@ -928,19 +966,61 @@ async def arun_cases(
     models: Sequence[str] | None = None,
     repeat: int | None = None,
     user: UserTurn | None = None,
+    reporters: Sequence[Reporter] | None = None,
+    results: str | bool | None = None,
 ) -> Report:
     """Run cases with bounded concurrency and return the report. Verdicts keep load order (per case, one per model in
-    a model matrix). Without ``config``, the nearest pyproject's ``[tool.viewport.evals]`` is read."""
+    a model matrix). Without ``config``, the nearest pyproject's ``[tool.viewport.evals]`` is read. ``reporters`` get
+    every hook, in order, as in ``viewport-evals run``; ``results=True`` (or a directory) writes the results
+    directory the viewer reads."""
     given = {
         "config": config, "mode": mode, "ci": ci, "concurrency": concurrency, "store": store, "models": models,
-        "repeat": repeat, "user": user,
+        "repeat": repeat, "user": user, "reporters": reporters, "results": results,
     }  # fmt: skip
     opts = _options(opts, {k: v for k, v in given.items() if v is not None})
+    targets: list[Reporter] = list(opts.reporters)
+    written = _results_of(opts.results, opts.config)
+    if written is not None:
+        targets.append(written)
+    if not targets:
+        return await _arun_cases(cases, opts)
+    reporter = combine_reporters(targets)
+    starts = [f for t in targets if callable(f := getattr(t, "case_start", None))]
+    own_start, own_done = opts.on_case_start, opts.on_case_done
+
+    def case_start(lc: LoadedCase) -> None:
+        if own_start is not None:
+            own_start(lc)
+        for f in starts:
+            f(lc)
+
+    def case_done(v: Verdict) -> None:
+        if own_done is not None:
+            own_done(v)
+        reporter.on_case_done(v)
+
+    driven = dataclasses.replace(
+        opts, on_case_start=case_start, on_case_done=case_done,
+        observer=_Observers([o for o in (opts.observer, *targets) if o is not None]),
+    )  # fmt: skip
+    run_mode: Mode = opts.mode or opts.config.mode or default_mode()
+    try:
+        reporter.on_run_start(RunStartInfo(run_mode, len(cases), is_ci() if opts.ci is None else opts.ci))
+        report = await _arun_cases(cases, driven)
+        reporter.on_run_end(report)
+    finally:
+        for t in targets:
+            if isinstance(t, ResultsReporter):
+                t.writer.interrupt()  # marks unfinished work after an error; a no-op after a normal end
+    return report
+
+
+async def _arun_cases(cases: Sequence[LoadedCase], opts: RunOptions) -> Report:
     started = time.perf_counter()
     run_mode: Mode = opts.mode or opts.config.mode or default_mode()
     limit = max(1, opts.concurrency or opts.config.concurrency)
     sem = asyncio.Semaphore(limit)
-    case_opts = dataclasses.replace(opts, mode=run_mode)
+    case_opts = dataclasses.replace(opts, mode=run_mode, reporters=(), results=False)
 
     models = list(opts.models if opts.models is not None else opts.config.models)
     per_case: list[str | None] = [*models] if models else [None]
@@ -1037,11 +1117,13 @@ def run_cases(
     models: Sequence[str] | None = None,
     repeat: int | None = None,
     user: UserTurn | None = None,
+    reporters: Sequence[Reporter] | None = None,
+    results: str | bool | None = None,
 ) -> Report:
-    """Synchronous ``arun_cases``: ``run_cases(load_cases(), mode="replay")``."""
+    """Synchronous ``arun_cases``: ``run_cases(load_cases(), mode="replay", results=True)``."""
     return _run(
         arun_cases(
             cases, opts, config=config, mode=mode, ci=ci, concurrency=concurrency, store=store, models=models,
-            repeat=repeat, user=user,
+            repeat=repeat, user=user, reporters=reporters, results=results,
         )
     )  # fmt: skip

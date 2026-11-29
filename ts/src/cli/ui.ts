@@ -22,9 +22,16 @@ Options:
   --config <path>   viewport.config.{ts,mts,js,mjs}
 `;
 
-/** Printed when no viewer ships with this install (a source checkout before `make build`). */
-export const NO_BUNDLE_HINT =
-  "viewer bundle not found, serving a plain run list; run `make build` or pass --bundle <dir>\n";
+/**
+ * Printed when no viewer ships with this install: a source checkout before `make build-dist`, or a package vendored
+ * from git (the bundle is gitignored build output). Says how to build it and how to point at one.
+ */
+export const NO_BUNDLE_HINT = [
+  "viewport-evals ui: no viewer bundle in this install (a source checkout or a git install that skipped the build), so it serves a plain run list.",
+  "  Build it in the evals checkout: make build-dist (or: cd viewer && corepack pnpm run build && node ../scripts/copy-viewer.mjs)",
+  "  Or serve a built viewer: viewport-evals ui --bundle <dir> (a directory with index.html, such as evals/viewer/dist/app)",
+  "",
+].join("\n");
 
 /**
  * The viewer bundle shipped in the npm package (`viewer/` next to its package.json), or undefined when this install

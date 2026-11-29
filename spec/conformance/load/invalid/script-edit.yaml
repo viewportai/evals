@@ -1,0 +1,8 @@
+# edited_args is an object and only approves: a denial or expiry cannot carry an edit. Near-miss keys suggest it.
+id: bad-edit
+input:
+  script:
+    - approval: { status: denied, edited_args: { amount: 1 } }
+    - approval: { status: approved, edited_args: [ 1, 2 ] }
+    - approval: { status: approved, edits: { amount: 1 } }
+    - approval: { status: expired, args: { amount: 1 } }

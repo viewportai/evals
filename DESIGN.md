@@ -107,7 +107,8 @@ prompt instead. TypeScript adds an `AbortSignal`; Python cancels the task.
 ### 4.3 Expect
 
 Every key produces named assertion results (`tools.exactly`, `budget.cost_usd`, `invariants.<name>`); names are
-stable API. Each result is `{ name, passed, message, expected?, actual?, score? }`. `score` is reported, never gated.
+stable API. Each result is `{ name, passed, message, expected?, actual?, score?, note? }`. `score` is reported, never gated;
+`note` flags a pass worth a second look (an invariant whose `each` matched nothing) and never fails.
 
 - **Two count types.** A *Range* is a count (a number means exactly N; `{min, max}` is inclusive): `model_calls`,
   `count`, `counts.*`, `len`. A *Budget* is a limit (a number means at most N): `budget.*`.
@@ -162,8 +163,9 @@ Statuses: `pass`, `fail`, `error`, `skip`, `xfail`, `xpass`. Exit codes: 0 all p
 fail, error or xpass; 2 usage or spec errors. Cases run in a bounded pool (default 4).
 
 **Python has a native runner** (`run_cases`, `arun_cases`), not a bridge to Node. The pytest plugin collects
-`evals/**/*.yaml` (tags become markers), gives every test its own fixture, and runs `async def` tests itself when no
-async plugin is active. Repetition in code: `@pytest.mark.viewport(runs=5, pass_threshold=0.8)` and TypeScript
+the case files under `evals/**/*.yaml` (tags become markers; like every glob load, only files with a case `$schema`
+or a top-level `input` or `cases`, and a near miss warns), gives every test its own fixture, and runs `async def` tests
+itself when no async plugin is active. Repetition in code: `@pytest.mark.viewport(runs=5, pass_threshold=0.8)` and TypeScript
 `repeat({ runs, passThreshold }, fn)`. `--accept` fills `~` placeholders in `expect` from a recording and never
 touches a written value.
 
@@ -206,7 +208,7 @@ assertion names, order and messages.
 
 `spec/conformance/` holds language-neutral vectors: verdicts (case plus trajectories to expected verdict), load
 (valid and invalid case files with expected issues and positions), runner (thresholds, retries, staleness, worlds,
-scripts), clock, diff, import, replay, worlds and fixture round trips. There are 401 at the time of writing;
+scripts), clock, diff, import, replay, worlds and fixture round trips. There are 407 at the time of writing;
 `make conformance` prints the current count.
 
 ### 7.2 Messages
@@ -457,6 +459,9 @@ pending task is waiting on it, so a three-day reminder takes milliseconds.
 - Patching is opt-in: wall-clock reads plus Clock waits by default; timers only with `patch: "timers"`. Python fakes
   the running event loop's time, so `wait_for` and `call_later` follow it.
 - Multi-episode cases: `input.script` mixes user turns, approval decisions, external events and `advance: 24h`.
+  A step is input, never evidence: an `approval` step (with `edited_args` for approve with edits) reaches the agent
+  as `CaseInput.event` and is never recorded as an `approval` event, so approval expectations and invariants see
+  only what the agent or its gate recorded.
 - DBOS durable workflows in Python: `DBOS.sleep_async(24h)` completes in milliseconds under a simulated clock.
 - Trajectory timestamps are simulated time; `latency_ms` budgets read simulated durations.
 

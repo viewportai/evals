@@ -1,7 +1,8 @@
 """The pytest plugin (``pytest11`` entry point ``viewport_evals``). Never imported by ``viewportai.evals``.
 
 - YAML cases (the config's ``cases`` globs, default ``evals/**/*.yaml``) are collected as tests, one per case, with
-  their tags as markers: ``pytest -m golden``.
+  their tags as markers: ``pytest -m golden``. Only Viewport case files are collected (a ``$schema`` naming the case
+  schema, or a top-level ``input`` or ``cases``); other YAML under those globs is left alone, and a near miss warns.
 - Every test gets its own fixture file (``<test dir>/__fixtures__/<file stem>/<test name>.fixture.json``), so
   ``with trace() as t:`` inside a test records once and replays after, and the ``trajectory`` fixture yields a Trace
   around the whole test.
@@ -27,7 +28,7 @@ from typing import Any, cast
 import pytest
 
 from ._accept import accept_placeholders
-from ._case.files import find_case_files
+from ._case.files import case_documents, find_case_files
 from ._case.load import LoadedCase, parse_case_file
 from ._config import MODES, EvalsConfig, Mode, load_config
 from ._generated import VERSION
@@ -133,6 +134,9 @@ def pytest_collect_file(file_path: Path, parent: pytest.Collector) -> pytest.Col
         return None
     if not _state(parent.config).is_case_file(file_path):
         return None
+    rel = posix_relative(parent.config.rootpath, file_path) or to_posix(file_path)
+    if not case_documents([(rel, file_path.read_text(encoding="utf-8"))]):
+        return None  # another tool's YAML under evals/, not a Viewport case file (a near miss warns)
     return CaseFile.from_parent(parent, path=file_path)  # pyright: ignore[reportUnknownMemberType]
 
 

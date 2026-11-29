@@ -1,0 +1,7 @@
+# Approve with edits: an approval step carries edited_args (HITL's Review.edited_args), any JSON object.
+id: approve-with-edit
+input:
+  script:
+    - user: Refund order A-1 in full
+    - approval: { status: approved, approval_id: ap_1, tool_name: issue_refund, by: "inbox:dana", edited_args: { order_id: A-1, amount: 300, note: { reason: partial } } }
+expect: { tools: [ issue_refund ] }

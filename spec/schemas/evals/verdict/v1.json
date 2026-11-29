@@ -161,6 +161,10 @@
                   "type": "number",
                   "minimum": 0,
                   "maximum": 1
+                },
+                "note": {
+                  "type": "string",
+                  "description": "A non-failing note on a passing assertion, such as an invariant whose each matched no event in the run (nothing was checked)."
                 }
               }
             }

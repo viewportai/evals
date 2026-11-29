@@ -106,6 +106,7 @@ messages:
 
   invariants.pass: "held; guarded events checked: {n}"
   invariants.never.pass: "no event matches {selector}"
+  invariants.note.unmatched: "each {selector} matched no event in this run, so nothing was checked"
   invariants.after.fail: "{event} has no earlier {selector}{same}{nearest}"
   invariants.not_after.fail: "{event} comes after {other}, which matches {selector}{same}"
   invariants.followed_by.fail: "{event} is not followed by {selector}{same}{within}{nearest}"

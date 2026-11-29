@@ -14,7 +14,7 @@
 // Core's tool and event primitives, so agents under test need one import (the same objects as @viewportai/core).
 export { defineTool, emit, type Tool, withToolServer } from "@viewportai/core";
 // Cases
-export { DEFAULT_CASES, type LoadCasesOptions, loadCases, loadCasesSync } from "./case/files.js";
+export { DEFAULT_CASES, isCaseDocument, type LoadCasesOptions, loadCases, loadCasesSync } from "./case/files.js";
 export { CaseLoadError, type LoadedCase, parseCaseFile } from "./case/load.js";
 export type {
   AgentsExpect,

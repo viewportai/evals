@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "expect": {
+        "tools": [
+          "issue_refund"
+        ]
+      },
+      "id": "approve-with-edit",
+      "input": {
+        "script": [
+          {
+            "user": "Refund order A-1 in full"
+          },
+          {
+            "approval": {
+              "approval_id": "ap_1",
+              "by": "inbox:dana",
+              "edited_args": {
+                "amount": 300,
+                "note": {
+                  "reason": "partial"
+                },
+                "order_id": "A-1"
+              },
+              "status": "approved",
+              "tool_name": "issue_refund"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

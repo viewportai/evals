@@ -64,7 +64,17 @@ export function verdictLines(v: Verdict, paint: (s: string, style: Style) => str
     const hidden = v.runs.filter((r) => !r.passed).length - runs.length;
     if (hidden > 0) lines.push(`  ... ${hidden} more failed run${hidden === 1 ? "" : "s"}`);
   }
+  for (const [name, note] of noteLines(v)) lines.push(`  ${paint("note", "yellow")} ${name}: ${note}`);
   return lines;
+}
+
+/** Each assertion note of a verdict (an invariant whose `each` matched nothing), once per name and note, in run order. */
+export function noteLines(v: Verdict): [name: string, note: string][] {
+  const seen = new Map<string, [string, string]>();
+  for (const run of v.runs)
+    for (const a of run.assertions)
+      if (typeof a.note === "string") seen.set(JSON.stringify([a.name, a.note]), [a.name, a.note]);
+  return [...seen.values()];
 }
 
 /** The closing lines: the recorded notice and the summary. */

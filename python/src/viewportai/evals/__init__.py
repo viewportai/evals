@@ -6,7 +6,7 @@ Model traffic is recorded once and replayed offline, so tests are keyless and de
 
 from viewportai.core import JudgeRequest, JudgeVerdict, Trajectory, emit, tool, tool_server
 
-from ._case.files import find_case_files, load_cases
+from ._case.files import CaseFileWarning, find_case_files, is_case_document, load_cases
 from ._case.load import Case, LoadedCase, parse_case_file
 from ._config import CaseInput, EvalsConfig, Mode, ReplayOptions, agent, load_config, resolve_config
 from ._diff import TrajectoryDiff, format_diff, trajectory_diff
@@ -56,6 +56,7 @@ __version__ = VERSION
 __all__ = [
     "DEFAULT_PRICES",
     "Case",
+    "CaseFileWarning",
     "CaseInput",
     "CaseLoadError",
     "Check",
@@ -123,6 +124,7 @@ __all__ = [
     "import_traces",
     "instrument",
     "is_",
+    "is_case_document",
     "json_schema",
     "jsonpath",
     "judge",

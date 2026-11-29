@@ -67,6 +67,32 @@ def test_init_run_validate_accept(project: Path) -> None:
     assert code == 2 and 'Did you mean "tools"' in err
 
 
+def test_run_and_validate_skip_other_yaml_and_warn_on_a_mistyped_case(project: Path) -> None:
+    """Other tools' YAML under evals/ is skipped by the loader (run, validate, run_cases), not only by pytest. A file
+    that looks like a mistyped case warns; a file given by path always loads, so its errors show."""
+    evals = project / "evals"
+    (evals / "legacy").mkdir()
+    (evals / "legacy" / "harness.yaml").write_text("name: old harness\nsteps: [ { run: send_sms } ]\n")
+    (evals / "typo.yaml").write_text("id: t\ninputs: hi\n")
+    (evals / "orphan.yaml").write_text("expect: { tools: [lookup] }\n")
+    code, out, err = cli(project, "validate")
+    assert code == 0, err
+    assert err == (
+        "warning: evals/orphan.yaml: skipped: not a case file? (it has expect but no input or cases)\n"
+        'warning: evals/typo.yaml: skipped: not a case file? (it has "inputs"; did you mean "input"?)\n'
+    )
+    code, out, err = cli(project, "run", "--mode", "live", "--no-results")
+    assert "example" in out and "harness" not in out + err
+    code, out, _ = cli(project, "validate", "evals/typo.yaml")
+    assert code == 2 and 'missing required key "input"' in out
+
+    from viewportai.evals import CaseFileWarning, load_cases
+
+    with pytest.warns(CaseFileWarning) as caught:
+        assert [lc.case["id"] for lc in load_cases()] == ["example"]
+    assert sorted(str(w.message).split(":")[0] for w in caught) == ["evals/orphan.yaml", "evals/typo.yaml"]
+
+
 def test_validate_prints_invariant_warnings_once(project: Path) -> None:
     (project / "evals" / "policy.yaml").write_text(
         "rules: {}\ninvariants:\n  - { name: grant first, each: { tool: a }, after: { tool: b } }\n"

@@ -46,9 +46,14 @@ from the results directory, no symlinks out and no dotfiles.
 The interactive viewer (`@viewportai/evals-viewer`: runs, cases, a timeline of every attempt including multi-episode
 and simulated-time runs, world diffs, invariants, replay diffs and assertions) ships prebuilt inside both packages, so
 `viewport-evals ui` opens it with no extra install. `--bundle <dir>` serves a different viewer build instead. A source
-checkout that has not run `make build` has no bundle, and `ui` falls back to a page listing recent runs with links to
-their files. Because the results directory is the read API, any tool can read it too:
+checkout or a package vendored from git has no bundle (it is build output), so `ui` serves a page listing recent runs
+with links to their files and prints how to get the viewer: `make build-dist` in the evals checkout (or
+`cd viewer && corepack pnpm run build && node ../scripts/copy-viewer.mjs`), or `--bundle <dir>` pointing at a built
+`viewer/dist/app`. Because the results directory is the read API, any tool can read it too:
 `jq '.counts' .viewport/evals/runs/<run id>/run.json` works as well as a viewer does.
+
+From code, `run_cases(cases, results=True)` / `runCases(cases, { results: true })` writes the same layout (or pass
+a directory), and `reporters=[results_reporter(dir)]` / `reporters: [resultsReporter({ dir })]` works too.
 
 For hosts with their own server, `@viewportai/evals/results` exports the same serving rules (`resultsHandler`,
 `isResultsPath`, `resultsContentType`, `containedFile`) and the writer (`resultsReporter`, `reindex`); Python has

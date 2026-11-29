@@ -215,6 +215,6 @@ Exactly one key per step.
 | Key | Type | Meaning |
 |---|---|---|
 | `user` | string | a user message; the agent runs with it as the prompt |
-| `approval` | `{ status, approval_id?, tool_name?, by?, reason? }` | a human decision (`approved`, `denied`, `expired`, `cancelled`); the agent runs with it as `event` |
+| `approval` | `{ status, approval_id?, tool_name?, by?, reason?, edited_args? }` | a human decision (`approved`, `denied`, `expired`, `cancelled`); the agent runs with it as `event`. `edited_args` (an object, `approved` only) is approve with edits. The step is input: it is never recorded as an `approval` event, so only the agent's own approvals count |
 | `event` | object with `type` | an external typed event; the agent runs with it as `event` |
 | `advance` | duration | move the case clock forward, waking due timers; the agent is not called; needs `clock` |

@@ -441,11 +441,14 @@ def assert_invariants(invariants: Sequence[Invariant], t: Mapping[str, Any]) -> 
         name = f"invariants.{inv.name}"
         outcome = _check(inv, events)
         if not outcome.violations:
-            out.append(
-                result(name, True, msg("invariants.never.pass", {"selector": format_value(inv.target)}))
-                if inv.kind == "never"
-                else result(name, True, msg("invariants.pass", {"n": outcome.guarded}))
-            )
+            if inv.kind == "never":
+                out.append(result(name, True, msg("invariants.never.pass", {"selector": format_value(inv.target)})))
+                continue
+            held = result(name, True, msg("invariants.pass", {"n": outcome.guarded}))
+            if outcome.guarded == 0:
+                # Vacuous: nothing to guard, often because the tool was never recorded. A note, never a failure.
+                held["note"] = msg("invariants.note.unmatched", {"selector": format_value(inv.each)})
+            out.append(held)
             continue
         first = outcome.violations[0]
         n = len(outcome.violations)

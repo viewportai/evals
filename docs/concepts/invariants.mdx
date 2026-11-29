@@ -48,6 +48,12 @@ approval's `tool_call_id` when a side has no call id. Without `same`, correlatio
 The rules fail closed: a path that does not resolve, a non-numeric `sum`, or a missing timestamp under `per` or
 `within` is a violation, never a pass.
 
+An invariant whose `each` matches no event in a run holds vacuously: nothing was guarded, often because the tool
+was never called or never recorded. The assertion still passes, but it carries a `note` (`each {"tool":"send_sms"}
+matched no event in this run, so nothing was checked`), the pretty reporter prints it under the case, and the
+verdict JSON keeps it on the assertion. To make "it happened" a requirement, add a count next to the invariant
+(`tools: { counts: { send_sms: { min: 1 } } }`).
+
 A `per` window counts every earlier event of the same partition whose time is within `per` of the guarded event's,
 in either direction and with both ends inclusive. An event listed earlier but stamped later still counts, so a
 trajectory with out-of-order timestamps cannot slip past a limit.
