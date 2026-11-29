@@ -184,34 +184,26 @@ One case spec gives identical verdicts in Python and TypeScript, enforced by a s
 
 ## Install
 
-Packages are not on npm/PyPI yet; install from source.
-Runtime: Node 22.3 or later (Viewport Core needs it); building from source: Node 22.18 or later (the build tools need it). Python 3.11 or later.
+Runtime: Node 22.3 or later, Python 3.11 or later. Create a project; the Anthropic SDK is for the agent on this page.
 
-```sh
-# Building needs Node 22.18 or later and uv (it provides Python 3.11+). Core is the shared runtime, also unreleased.
-# Node 25 and later ship without corepack: run `npm install -g corepack` first (`make` falls back to npm on its own).
-git clone https://github.com/viewportai/core.git && git -C core checkout ed0dabc   # core 0.1.0
-git clone https://github.com/viewportai/evals.git
-(cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
-(cd evals && make setup build-dist)
-```
-
-Then create a project next to the two checkouts. Python (the Anthropic SDK is for the quickstart's agent):
+Python:
 
 ```sh
 mkdir my-agent-py && cd my-agent-py
 uv init --bare
-uv add --dev --editable ../evals/python
-uv add --dev anthropic pytest
+uv add --dev viewport-evals anthropic pytest        # or: pip install viewport-evals anthropic pytest
 ```
 
-TypeScript (the override points Core at the checkout until it is published):
+TypeScript:
 
 ```sh
 mkdir my-agent-ts && cd my-agent-ts
-echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
-corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
+echo '{ "private": true, "type": "module" }' > package.json
+pnpm add -D @viewportai/evals vitest @anthropic-ai/sdk typescript        # or: npm install -D ...
 ```
+
+Adapters for other stacks are optional extras or peer dependencies, for example `viewport-evals[langgraph]` or the `ai`
+package you already have.
 
 In either language, keep the results directory out of git: every local run writes it to `.viewport/` for
 `viewport-evals ui`. Fixtures in `__fixtures__/` are the part you commit.
@@ -220,7 +212,7 @@ In either language, keep the results directory out of git: every local run write
 echo ".viewport/" >> .gitignore
 ```
 
-`file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it. A TypeScript
+A TypeScript
 project needs a `tsconfig.json` like the quickstart's:
 
 <!-- include: examples/ts/quickstart/tsconfig.json -->
@@ -232,12 +224,39 @@ project needs a `tsconfig.json` like the quickstart's:
 ```
 
 The [docs quickstart](docs/quickstart.mdx) continues from here: the files to copy into `my-agent-py` or `my-agent-ts`
-and the commands that run them. Once published, the installs become `uv add --dev viewport-evals` and
-`corepack pnpm add -D @viewportai/evals`.
+and the commands that run them.
+
+### From source
+
+To work on Evals itself or run the repo's examples, build from clones. Building needs Node 22.18 or later (the build
+tools need it) and uv (it provides Python 3.11+).
+
+```sh
+# Node 25 and later ship without corepack: run `npm install -g corepack` first (`make` falls back to npm on its own).
+git clone https://github.com/viewportai/core.git && git -C core checkout ed0dabc   # core 0.1.0
+git clone https://github.com/viewportai/evals.git
+(cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
+(cd evals && make setup build-dist)
+```
+
+To use that build in a project next to the two checkouts, point the install at it. Python:
+
+```sh
+uv add --dev --editable ../evals/python
+```
+
+TypeScript (the override points Core at the checkout):
+
+```sh
+echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
+corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
+```
+
+`file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it.
 
 ## Getting started in 5 minutes
 
-**1. Install from source** as above. Nothing below needs an API key.
+**1. Install from source** (see [From source](#from-source)). Nothing below needs an API key.
 
 **2. Run the example from the top of this page and the quickstart**, in both languages:
 

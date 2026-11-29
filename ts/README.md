@@ -65,8 +65,11 @@ test("refunds a damaged order", async () => {
 });
 ```
 
-Packages are not on npm/PyPI yet; install from source as the
-[repository README](https://github.com/viewportai/evals#install) shows.
+```sh
+npm install -D @viewportai/evals    # or: pnpm add -D @viewportai/evals
+```
+
+Needs Node 22.3 or later. To build from source, see the [repository README](https://github.com/viewportai/evals#from-source).
 
 - Repository, examples and status: [github.com/viewportai/evals](https://github.com/viewportai/evals)
 - Docs: [docs.getviewport.com/evals](https://docs.getviewport.com/evals)

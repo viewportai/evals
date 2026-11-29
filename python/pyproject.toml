@@ -47,6 +47,9 @@ build-backend = "hatchling.build"
 # The viewer bundle is gitignored build output (scripts/copy-viewer.mjs); ship it in the sdist and the wheel anyway.
 artifacts = ["src/viewportai/evals/results/_viewer/**"]
 
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/viewportai"]
 

@@ -74,8 +74,11 @@ async def test_refunds_a_damaged_order() -> None:
 
 The pytest plugin loads on install, and `async def` tests run without pytest-asyncio.
 
-Packages are not on npm/PyPI yet; install from source as the
-[repository README](https://github.com/viewportai/evals#install) shows.
+```sh
+pip install viewport-evals    # or: uv add --dev viewport-evals
+```
+
+Needs Python 3.11 or later. To build from source, see the [repository README](https://github.com/viewportai/evals#from-source).
 
 - Repository, examples and status: [github.com/viewportai/evals](https://github.com/viewportai/evals)
 - Docs: [docs.getviewport.com/evals](https://docs.getviewport.com/evals)
