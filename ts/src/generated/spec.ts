@@ -574,7 +574,9 @@ export const SCHEMAS: Readonly<Record<string, unknown>> = {
           },
           "fixture": {
             "type": "string",
-            "description": "Fixture path relative to this file."
+            "minLength": 1,
+            "pattern": "^(?![/\\\\]|[A-Za-z]:)(?!(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$))",
+            "description": "Fixture path relative to this file, inside its directory: no leading / or drive letter and no .. segment."
           },
           "expect": {
             "$ref": "#/$defs/Expect"

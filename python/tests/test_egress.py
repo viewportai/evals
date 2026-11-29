@@ -424,6 +424,12 @@ def test_cli_under_ci_runs_replay_and_warns_when_the_config_says_auto(tmp_path: 
         ("sk-ant-" + "api03-abcdefghijklmnopqrstuv", "[REDACTED]"),
         ("sk-proj-" + "abcdefghijklmnopqrstuv", "[REDACTED]"),
         ("https://example.com/path and ghp_short", "https://example.com/path and ghp_short"),
+        ("key gsk_" + "abcdefghijklmnopqrstuvwxyz0123456789ABCDEF end", "key [REDACTED] end"),
+        ("xai-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCDEF", "[REDACTED]"),
+        ("HF_TOKEN=hf_" + "abcdefghijklmnopqrstuvwxyzABCDEFGH", "HF_TOKEN=[REDACTED]"),
+        ("Bearer ya29." + "a0AfH6SMBabcdefghijklmnopqrstuvwxyz", "Bearer [REDACTED]"),
+        ("ya29." + "a0AfH6SMBabcdefghijklmnopqrstuvwxyz-_&x", "[REDACTED]&x"),
+        ("gsk_short xai-grok hf_hub ya29.short", "gsk_short xai-grok hf_hub ya29.short"),
     ],
 )
 def test_masks_the_common_credential_shapes(raw: str, masked: str) -> None:

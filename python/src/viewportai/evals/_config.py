@@ -119,6 +119,10 @@ class EvalsConfig:
     with ``CaseInput.model`` set, one verdict per model. Empty: one run with no model."""
     worlds: Mapping[str, World] = field(default_factory=dict[str, World])
     """Worlds for YAML ``world: { <name>: { use: <key> } }``. The packs (crm, calendar, payments, inbox) resolve too."""
+    collect: bool | list[str] = True
+    """Which YAML case files the pytest plugin collects: ``True`` (the ``cases`` globs), ``False`` (none: run them with
+    the CLI or ``run_cases`` instead, for hosts whose cases need setup pytest does not do), or a narrower list of
+    globs. The CLI and ``run_cases`` are unaffected."""
     root_dir: str = field(default_factory=os.getcwd)
     path: str | None = None
 
@@ -206,7 +210,7 @@ def registered_agents() -> Mapping[str, Agent]:
 
 _FILE_KEYS = (
     "agent", "agents", "cases", "pricing", "assertions", "judges", "fixtures_dir", "concurrency", "replay",
-    "instrument", "accept_headroom", "mode", "ci_override", "worlds", "results_dir", "models",
+    "instrument", "accept_headroom", "mode", "ci_override", "worlds", "results_dir", "models", "collect",
 )  # fmt: skip
 
 
@@ -228,6 +232,7 @@ def resolve_config(
     worlds: Mapping[str, World | str] | None = None,
     results_dir: str | None = None,
     models: Sequence[str] | None = None,
+    collect: bool | str | Sequence[str] | None = None,
     root_dir: str | None = None,
     path: str | None = None,
     env: Mapping[str, str] | None = None,
@@ -277,6 +282,7 @@ def resolve_config(
         ci_override=bool(ci_override),
         worlds={k: load_world(k, v) for k, v in (worlds or {}).items()},
         models=_models(from_env.get("models", models)),
+        collect=_collect(collect),
         root_dir=root,
         path=path,
     )
@@ -289,6 +295,19 @@ def resolve_config(
     elif fixtures_dir is not None:
         cfg.fixtures_dir = os.path.join(root, fixtures_dir)
     return cfg
+
+
+def _collect(collect: bool | str | Sequence[str] | None) -> bool | list[str]:
+    if collect is None:
+        return True
+    if isinstance(collect, bool):
+        return collect
+    items: list[object] = (
+        [collect] if isinstance(collect, str) else list(collect) if isinstance(collect, list | tuple) else [None]  # pyright: ignore[reportUnnecessaryIsInstance]
+    )
+    if not all(isinstance(g, str) and g.strip() for g in items):
+        raise ConfigError("evals.config_invalid", "collect must be true, false or a list of globs")
+    return [cast("str", g).strip() for g in items]
 
 
 def _models(models: Sequence[str] | None) -> list[str]:

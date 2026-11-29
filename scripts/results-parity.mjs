@@ -50,7 +50,13 @@ cases:
   - id: skipped
     input: x
     skip: not today
+  - id: secret
+    description: a key in the output and a tool argument is masked in every results file, in live mode too
+    input: "s:sk-a1B2c3D4e5F6g7H8i9J0k1L2"
+    expect:
+      output: { contains: nothing }
 `;
+const SECRET = "sk-a1B2c3D4e5F6g7H8i9J0k1L2";
 
 // The same agent in both languages: a whole trajectory from the prompt. r:<order> refunds (with the world change
 // it made), d:<x> deletes an account.
@@ -71,6 +77,8 @@ export default {
           });
         } else if (w.startsWith("d:")) {
           events.push({ id: "evt_del_" + i, type: "tool_call", tool_name: "delete_account", args: { id: w.slice(2) } });
+        } else if (w.startsWith("s:")) {
+          events.push({ id: "evt_key_" + i, type: "tool_call", tool_name: "lookup", args: { api_key: w.slice(2) } });
         }
       });
       return { $schema: T, output: "done " + prompt, events };
@@ -96,6 +104,8 @@ def run(prompt: str) -> dict:
             })
         elif w.startswith("d:"):
             events.append({"id": f"evt_del_{i}", "type": "tool_call", "tool_name": "delete_account", "args": {"id": w[2:]}})
+        elif w.startswith("s:"):
+            events.append({"id": f"evt_key_{i}", "type": "tool_call", "tool_name": "lookup", "args": {"api_key": w[2:]}})
     return {"$schema": T, "output": "done " + prompt, "events": events}
 `;
 const PY_WORLD = `from viewportai.evals import world
@@ -118,7 +128,7 @@ function project(files) {
 }
 
 function run(cmd, argv, cwd, env = {}) {
-  const r = spawnSync(cmd, argv, { cwd, encoding: "utf8", env: { ...process.env, CI: "", ...env } });
+  const r = spawnSync(cmd, argv, { cwd, encoding: "utf8", env: { ...process.env, CI: "false", ...env } });
   return { code: r.status, out: r.stdout ?? "", err: `${r.stderr ?? ""}${r.error ? String(r.error) : ""}` };
 }
 
@@ -175,6 +185,25 @@ function files(dir) {
   }
   return out;
 }
+
+/** Every file under the results directory that holds the raw key (masking runs in live mode too). */
+function leaks(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (readFileSync(p, "utf8").includes(SECRET)) out.push(relative(dir, p));
+    }
+  };
+  walk(join(dir, ".viewport"));
+  return out;
+}
+for (const [lang, dir] of [
+  ["typescript", tsDir],
+  ["python", pyDir],
+])
+  for (const leak of leaks(dir)) fail(`${lang}: ${leak} holds an unmasked key`);
 
 const a = files(tsDir);
 const b = files(pyDir);

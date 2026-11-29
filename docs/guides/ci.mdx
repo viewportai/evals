@@ -12,8 +12,20 @@ Two tiers work well for agents:
 
 ## Why CI does not call models in-process
 
-When `CI` is set, the default mode is `replay`. A missing or stale fixture, a request the recording cannot answer,
-or a judge verdict that is not cached each fail the case as an error. Replay also fails closed: a connection with no
+In CI, the default mode is `replay`. A run counts as CI when `CI` is set to anything but `false` or `0` (any case),
+or, when `CI` is unset or empty, when a CI system's own variable is set: `JENKINS_URL` or `BUILD_ID` (Jenkins),
+`TF_BUILD` (Azure Pipelines), `CODEBUILD_BUILD_ID` (AWS CodeBuild), `TEAMCITY_VERSION` (TeamCity), `BUILDKITE`,
+`GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS`, `BITBUCKET_BUILD_NUMBER`, `DRONE`, `APPVEYOR`, `SEMAPHORE`,
+`BITRISE_IO`, `CF_BUILD_ID` (Codefresh), `HARNESS_BUILD_ID` or `CONTINUOUS_INTEGRATION`. An explicit `CI=false` wins
+over all of them.
+
+Detection is a safety net, not a contract: a CI system not on that list looks like a laptop, where the default is
+`auto` and a missing fixture records live. Pass `--mode replay` (or set `VIEWPORT_EVALS_MODE=replay`, or run
+`pytest --viewport-mode replay`) in every pull request job anyway, belt and braces, so the gate never depends on
+which variables the runner happens to set.
+
+In `replay`, a missing or stale fixture, a request the recording cannot answer, or a judge verdict that is not cached
+each fail the case as an error. Replay also fails closed: a connection with no
 recording to a host not in `replay.allow_hosts`, from the agent through `fetch`, `node:http`, a raw socket, `httpx`,
 `requests` or `boto3`, from a thread or timer with no scope, or from a worker thread, is refused and errors the case
 with `evals.replay_blocked`, even if the agent swallows the error. Child processes get a blackhole proxy, which
@@ -37,7 +49,7 @@ Two things to set up once:
 - **Your own services.** Loopback is blocked like any other host. List tool servers and local databases a case may
   reach in `replay.allow_hosts`, or fake them.
 
-A `mode` committed to the config cannot turn CI into a run that calls models. Under `CI`, a config `auto`, `record`
+A `mode` committed to the config cannot turn CI into a run that calls models. In CI, a config `auto`, `record`
 or `live` is ignored with a warning and the run uses `replay`. The nightly tier opts in explicitly with
 `--mode live` (or `VIEWPORT_EVALS_MODE=live`, or `ci_override` / `ciOverride: true` next to the config's `mode`), and
 gets one warning saying model calls can reach the network.
@@ -61,8 +73,8 @@ For a Python project, the golden step is:
 ```yaml
 - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 - run: uv sync
-- run: uv run viewport-evals run --tag golden --reporter junit=reports/evals-junit.xml
-# or, with the pytest plugin: uv run pytest -m golden
+- run: uv run viewport-evals run --mode replay --tag golden --reporter junit=reports/evals-junit.xml
+# or, with the pytest plugin: uv run pytest -m golden --viewport-mode replay
 ```
 
 `viewport-evals init` writes a starter workflow for your language next to an example case.

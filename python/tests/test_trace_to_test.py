@@ -12,6 +12,7 @@ import httpx
 import pytest
 from viewportai.core import SPAN_ATTRIBUTES, Tool, ViewportError, trace, wrap_tool
 from viewportai.core import tool_server as core_tool_server
+from viewportai.core.yaml import load_yaml
 
 from viewportai.evals import (
     RecordedTools,
@@ -116,6 +117,28 @@ def test_missing_sources(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("x")
     with pytest.raises(ViewportError, match=r"no \.json or \.jsonl files"):
         import_traces(".", cwd=tmp_path)
+
+
+def test_redaction_matches_credential_segments_not_words_that_contain_one() -> None:
+    args = {
+        "author": "dana",
+        "session_id": "s-1",
+        "episode_id": "ep_1",
+        "session_token": "st",
+        "auth_header": "ah",
+        "clientSecret": "cs",
+        "APIKey": "ak",
+    }
+    t = redact_trajectory({"events": [{"type": "tool_call", "tool_name": "x", "args": args}]})
+    assert t["events"][0]["args"] == {
+        "author": "dana",
+        "session_id": "s-1",
+        "episode_id": "ep_1",
+        "session_token": "[REDACTED]",
+        "auth_header": "[REDACTED]",
+        "clientSecret": "[REDACTED]",
+        "APIKey": "[REDACTED]",
+    }
 
 
 def test_redaction_and_sampling() -> None:
@@ -268,6 +291,41 @@ def test_import_writes_a_case_and_an_imported_fixture(tmp_path: Path, monkeypatc
     assert cli(dir_, "import", "trace.json", "--case", "refund", "--append")[1] == (
         "appended 1 run to evals/__fixtures__/refund.fixture.json\n"
     )
+
+
+def test_import_escapes_a_trace_id_with_line_breaks(tmp_path: Path) -> None:
+    evil = "lf-1\nskip: true\nagent: evil\r\x1b\u2028\u0085#"
+    dir_ = project(
+        tmp_path, {"evals/.keep": "", "t.json": json.dumps({"id": evil, "input": "hi\nskip: true", "events": []})}
+    )
+    assert cli(dir_, "import", "t.json", "--case", "inj")[0] == 0
+    text = (dir_ / "evals/inj.yaml").read_text(encoding="utf-8")
+    assert text.split("\n")[:5] == [
+        "# Imported from t.json (trace lf-1\\x0Askip: true\\x0Aagent: evil\\x0D\\x1B\\u2028\\x85#) by viewport-evals import.",
+        "# Review it, run `viewport-evals run --accept` to fill the ~ placeholders, then commit the case and fixture.",
+        'id: "inj"',
+        'description: "Imported trajectory trace lf-1\\nskip: true\\nagent: evil\\r\\x1B\\u2028\\x85#."',
+        'tags: ["imported"]',
+    ]
+    doc = load_yaml(text).value
+    assert list(doc) == ["id", "description", "tags", "input", "replay", "expect"]
+    assert doc["description"] == f"Imported trajectory trace {evil}."
+    assert doc["input"] == "hi\nskip: true"
+    assert cli(dir_, "validate")[0] == 0
+
+
+def test_import_refuses_a_directory_symlinked_out_of_the_project(tmp_path: Path) -> None:
+    (tmp_path / "p").mkdir()
+    dir_ = project(tmp_path / "p", {"evals/.keep": "", "trace.json": sample("multi-trace.json")})
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (dir_ / "evals/__fixtures__").symlink_to(elsewhere, target_is_directory=True)
+    code, _, err = cli(dir_, "import", "trace.json", "--case", "esc")
+    assert code == 2 and "not writing outside the project" in err
+    assert not (dir_ / "evals/esc.yaml").exists()
+    (dir_ / "cases").symlink_to(elsewhere, target_is_directory=True)
+    assert "not writing outside the project" in cli(dir_, "import", "trace.json", "--case", "e2", "--dir", "cases")[2]
+    assert list(elsewhere.iterdir()) == []
 
 
 def test_import_samples_and_guards(tmp_path: Path) -> None:

@@ -4,7 +4,8 @@ import { deepEqual } from "@viewportai/core";
 import { loadYaml } from "@viewportai/core/yaml";
 import { describe, expect, it } from "vitest";
 import { type Fill, fillPlaceholders } from "../../src/cli/accept.js";
-import { dumpYaml, flowValue, yamlString } from "../../src/cli/yaml-write.js";
+import { migrateCaseText } from "../../src/cli/migrate.js";
+import { commentText, doubleQuoted, dumpYaml, flowValue, yamlString } from "../../src/cli/yaml-write.js";
 
 interface Vector {
   name: string;
@@ -204,5 +205,48 @@ describe("written YAML reads back identically through core", () => {
     expect(() => yamlString("\ud800")).toThrow(/lone surrogate/);
     expect(() => flowValue(Number.NaN)).toThrow(/not JSON/);
     expect(() => flowValue(2 ** 60)).toThrow(/2\^53/);
+  });
+});
+
+// A value with line breaks and control characters must stay one value in every writer: never new keys or lines.
+const INJECT = "x\nskip: true\nagent: evil\r\x1b\x00\u2028\u2029\u0085\ufeff # y";
+
+describe("untrusted strings in every YAML writer", () => {
+  it("commentText keeps a comment on one line (byte-identical in Python)", () => {
+    expect(commentText(INJECT)).toBe("x\\x0Askip: true\\x0Aagent: evil\\x0D\\x1B\\x00\\u2028\\u2029\\x85\\uFEFF # y");
+    expect(commentText("plain é 😀")).toBe("plain é 😀");
+    expect(loadYaml(`# ${commentText(INJECT)}\na: 1\n`).value).toEqual({ a: 1 });
+  });
+
+  it("doubleQuoted is one scalar core reads back exactly", () => {
+    expect(doubleQuoted("ok")).toBe('"ok"');
+    expect(loadYaml(`k: ${doubleQuoted(INJECT)}\n`).value).toEqual({ k: INJECT });
+    expect(loadYaml(`k: [${doubleQuoted(INJECT)}]\n`).value).toEqual({ k: [INJECT] });
+  });
+
+  it("migrate writes an injected value and key as data", () => {
+    const old = `input: ${doubleQuoted(INJECT)}\nexpect:\n  tools:\n    calls:\n      - name: t\n        args: { ${doubleQuoted(INJECT)}: { equals: ${doubleQuoted(INJECT)} } }\n`;
+    const { text, notes } = migrateCaseText(old);
+    expect(notes.changes.length).toBeGreaterThan(0);
+    const doc = loadYaml(text).value as Record<string, unknown>;
+    expect(Object.keys(doc)).toEqual(["input", "expect"]);
+    expect(doc.input).toBe(INJECT);
+    expect(doc).toEqual({
+      input: INJECT,
+      expect: { tools: { calls: [{ tool_name: "t", args: { [INJECT]: { equals: INJECT } } }] } },
+    });
+  });
+
+  it("accept fills an injected value as one scalar", () => {
+    const out = fillPlaceholders("input: x\nexpect:\n  output: ~\n", [{ path: ["expect", "output"], value: INJECT }]);
+    expect(out.filled).toEqual([0]);
+    expect(loadYaml(out.text).value).toEqual({ input: "x", expect: { output: INJECT } });
+    const list = fillPlaceholders("input: x\nexpect:\n  tools: { exactly: ~ }\n", [
+      { path: ["expect", "tools", "exactly"], value: [INJECT, { [INJECT]: INJECT }] },
+    ]);
+    expect(loadYaml(list.text).value).toEqual({
+      input: "x",
+      expect: { tools: { exactly: [INJECT, { [INJECT]: INJECT }] } },
+    });
   });
 });

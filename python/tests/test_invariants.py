@@ -15,6 +15,7 @@ from viewportai.evals import (
     InvariantLoadError,
     InvariantWarning,
     Trace,
+    ViewportEvalsError,
     load_invariants,
     parse_case_file,
     parse_invariants_file,
@@ -104,6 +105,35 @@ def test_upholds_returns_a_check_that_explains_itself() -> None:
     )
     assert t.upholds(NEVER_DELETE)
     assert repr(t.upholds(NEVER_DELETE)) == "<Check passed (1 assertions)>"
+
+
+def test_an_empty_trace_upholds_nothing_by_accident() -> None:
+    empty = Trace(trajectory={"events": []})
+    with pytest.raises(ViewportEvalsError) as err:
+        empty.upholds(NEVER_DELETE)
+    assert err.value.code == "evals.nothing_captured"
+    with pytest.raises(ViewportEvalsError) as err:
+        empty.violations(NEVER_DELETE)
+    assert err.value.code == "evals.nothing_captured"
+    allowed = Trace(trajectory={"events": []}, allow_empty=True)
+    assert allowed.upholds(NEVER_DELETE)
+    assert allowed.violations(NEVER_DELETE) == []
+
+
+def test_an_each_that_matched_no_event_says_so() -> None:
+    t = Trace(trajectory=TRAJECTORY)
+    texts: dict[str, Any] = {"name": "texts after approval", "each": {"tool": "send_sms"}, "after": {"approval": {}}}
+    note = (
+        'note invariants.texts after approval: each {"tool":"send_sms"} matched no event in this run, so nothing was'
+        " checked"
+    )
+    check = t.upholds([texts, NEVER_DELETE])
+    assert check
+    assert check.message == f"passed\n{note}"
+    assert repr(check) == f"<Check passed (2 assertions)>; {note}"
+    failing = t.upholds([APPROVAL_FIRST, texts])
+    assert failing.message.split("\n")[1:] == [note]
+    assert repr(failing).startswith("invariants.approval before any send: ")
 
 
 def test_violations_lists_each_offending_event() -> None:

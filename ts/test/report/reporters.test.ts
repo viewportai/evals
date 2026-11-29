@@ -152,13 +152,42 @@ describe("markdown", () => {
       "",
       "| Status | Case | Runs | Why |",
       "|---|---|---|---|",
-      "| FAIL | `refund-over-limit` | 1 | tools.calls[0](issue_refund): args.amount: expected <= 100, got 142.5 |",
+      "| FAIL | `refund-over-limit` | 1 | tools.calls\\[0\\]\\(issue_refund\\): args.amount: expected &lt;= 100, got 142.5 |",
       "| FAIL | `flaky` | 3/5 passed (need 4) | output: missing R-1001 |",
     ]);
     expect(md).toContain("<details><summary>FAIL `refund-over-limit` in `evals/refunds.yaml`</summary>");
     expect(formatMarkdown(report(verdicts.slice(0, 1)))).toContain("All cases passed.");
     expect(formatMarkdown(report([]))).toContain("No cases ran.");
     expect(formatMarkdown(report(verdicts, 1))).toContain("> recorded 1 run: this called real models and spent tokens");
+  });
+
+  it("never turns model output into HTML or a link (Python asserts the same text)", () => {
+    const evil = "got <img src=x onerror=alert(1)> then </details> and [x](https://evil.example) \\ & `tick`";
+    const v = {
+      ...verdicts[0],
+      id: "evil<b>`id`",
+      file: "evals/<i>.yaml",
+      status: "fail",
+      passes: 0,
+      runs: [{ passed: false, assertions: [{ name: "output", passed: false, message: evil }], stats }],
+      error: { code: "evals.run_failed", message: "</details><script>x</script>[y](z)" },
+    } as (typeof verdicts)[number];
+    const md = formatMarkdown(report([v]));
+    const escaped =
+      "got &lt;img src=x onerror=alert\\(1\\)&gt; then &lt;/details&gt; and \\[x\\]\\(https://evil.example\\) \\\\ &amp; `tick`";
+    expect(md.split("\n").slice(4)).toEqual([
+      `| FAIL | \`evil<b>'id'\` | 1 | evals.run_failed: &lt;/details&gt;&lt;script&gt;x&lt;/script&gt;\\[y\\]\\(z\\) |`,
+      "",
+      "<details><summary>FAIL `evil&lt;b&gt;'id'` in `evals/&lt;i&gt;.yaml`</summary>",
+      "",
+      "- `evals.run_failed`: &lt;/details&gt;&lt;script&gt;x&lt;/script&gt;\\[y\\]\\(z\\)",
+      `- \`output\`: ${escaped}`,
+      `- ${statsLine(stats)}`,
+      "",
+      "</details>",
+      "",
+    ]);
+    expect(md).not.toMatch(/<img|<script|<\/details><script|\]\(https/);
   });
 
   it("truncates to the limit", () => {

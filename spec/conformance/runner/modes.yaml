@@ -207,6 +207,105 @@ vectors:
         status: pass
         tags: []
         total: 1
+  - name: CI set to "FALSE" is outside CI (case-insensitive), so replay tolerates a stale fixture
+    mode: replay
+    env: { CI: "FALSE" }
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: CI set to "False" is outside CI (case-insensitive), so replay tolerates a stale fixture
+    mode: replay
+    env: { CI: "False" }
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
+  - name: an explicit CI=false wins over a CI system variable, so replay tolerates a stale fixture
+    mode: replay
+    env: { CI: "false", JENKINS_URL: "https://ci.example.com/" }
+    case: { id: v, input: changed, expect: { output: ok } }
+    fixture:
+      case_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      runs: [ { exchanges: [], trajectory: { output: ok, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: ok, events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        id: v
+        passes: 1
+        required: 1
+        runs:
+          - assertions:
+              - message: matched
+                name: output
+                passed: true
+            passed: true
+            recorded: false
+            retries: 0
+            stats:
+              cost_usd: null
+              latency_ms: 0
+              model_calls: 1
+              tokens: 0
+              tools: []
+        status: pass
+        tags: []
+        total: 1
   - name: an unknown agent is an error naming what is registered
     mode: live
     case: { id: v, input: x, agent: billing, expect: { output: ok } }
@@ -309,6 +408,54 @@ vectors:
   - name: replay in CI with no cached judgment is judgment_missing
     mode: replay
     env: { CI: "true" }
+    case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes } } } }
+    judge: [ { passed: true } ]
+    fixture:
+      hash_from_case: true
+      runs: [ { exchanges: [], trajectory: { output: x, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: "Sorry about that.", events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.judgment_missing
+          message: no cached judge verdict for default; run locally with --mode auto to record it
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: replay on Azure Pipelines (TF_BUILD, no CI) is CI, so no cached judgment is judgment_missing
+    mode: replay
+    env: { TF_BUILD: "True" }
+    case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes } } } }
+    judge: [ { passed: true } ]
+    fixture:
+      hash_from_case: true
+      runs: [ { exchanges: [], trajectory: { output: x, events: [ { type: model_call, model: m } ] } } ]
+    agent:
+      - { output: "Sorry about that.", events: [ { type: model_call, model: m } ] }
+    expected:
+      calls: 1
+      fixture_written: false
+      verdict:
+        error:
+          code: evals.judgment_missing
+          message: no cached judge verdict for default; run locally with --mode auto to record it
+        id: v
+        passes: 0
+        required: 1
+        runs: []
+        status: error
+        tags: []
+        total: 1
+  - name: replay on Jenkins (JENKINS_URL, no CI) is CI, so no cached judgment is judgment_missing
+    mode: replay
+    env: { JENKINS_URL: "https://ci.example.com/" }
     case: { id: v, input: x, expect: { output: { judge: { rubric: apologizes } } } }
     judge: [ { passed: true } ]
     fixture:

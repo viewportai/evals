@@ -14,7 +14,7 @@ from viewportai.core import deep_equal
 from viewportai.core.yaml import load_yaml
 
 from viewportai.evals._accept import fill_placeholders
-from viewportai.evals._yaml_write import flow_value, yaml_string
+from viewportai.evals._yaml_write import comment_text, double_quoted, flow_value, yaml_string
 
 VECTORS: list[dict[str, Any]] = json.loads(
     (Path(__file__).parents[2] / "spec" / "accept" / "vectors.json").read_text(encoding="utf-8")
@@ -123,3 +123,30 @@ def test_quoting_matches_typescript() -> None:
         flow_value(float("nan"))
     with pytest.raises(ValueError, match=r"2\^53"):
         flow_value(2**60)
+
+
+# A value with line breaks and control characters must stay one value in every writer: never new keys or lines.
+INJECT = "x\nskip: true\nagent: evil\r\x1b\x00\u2028\u2029\u0085\ufeff # y"
+
+
+def test_comment_text_keeps_a_comment_on_one_line() -> None:
+    """Byte-identical with TypeScript's commentText."""
+    assert comment_text(INJECT) == "x\\x0Askip: true\\x0Aagent: evil\\x0D\\x1B\\x00\\u2028\\u2029\\x85\\uFEFF # y"
+    assert comment_text("plain é 😀") == "plain é 😀"
+    assert load_yaml(f"# {comment_text(INJECT)}\na: 1\n").value == {"a": 1}
+
+
+def test_double_quoted_is_one_scalar() -> None:
+    assert double_quoted("ok") == '"ok"'
+    assert load_yaml(f"k: {double_quoted(INJECT)}\n").value == {"k": INJECT}
+    assert load_yaml(f"k: [{double_quoted(INJECT)}]\n").value == {"k": [INJECT]}
+
+
+def test_accept_fills_an_injected_value_as_one_scalar() -> None:
+    text, filled = fill_placeholders("input: x\nexpect:\n  output: ~\n", [(["expect", "output"], INJECT)])
+    assert filled == [0]
+    assert load_yaml(text).value == {"input": "x", "expect": {"output": INJECT}}
+    text, _ = fill_placeholders(
+        "input: x\nexpect:\n  tools: { exactly: ~ }\n", [(["expect", "tools", "exactly"], [INJECT, {INJECT: INJECT}])]
+    )
+    assert load_yaml(text).value == {"input": "x", "expect": {"tools": {"exactly": [INJECT, {INJECT: INJECT}]}}}

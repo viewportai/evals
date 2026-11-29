@@ -86,8 +86,49 @@ def format_fixture(f: Mapping[str, Any]) -> str:
     return stable_json(f, indent=2) + "\n"
 
 
+def _outside(root: str, p: str) -> bool:
+    rel = os.path.relpath(p, root) if os.path.splitdrive(p)[0] == os.path.splitdrive(root)[0] else p
+    return rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel)
+
+
+def _real_dir(directory: str) -> str:
+    """The real path of ``directory``: its nearest existing ancestor resolved, plus the parts that do not exist yet."""
+    rest: list[str] = []
+    at = directory
+    while not os.path.lexists(at):
+        parent = os.path.dirname(at)
+        if parent == at:
+            break
+        rest.insert(0, os.path.basename(at))
+        at = parent
+    return os.path.join(os.path.realpath(at), *rest)
+
+
+def assert_contained(path: str, root: str) -> None:
+    """Refuse a path inside the project (a fixture, an imported case) whose directory really lives outside it, through
+    a symlinked directory (a cloned repo can commit ``__fixtures__ -> ~/.ssh``). A path outside the project is an
+    explicit choice and is written as given; the file itself is replaced by rename, which never writes through a
+    symlink. Same rule as TypeScript's ``assertContained``."""
+    base = os.path.abspath(root)
+    target = os.path.abspath(path)
+    if _outside(base, target):
+        return
+    real_base = _real_dir(base)
+    real = _real_dir(os.path.dirname(target))
+    if _outside(real_base, real):
+        raise FixtureError(
+            "evals.fixture_invalid",
+            f"{path}: not writing outside the project: its directory resolves to {real}, outside {real_base} "
+            "(a symlinked directory?)",
+        )
+
+
 class FileFixtureStore:
-    """Fixtures as files, written atomically (temp file plus rename)."""
+    """Fixtures as files, written atomically (temp file plus rename), kept inside ``root`` (default: the working
+    directory at write time) as ``assert_contained`` describes. The runner uses the config's ``root_dir``."""
+
+    def __init__(self, root: str | None = None) -> None:
+        self._root = root
 
     def read(self, path: str) -> Fixture | None:
         try:
@@ -97,8 +138,12 @@ class FileFixtureStore:
         return parse_fixture(text, path)
 
     def write(self, path: str, fixture: Fixture) -> None:
+        root = self._root if self._root is not None else os.getcwd()
         target = Path(path)
+        # Before mkdir, which would create directories through the link, and after, in case one appeared.
+        assert_contained(path, root)
         target.parent.mkdir(parents=True, exist_ok=True)
+        assert_contained(path, root)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:

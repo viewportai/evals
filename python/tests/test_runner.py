@@ -187,6 +187,11 @@ def test_modes_and_thresholds() -> None:
     with pytest.raises(Exception, match="VIEWPORT_EVALS_MODE"):
         default_mode({"VIEWPORT_EVALS_MODE": "bogus"})
     assert is_ci({"CI": "1"}) and not is_ci({"CI": "false"})
+    for off in ("false", "FALSE", "False", " false ", "0", ""):
+        assert not is_ci({"CI": off})
+    for on in ("true", "TRUE", "1", "yes"):
+        assert is_ci({"CI": on})
+    assert default_mode({"CI": "FALSE"}) == "auto"
     assert required_passes({"pass_threshold": 0.8}, 5) == 4
     assert required_passes({"min_passes": 2}, 5) == 2
 
@@ -417,3 +422,41 @@ async def test_converse_and_the_openevals_bridge_inside_trace() -> None:
     assert [m["content"] for m in conv.messages] == ["refund please", "ok: refund please", "thanks", "ok: thanks"]
     simulated = [e for e in t.events if e.type == "message"]
     assert [getattr(e, "content", None) for e in simulated] == ["refund please", "thanks"]
+
+
+def test_the_default_store_refuses_a_fixtures_directory_symlinked_out_of_the_project(tmp_path: Path) -> None:
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    (project / "evals").mkdir(parents=True)
+    elsewhere.mkdir()
+    (project / "evals" / "__fixtures__").symlink_to(elsewhere, target_is_directory=True)
+
+    def agent(_: str) -> str:
+        emit(model_call())
+        return "ok"
+
+    cfg = resolve_config(agent=agent, root_dir=str(project))
+    lc = LoadedCase({"id": "c", "input": "x"}, str(project / "evals" / "c.yaml"), 0)
+    v = run_case(lc, RunOptions(config=cfg, mode="record", ci=False))
+    assert v["status"] == "error"
+    assert "not writing outside the project" in v["error"]["message"]
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("timeout_ms", [None, 5000])
+def test_a_sync_agent_calls_a_sync_core_tool_inside_the_runner(timeout_ms: int | None) -> None:
+    # Core d3dfb0e: a plain-def @tool runs in place under a running loop (it raised core.tool_sync_in_loop before).
+    from viewportai.core import tool
+
+    @tool
+    def lookup_order(order_id: str) -> dict[str, Any]:
+        """Look up an order."""
+        return {"order_id": order_id, "status": "delivered"}
+
+    def agent(prompt: str) -> str:
+        emit(model_call())
+        return str(lookup_order(order_id=prompt)["status"])
+
+    extra = {"timeout_ms": timeout_ms} if timeout_ms is not None else {}
+    lc = case(input="A-1001", expect={"tools": ["lookup_order"], "output": "delivered"}, **extra)
+    v = run_cases([lc], config=resolve_config(agent=agent), mode="live", store=MemoryFixtureStore())["verdicts"][0]
+    assert v["status"] == "pass", v

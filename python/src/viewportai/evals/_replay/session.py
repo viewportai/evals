@@ -199,6 +199,21 @@ class ReplaySession:
             return "allow"
         return egress_decision(host, port, self._match_provider, self._match_allow, self.strict)
 
+    def proxy_egress(self, host: str, port: int) -> Egress:
+        """Where the replay proxy may send a request for ``host:port``, whatever the mode.
+
+        ``serve`` a provider host through ``handle``, ``allow`` an allow-listed host live (never stored), or
+        ``block`` anything else. The proxy is reachable from other local processes, so it never relays to an
+        arbitrary host.
+        """
+        with self._lock:
+            match_provider = self._match_provider
+        if match_provider(host, port):
+            return "serve"
+        if self._match_allow(host, port):
+            return "allow"
+        return "block"
+
     def add_host(self, host_or_url: str | httpx.URL) -> None:
         """Record and replay this host too (a ``wrap()``ed client registers its base URL host).
 

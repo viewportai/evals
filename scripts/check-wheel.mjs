@@ -38,7 +38,9 @@ try {
     'input: "hello"\nallow_empty: true\nexpect:\n  output: { contains: "echo: hello" }\n',
   );
   const env = { ...process.env, PYTHONPATH: project };
-  delete env.CI; // auto mode: the agent makes no model calls, so the first run writes its fixture locally
+  // auto mode: the agent makes no model calls, so the first run writes its fixture locally. CI=false wins over a CI
+  // system's own variables (GITHUB_ACTIONS and friends), which would otherwise mean strict replay.
+  env.CI = "false";
   const version = run(py, ["-m", "pytest", "--version"], project, env);
   const out = run(py, ["-m", "pytest", "-q", "evals"], project, env);
   if (!/1 passed/.test(out)) throw new Error(`expected the YAML case to be collected and pass:\n${out}`);

@@ -1,0 +1,24 @@
+description: >-
+  CI detection (isCi / is_ci): CI decides when it is set to something (any case, spaces ignored), so CI=false wins even on a CI system; otherwise a CI system's own variable means CI. Under CI the default mode is replay and a config mode that calls models is ignored.
+vectors:
+  - { name: nothing set is not ci, op: ci, vars: {}, expected: { ci: false } }
+  - { name: CI=true, op: ci, vars: { CI: "true" }, expected: { ci: true } }
+  - { name: CI=1, op: ci, vars: { CI: "1" }, expected: { ci: true } }
+  - { name: CI in upper case, op: ci, vars: { CI: " TRUE " }, expected: { ci: true } }
+  - { name: CI=woodpecker counts, op: ci, vars: { CI: woodpecker }, expected: { ci: true } }
+  - { name: CI=false is not ci, op: ci, vars: { CI: "false" }, expected: { ci: false } }
+  - { name: CI=FALSE in any case is not ci, op: ci, vars: { CI: " False " }, expected: { ci: false } }
+  - { name: CI=0 is not ci, op: ci, vars: { CI: "0" }, expected: { ci: false } }
+  - { name: an explicit CI=false wins over a CI system, op: ci, vars: { CI: "false", JENKINS_URL: "https://ci.example.com/", TF_BUILD: "True" }, expected: { ci: false } }
+  - { name: an empty CI defers to the CI system, op: ci, vars: { CI: "", TF_BUILD: "True" }, expected: { ci: true } }
+  - { name: jenkins url, op: ci, vars: { JENKINS_URL: "https://ci.example.com/" }, expected: { ci: true } }
+  - { name: jenkins build id, op: ci, vars: { BUILD_ID: "42" }, expected: { ci: true } }
+  - { name: azure pipelines, op: ci, vars: { TF_BUILD: "True" }, expected: { ci: true } }
+  - { name: aws codebuild, op: ci, vars: { CODEBUILD_BUILD_ID: "proj:1234" }, expected: { ci: true } }
+  - { name: teamcity, op: ci, vars: { TEAMCITY_VERSION: "2025.07" }, expected: { ci: true } }
+  - { name: buildkite, op: ci, vars: { BUILDKITE: "true" }, expected: { ci: true } }
+  - { name: github actions, op: ci, vars: { GITHUB_ACTIONS: "true" }, expected: { ci: true } }
+  - { name: gitlab, op: ci, vars: { GITLAB_CI: "true" }, expected: { ci: true } }
+  - { name: a CI system variable set to false is not ci, op: ci, vars: { BUILDKITE: "false" }, expected: { ci: false } }
+  - { name: an empty CI system variable is not ci, op: ci, vars: { TF_BUILD: "" }, expected: { ci: false } }
+  - { name: unrelated variables are not ci, op: ci, vars: { HOME: /home/u, CIRCLE: "1", BUILD: "1" }, expected: { ci: false } }

@@ -16,19 +16,30 @@ import type { Reporter, ReporterOptions } from "./types.js";
 
 export const MARKDOWN_LIMIT = 60_000;
 
-const cell = (s: string): string => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+/**
+ * Model output, tool results and error messages reach PR comments and `$GITHUB_STEP_SUMMARY`, so none of it may
+ * become HTML or a link: `html` escapes `&`, `<` and `>`; `prose` also escapes backslashes and the link brackets
+ * `[`, `]`, `(` and `)`; `cell` also keeps a table row on one line. Python's markdown reporter is byte-identical.
+ */
+const html = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const prose = (s: string): string => html(s.replace(/\\/g, "\\\\")).replace(/[[\]()]/g, "\\$&");
+const cell = (s: string): string => prose(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+/** A code span; a backtick inside becomes `'`, so the span cannot end early. Markdown never renders HTML in one. */
 const code = (s: string): string => `\`${s.replace(/`/g, "'")}\``;
+/** A code span in a table cell: `|` escaped (GitHub reads `\|` as a pipe in a span too), one line. */
+const codeCell = (s: string): string => code(s.replace(/\|/g, "\\|").replace(/\r?\n/g, " "));
 
 function caseDetails(v: Verdict): string {
   const lines = [
-    `<details><summary>${LABELS[v.status]} ${code(v.id)}${v.file ? ` in ${code(v.file)}` : ""}</summary>`,
+    // The summary line is an HTML block, where a code span is not markdown: escape what it holds.
+    `<details><summary>${LABELS[v.status]} ${code(html(v.id))}${v.file ? ` in ${code(html(v.file))}` : ""}</summary>`,
     "",
   ];
-  if (v.error) lines.push(`- ${code(v.error.code)}: ${v.error.message}`);
+  if (v.error) lines.push(`- ${code(v.error.code)}: ${prose(v.error.message)}`);
   for (const r of failedRuns(v)) {
     if (v.total > 1) lines.push(`- run ${r.index} of ${v.total}`);
     const pad = v.total > 1 ? "  " : "";
-    for (const a of r.failed) lines.push(`${pad}- ${code(a.name)}: ${a.message}`);
+    for (const a of r.failed) lines.push(`${pad}- ${code(a.name)}: ${prose(a.message)}`);
     lines.push(`${pad}- ${statsLine(r.run.stats)}`);
   }
   lines.push("", "</details>");
@@ -51,7 +62,7 @@ export function formatMarkdown(report: Report, limit = MARKDOWN_LIMIT): string {
   const table = ["| Status | Case | Runs | Why |", "|---|---|---|---|"];
   for (const v of bad)
     table.push(
-      `| ${LABELS[v.status]} | ${code(cell(v.model !== undefined ? `${v.id} [${v.model}]` : v.id))} | ${runsText(v) || "1"} | ${cell([headline(v), flakeLine(v)].filter(Boolean).join("; "))} |`,
+      `| ${LABELS[v.status]} | ${codeCell(v.model !== undefined ? `${v.id} [${v.model}]` : v.id)} | ${runsText(v) || "1"} | ${cell([headline(v), flakeLine(v)].filter(Boolean).join("; "))} |`,
     );
   let text = `${head.join("\n")}${table.join("\n")}\n`;
   const note = (n: number) => `\n_${n} more case${n === 1 ? "" : "s"} not shown: see the full report._\n`;

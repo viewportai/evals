@@ -161,36 +161,74 @@ async function readDirectory(dir: string): Promise<ImportedTrace[]> {
   return [...(records.length ? tracesFromRecords(records, segmentsOf(records)) : []), ...traces];
 }
 
-/** Keys whose values are always redacted, compared case-insensitively. */
-export const DEFAULT_REDACT_KEYS: readonly string[] = [
+/**
+ * Key segments whose values are always redacted. A key is split into segments (on `-`, `_`, spaces and camelCase
+ * boundaries, lowercased) and redacted when one segment is in this list: `db_password`, `X-Auth-Token` and
+ * `auth_header` match; `author` and `session_id` do not. Same lists in Python (spec/conformance/import).
+ */
+export const REDACT_KEY_SEGMENTS: readonly string[] = [
+  "secret",
+  "password",
+  "passwd",
+  "pwd",
+  "token",
+  "credential",
+  "credentials",
+  "cookie",
   "authorization",
+  "auth",
+];
+
+/** Compound names redacted wherever they appear in a key, compared without separators: `clientSecret`, `x-api-key`. */
+export const REDACT_KEY_COMPOUNDS: readonly string[] = [
   "api_key",
   "apikey",
-  "x-api-key",
-  "password",
-  "secret",
-  "access_token",
-  "refresh_token",
-  "cookie",
-  "set-cookie",
+  "private_key",
+  "privatekey",
+  "client_secret",
+  "access_key",
+  "secret_key",
 ];
+
+/** A key's segments: camelCase split (`clientSecret`, `APIKey`), lowercased, split on every non-alphanumeric run. */
+export function keySegments(k: string): string[] {
+  return k
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((s) => s !== "");
+}
+
+const SEGMENTS = new Set(REDACT_KEY_SEGMENTS);
+const COMPOUNDS = [...new Set(REDACT_KEY_COMPOUNDS.map((c) => c.replace(/_/g, "")))];
+
+/** Whether import redacts the value under key `k`: a credential segment or compound, or one of `extra` exactly. */
+export function isRedactedKey(k: string, extra: ReadonlySet<string> = new Set()): boolean {
+  if (extra.has(k.toLowerCase())) return true;
+  const segments = keySegments(k);
+  if (segments.some((s) => SEGMENTS.has(s))) return true;
+  const compact = segments.join("");
+  return COMPOUNDS.some((c) => compact.includes(c));
+}
 
 /** Core's marker for a `writeOnly` tool argument: already redacted, and kept so tool stubs can still match it. */
 const isMarker = (v: unknown): boolean => typeof v === "string" && /^\[redacted hmac:[0-9a-f]{12}\]$/.test(v);
 
 /**
- * A redacted copy: values under any key in `keys` (plus the defaults, compared case-insensitively) become
- * `[REDACTED]`, except core secret markers, which stay as they are; API-key and bearer shapes in every string are
- * masked, as fixtures are.
+ * A redacted copy: values under a key with a credential segment or compound (`REDACT_KEY_SEGMENTS`,
+ * `REDACT_KEY_COMPOUNDS`) or equal to one of `keys` (case-insensitively) become `[REDACTED]`, except core secret
+ * markers, which stay as they are; the value masks fixtures use (API keys, bearer tokens, URL credentials) run over
+ * every string.
  */
 export function redactTrajectory(t: Trajectory, keys: readonly string[] = []): Trajectory {
-  const drop = new Set([...DEFAULT_REDACT_KEYS, ...keys].map((k) => k.toLowerCase()));
+  const extra = new Set(keys.map((k) => k.toLowerCase()));
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);
     if (isPlainObject(v)) {
       const out: Record<string, unknown> = {};
       // A core secret marker ([redacted hmac:...]) is already redacted and stays as is, so stubs still match it.
-      for (const [k, x] of Object.entries(v)) out[k] = drop.has(k.toLowerCase()) && !isMarker(x) ? REDACTED : walk(x);
+      for (const [k, x] of Object.entries(v)) out[k] = isRedactedKey(k, extra) && !isMarker(x) ? REDACTED : walk(x);
       return out;
     }
     return v;
@@ -220,7 +258,7 @@ export interface ImportOptions {
   /** API keys and endpoints for online sources. Default: `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
   fetch?: FetchLike;
-  /** Extra keys to redact (the defaults always apply). */
+  /** Extra keys to redact, matched exactly and case-insensitively (the default fragments always apply). */
   redact?: readonly string[];
 }
 

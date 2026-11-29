@@ -68,6 +68,19 @@ def test_collects_only_viewport_case_files(project: pytest.Pytester) -> None:
     assert r.ret != 0
 
 
+def test_collect_false_turns_yaml_collection_off_and_a_glob_list_narrows_it(project: pytest.Pytester) -> None:
+    """Dogfood N6: a host whose valid case files need setup pytest does not do can opt out of collection."""
+    (project.path / "evals" / "single.yaml").write_text("id: single\ninput: hi\nexpect: { tools: [lookup_order] }\n")
+    project.makepyprojecttoml('[tool.viewport.evals]\nagent = "plugin_agent:run"\ncollect = false\n')
+    out = run(project, "evals", "--collect-only", "-q").stdout.str()
+    assert "cases.yaml" not in out and "single.yaml" not in out
+    project.makepyprojecttoml('[tool.viewport.evals]\nagent = "plugin_agent:run"\ncollect = ["evals/single.yaml"]\n')
+    out = run(project, "evals", "--collect-only", "-q").stdout.str()
+    assert "evals/single.yaml::single" in out and "cases.yaml" not in out
+    project.makepyprojecttoml('[tool.viewport.evals]\nagent = "plugin_agent:run"\ncollect = 3\n')
+    assert "collect must be true, false or a list of globs" in run(project, "evals", "--collect-only").stdout.str()
+
+
 def test_a_broken_case_file_still_reports_its_error(project: pytest.Pytester) -> None:
     (project.path / "evals" / "cases.yaml").write_text("cases:\n  - { id: a, input: [unclosed\n")
     r = run(project, "evals")

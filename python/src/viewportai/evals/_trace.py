@@ -18,6 +18,7 @@ import os
 import re
 import time
 import unicodedata
+from contextlib import ExitStack
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
@@ -122,8 +123,12 @@ def slug(name: str) -> str:
 
 
 class Check:
-    """The outcome of ``t.called(...)`` or ``t.meets(...)``: truthy when it passed; ``repr`` explains why not, so a
-    plain ``assert`` prints the reason."""
+    """The outcome of ``t.called(...)``, ``t.meets(...)`` or ``t.upholds(...)``: truthy when it passed; ``repr``
+    explains why not, so a plain ``assert`` prints the reason.
+
+    ``message`` lists failed assertions (``name: message``), or ``passed``, then one ``note name: note`` line per
+    note, so a passing check that checked nothing (an invariant whose ``each`` matched no event) says so.
+    """
 
     __slots__ = ("assertions", "message", "passed")
 
@@ -131,13 +136,19 @@ class Check:
         self.assertions = assertions
         self.passed = all(a["passed"] for a in assertions)
         bad = [a for a in assertions if not a["passed"]]
-        self.message = "\n".join(f"{a['name']}: {a['message']}" for a in bad) if bad else "passed"
+        head = [f"{a['name']}: {a['message']}" for a in bad] if bad else ["passed"]
+        self.message = "\n".join([*head, *self._notes()])
+
+    def _notes(self) -> list[str]:
+        return [f"note {a['name']}: {a['note']}" for a in self.assertions if a.get("note") is not None]
 
     def __bool__(self) -> bool:
         return self.passed
 
     def __repr__(self) -> str:
-        return self.message if not self.passed else f"<Check passed ({len(self.assertions)} assertions)>"
+        if not self.passed:
+            return self.message
+        return "; ".join([f"<Check passed ({len(self.assertions)} assertions)>", *self._notes()])
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,7 +226,7 @@ class Trace:
         self._final: dict[str, Any] | None = (
             cast("dict[str, Any]", to_json_value(trajectory)) if trajectory is not None else None
         )
-        self._exits: list[Any] = []
+        self._scopes = ExitStack()
         self._session: ReplaySession | None = None
         self._target: TraceFixtureTarget | None = None
         self._index = 0
@@ -266,12 +277,22 @@ class Trace:
             else TrajectoryRecorder(input=self._input, clock=self._clock, ids=self._ids)
         )
 
-        # Each scope is built from the scope entered before it, so they nest instead of replacing each other.
+        # Each scope is built from the scope entered before it, so they nest instead of replacing each other. One
+        # ExitStack holds them: every scope exits even when another's exit raises, and a failed enter unwinds the
+        # scopes entered before it instead of leaving them installed.
         def enter(make: Callable[[], Any]) -> None:
-            s = make()
-            s.__enter__()
-            self._exits.append(s)
+            self._scopes.enter_context(make())
 
+        try:
+            self._enter_scopes(enter, active)
+        except BaseException:
+            self._driver = None
+            self._scopes.close()
+            raise
+        return self
+
+    def _enter_scopes(self, enter: Callable[[Callable[[], Any]], None], active: Sequence[str]) -> None:
+        assert self._recorder is not None
         clock = self._clock
         if isinstance(clock, SimulatedClock):
             self._driver = Driver(clock, self._patch)
@@ -294,15 +315,15 @@ class Trace:
             enter(lambda: replay_scope(session))
         if self._driver is not None:
             self._driver.start()
-        return self
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
-        if self._driver is not None:
-            self._driver.stop_sync()
-        while self._exits:
-            self._exits.pop().__exit__(exc_type, exc, tb)
+        try:
+            if self._driver is not None:
+                self._driver.stop_sync()
+        finally:
+            self._scopes.__exit__(exc_type, exc, tb)
         assert self._recorder is not None
         if self._driver is not None and self._driver.error is not None:
             exc = self._driver.error
@@ -499,12 +520,18 @@ class Trace:
     def upholds(self, invariants: Mapping[str, Any] | Sequence[Mapping[str, Any]], /) -> Check:
         """Check invariants (one, or a list, e.g. from ``load_invariants("policies/booking.yaml")``). Truthy when every
         one holds; ``repr`` names the first violation of each that does not. Raises ``evals.invariant_invalid`` for an
-        invalid document."""
-        return Check(assert_invariants(invariant_list(invariants), self._data()))
+        invalid document, and ``evals.nothing_captured`` when nothing was captured, so an empty trace never upholds an
+        invariant by accident. An invariant whose ``each`` matched no event passes with a note, which ``repr`` shows."""
+        listed = invariant_list(invariants)
+        self._guard()
+        return Check(assert_invariants(listed, self._data()))
 
     def violations(self, invariants: Mapping[str, Any] | Sequence[Mapping[str, Any]], /) -> list[Violation]:
-        """Every violation of ``invariants``, in invariant order then event order. Empty when all hold."""
-        return find_violations(invariant_list(invariants), self._data())
+        """Every violation of ``invariants``, in invariant order then event order. Empty when all hold. Raises
+        ``evals.nothing_captured`` when nothing was captured."""
+        listed = invariant_list(invariants)
+        self._guard()
+        return find_violations(listed, self._data())
 
     def diff(self, baseline: Trace | Mapping[str, Any] | Trajectory, /, *, source: str | None = None) -> TrajectoryDiff:
         """What changed against a baseline run (a production trace from ``import_traces``, a fixture run, another

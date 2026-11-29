@@ -10,7 +10,7 @@ from viewportai.core import JudgeVerdict, emit
 
 from fake_upstream import FakeUpstream
 from viewportai.evals import MemoryFixtureStore, ViewportEvalsError, judge, lte, trace, trace_fixture
-from viewportai.evals._dedupe import SOURCE_ATTRIBUTE, dedupe_model_calls
+from viewportai.evals._dedupe import SOURCE_ATTRIBUTE, dedupe_events, dedupe_model_calls
 from viewportai.evals._instrument import instrument, reset_instrumentation
 from viewportai.evals._trace import slug
 from viewportai.evals.testing import reply, script, tool_call
@@ -237,6 +237,54 @@ def test_an_explicit_sink_gets_events_and_the_trace_still_records_them() -> None
     assert len(t.model_calls) == 1
 
 
+def test_every_scope_exits_when_one_exit_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scope whose exit raises must not leave the scopes entered before it installed (the recorder's sink and the
+    instrument scope here): later events would land in a finished trace."""
+    from contextlib import contextmanager
+
+    from viewportai.evals import _instrument, _trace  # pyright: ignore[reportPrivateUsage]
+
+    real = _trace.with_sink
+    seen: list[Any] = []
+
+    @contextmanager
+    def failing(sink: Any) -> Any:
+        with real(sink):
+            yield
+        raise RuntimeError("sink exit failed")
+
+    def patched(sink: Any) -> Any:
+        return failing(sink) if sink == seen.append else real(sink)
+
+    monkeypatch.setattr(_trace, "with_sink", patched)
+    inside: list[object] = []
+    t = trace(fixture=False, sink=seen.append)
+
+    def body() -> None:
+        with t:
+            inside.append(_instrument._scope.get())  # pyright: ignore[reportPrivateUsage]
+            emit({"type": "model_call", "model": "m"})
+
+    with pytest.raises(RuntimeError, match="sink exit failed"):
+        body()
+    assert inside[0] is not None
+    assert _instrument._scope.get() is None  # pyright: ignore[reportPrivateUsage]
+    emit({"type": "model_call", "model": "after"})
+    assert [e.model for e in t.model_calls] == ["m"]
+
+
+def test_a_failed_enter_unwinds_the_scopes_entered_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from viewportai.evals import _instrument, _trace  # pyright: ignore[reportPrivateUsage]
+
+    def refuse(_sink: Any) -> Any:
+        raise RuntimeError("sink refused")
+
+    monkeypatch.setattr(_trace, "with_sink", refuse)
+    with pytest.raises(RuntimeError, match="sink refused"), trace(fixture=False):
+        pass
+    assert _instrument._scope.get() is None  # pyright: ignore[reportPrivateUsage]
+
+
 def test_trace_replay_options_add_hosts_and_redact(
     tmp_path: Path, upstream: FakeUpstream, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -295,3 +343,100 @@ def test_meets_runs_registered_and_trace_plugins_and_names_python_for_a_missing_
     assert str(err.value.message) == (
         'no assertion plugin named "nope" is registered (Python: register it with @assertion("name"))'
     )
+
+
+_FW = {SOURCE_ATTRIBUTE: "framework"}
+
+
+def test_dedupe_tool_call_from_inside_a_framework_function_tool() -> None:
+    out = dedupe_events(
+        [
+            {"type": "world_change", "world": "w", "changes": [], "parent_id": "core1", "tool_call_id": "core1"},
+            {
+                "type": "tool_call",
+                "id": "core1",
+                "tool_name": "x",
+                "args": {"a": 1},
+                "started_at": "2026-01-01T00:00:00.000Z",
+            },
+            {
+                "type": "tool_call",
+                "id": "oai1",
+                "parent_id": "agent",
+                "call_id": "c1",
+                "tool_name": "x",
+                "args": {"a": 1},
+                "attributes": _FW,
+            },
+            {"type": "agent", "id": "agent", "name": "a", "attributes": _FW},
+        ]
+    )
+    assert [e["type"] for e in out] == ["world_change", "tool_call", "agent"]
+    assert out[1] == {
+        "type": "tool_call",
+        "id": "core1",
+        "parent_id": "agent",
+        "call_id": "c1",
+        "tool_name": "x",
+        "args": {"a": 1},
+        "started_at": "2026-01-01T00:00:00.000Z",
+    }
+    assert out[0]["parent_id"] == "core1"
+
+
+def test_dedupe_tool_calls_by_nesting_and_time_repoints_children() -> None:
+    nested = dedupe_events(
+        [
+            {"type": "tool_call", "id": "f1", "tool_name": "x", "args": {"raw": "1"}, "attributes": _FW},
+            {"type": "tool_call", "id": "m1", "parent_id": "f1", "tool_name": "x", "args": {"n": 1}},
+            {"type": "world_change", "world": "w", "changes": [], "parent_id": "m1"},
+        ]
+    )
+    assert len(nested) == 2
+    assert nested[0]["id"] == "m1"
+    assert "parent_id" not in nested[0]
+    timed = dedupe_events(
+        [
+            {
+                "type": "tool_call",
+                "id": "m1",
+                "tool_name": "x",
+                "args": {"n": 1},
+                "started_at": "2026-01-01T00:00:00.002Z",
+                "latency_ms": 3,
+            },
+            {
+                "type": "tool_call",
+                "id": "f1",
+                "tool_name": "x",
+                "args": {"raw": "1"},
+                "started_at": "2026-01-01T00:00:00.001Z",
+                "latency_ms": 5,
+                "attributes": _FW,
+            },
+            {"type": "note", "parent_id": "f1"},
+        ]
+    )
+    assert [e.get("id", e.get("parent_id")) for e in timed] == ["m1", "m1"]
+
+
+def test_dedupe_tool_calls_keeps_distinct_calls() -> None:
+    events: list[dict[str, Any]] = [
+        {"type": "tool_call", "id": "m1", "tool_name": "inner", "args": {}},
+        {"type": "tool_call", "id": "f1", "tool_name": "outer", "args": {}, "attributes": _FW},
+        {"type": "tool_call", "id": "m2", "call_id": "a", "tool_name": "x", "args": {}},
+        {"type": "tool_call", "id": "f2", "call_id": "b", "tool_name": "x", "args": {}, "attributes": _FW},
+        {"type": "tool_call", "id": "m3", "tool_name": "y", "args": {}},
+        {"type": "tool_call", "id": "m4", "tool_name": "y", "args": {}},
+    ]
+    assert len(dedupe_events(events)) == 6
+    paired = dedupe_events(
+        [
+            {"type": "tool_call", "id": "m1", "tool_name": "x", "args": {"a": 1}},
+            {"type": "tool_call", "id": "f1", "tool_name": "x", "args": {"a": 1}, "attributes": _FW},
+            {"type": "tool_call", "id": "m2", "tool_name": "x", "args": {"a": 1}},
+            {"type": "tool_call", "id": "f2", "tool_name": "x", "args": {"a": 1}, "attributes": _FW},
+            {"type": "tool_call", "id": "f3", "tool_name": "x", "args": {"a": 2}, "attributes": _FW},
+        ]
+    )
+    assert [e["id"] for e in paired] == ["m1", "m2", "f3"]

@@ -8,7 +8,7 @@
     "./dist/vitest/setup.js"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.3"
   },
   "homepage": "https://docs.getviewport.com/evals",
   "repository": {

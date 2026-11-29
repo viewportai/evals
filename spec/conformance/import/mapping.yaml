@@ -520,3 +520,46 @@ vectors:
           id: 0af7651916cd43dd8448eb211c80319c
           latency_ms: 2000
           started_at: 2026-11-25T16:00:00.000Z
+  - name: credential key segments and value masks
+    source: samples/credential-keys.json
+    expected:
+      - format: trajectory
+        id: trace-keys
+        trajectory:
+          $schema: https://getviewport.com/schemas/trajectory/v1.json
+          events:
+            - model: m
+              type: model_call
+              usage:
+                input_tokens: 12
+                output_tokens: 3
+            - args:
+                AWS_ACCESS_KEY: "[REDACTED]"
+                Session Id: sess-1
+                X-Auth-Token: "[REDACTED]"
+                auth_header: "[REDACTED]"
+                author: dana
+                clientSecret: "[REDACTED]"
+                client_secret: "[REDACTED]"
+                db_password: "[REDACTED]"
+                dsn: "postgres://[REDACTED]@db.example.com/app"
+                episode_id: ep_1
+                host: db.example.com
+                marker_secret: "[redacted hmac:0123456789ab]"
+                max_tokens: "512"
+                note: uses [REDACTED] today
+                pin_pwd: "[REDACTED]"
+                privateKey: "[REDACTED]"
+                private_key: "[REDACTED]"
+                session_id: sess-42
+                session_token: "[REDACTED]"
+                token: "[REDACTED]"
+                user_credentials: "[REDACTED]"
+                x-api-key: "[REDACTED]"
+              result:
+                ok: true
+                reasoning_tokens: 7
+              tool_name: connect_db
+              type: tool_call
+          id: trace-keys
+          input: connect

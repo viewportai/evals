@@ -156,6 +156,33 @@ describe("t.upholds / t.violations / toUphold", () => {
     expect(t).not.toUphold(approvalFirst);
   });
 
+  it("an empty trace upholds nothing by accident: upholds and violations throw evals.nothing_captured", () => {
+    const empty = new Trace({ events: [] } as unknown as Trajectory);
+    expect(() => empty.upholds(neverDelete)).toThrow(expect.objectContaining({ code: "evals.nothing_captured" }));
+    expect(() => empty.violations(neverDelete)).toThrow(expect.objectContaining({ code: "evals.nothing_captured" }));
+    expect(() => expect(empty).toUphold(neverDelete)).toThrow(/no model calls were captured/);
+    const allowed = new Trace({ events: [] } as unknown as Trajectory, { allowEmpty: true });
+    expect(allowed.upholds(neverDelete).passed).toBe(true);
+    expect(allowed.violations(neverDelete)).toEqual([]);
+  });
+
+  it("an each that matched no event passes, and message and the matcher text say so", () => {
+    const texts: Invariant = { name: "texts after approval", each: { tool: "send_sms" }, after: { approval: {} } };
+    const note =
+      'note invariants.texts after approval: each {"tool":"send_sms"} matched no event in this run, so nothing was checked';
+    const check = t.upholds([texts, neverDelete]);
+    expect(check.passed).toBe(true);
+    expect(check.message).toBe(`passed\n${note}`);
+    expect(viewportMatchers.toUphold(t, texts).message()).toBe(
+      `expected a violation, but every invariant held: invariants.texts after approval\n${note}`,
+    );
+    const failing = t.upholds([approvalFirst, texts]);
+    expect(failing.message.split("\n")).toEqual([
+      expect.stringMatching(/^invariants\.approval before any send: /),
+      note,
+    ]);
+  });
+
   it("meets() evaluates expect.invariants, with { file } relative to the working directory", async () => {
     const policy = write(
       "meets-policy.yaml",

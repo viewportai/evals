@@ -17,8 +17,13 @@ pnpm exec viewport-evals import langfuse-export.json --case refund-from-prod --t
 Sources are `langfuse:<trace id>`, `langsmith:<trace id>` and `braintrust:<root span id>` (fetched with each
 platform's API keys from the environment; see the [CLI reference](../reference/cli#import)), or a file or directory:
 OTLP JSON, a Langfuse, LangSmith or Braintrust export, trajectory JSON or JSONL segments, or trajectory store
-records. Segments of one run are stitched by episode. Values under credential-like keys are redacted; add keys with
-`--redact`.
+records. Segments of one run are stitched by episode. A value is replaced with `[REDACTED]` when its key, split on
+`-`, `_`, spaces and camelCase boundaries, has a segment `secret`, `password`, `passwd`, `pwd`, `token`,
+`credential(s)`, `cookie`, `authorization` or `auth` (`db_password`, `X-Auth-Token`, `auth_header`), or contains
+`api_key`, `private_key`, `client_secret`, `access_key` or `secret_key` with or without separators (`clientSecret`,
+`APIKey`). Words that only contain one stay readable: `author`, `session_id`, `input_tokens`. The credential shapes
+fixtures mask are masked in every other string. A secret under any other key in
+any other shape is imported as it is: add exact key names with `--redact`.
 
 `import` writes a fixture whose run is the trace (`source: imported`) and, for a new case, a case file with `~`
 placeholders. Run `run --mode rescore --accept` to fill them from the trace, review the diff, and commit both.

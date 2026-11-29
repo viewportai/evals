@@ -154,6 +154,17 @@ export class ReplaySession {
   }
 
   /**
+   * Where the replay proxy may send a request for `host:port`, whatever the mode: `serve` a provider host through
+   * `handle`, `allow` an allow-listed host live (never stored), or `block` anything else. The proxy is reachable
+   * from other local processes, so it never relays to an arbitrary host.
+   */
+  proxyEgress(host: string, port: number): Egress {
+    if (this.#matchProvider(host, port)) return "serve";
+    if (this.#matchAllow(host, port)) return "allow";
+    return "block";
+  }
+
+  /**
    * Record and replay this host too (a `wrap()`ed client registers its base URL host). Accepts a host pattern or a
    * URL; a no-op for hosts already covered.
    */

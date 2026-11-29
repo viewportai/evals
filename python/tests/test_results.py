@@ -206,6 +206,7 @@ def test_on_locally_off_in_ci_and_env_dir(shop: Path) -> None:
     assert len([p for p in out.iterdir() if p.name.startswith("evr_")]) == 1
     assert "contradict" in cli(shop, "run", "--results", "--no-results")[2]
     assert results_enabled(None, {}) and not results_enabled(None, {"CI": "1"}) and results_enabled(True, {"CI": "1"})
+    assert results_enabled(None, {"CI": "False"})
 
 
 def test_results_dir_from_pyproject(shop: Path) -> None:

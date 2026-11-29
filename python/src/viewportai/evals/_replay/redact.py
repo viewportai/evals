@@ -14,7 +14,7 @@ from .key import stable_json
 from .normalize import mask_deep, mask_secrets
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from ._types import ReplayBlocked
 
@@ -22,6 +22,8 @@ T = TypeVar("T")
 
 __all__ = [
     "blocked_targets",
+    "mask_event",
+    "mask_header",
     "mask_secrets",
     "mask_trajectory",
     "masked_paths",
@@ -46,6 +48,40 @@ def mask_trajectory(
     masked = mask_deep(trajectory)
     out = hook(masked) if hook is not None else masked
     return trajectory if stable_json(out) == stable_json(trajectory) else out
+
+
+def mask_header(
+    header: Mapping[str, Any], hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """A streamed attempt header as it may leave the process: the header as a trajectory with no events, masked like
+    ``mask_trajectory``. Only the header fields come back, so a hook cannot add fields to it. A hook that raises on
+    the partial trajectory streams the header without its input (the final trajectory is masked whole)."""
+    try:
+        t = mask_trajectory({**header, "events": []}, hook)
+    except Exception:  # the user's hook may not expect a partial trajectory
+        return {k: header[k] for k in ("$schema", "id", "started_at") if k in header}
+    return {k: t[k] for k in header if k in t}
+
+
+def mask_event(
+    event: dict[str, Any],
+    header: Mapping[str, Any] | None,
+    hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """A streamed event as it may leave the process: a one-event trajectory under ``header``, masked like
+    ``mask_trajectory``. Returns None, so the event is not streamed, when the hook raises, drops the event or adds
+    others: the final trajectory, masked whole, still shows it."""
+    masked = mask_deep(event)
+    if hook is None:
+        return masked
+    try:
+        out = hook({**(header or {}), "events": [masked]})
+    except Exception:  # the user's hook may not expect a partial trajectory
+        return None
+    events: object = out.get("events") if isinstance(out, dict) else None  # pyright: ignore[reportUnnecessaryIsInstance]
+    if isinstance(events, list) and len(cast("list[object]", events)) == 1:
+        return cast("dict[str, Any]", cast("list[object]", events)[0])
+    return None
 
 
 def masked_paths(raw: object, stored: object) -> list[str]:
@@ -84,7 +120,7 @@ def masked_warning(case_id: str, paths: Sequence[str]) -> str:
     return (
         f"case {case_id}: masking changed {', '.join(paths)} in the stored trajectory, and the run failed. Assertions "
         "read the stored values, as replay will; if one checks a secret-shaped value, assert on something else or "
-        "use a test key."
+        "use a placeholder (a key containing EXAMPLE or xxxx stays readable)."
     )
 
 

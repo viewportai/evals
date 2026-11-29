@@ -47,6 +47,7 @@ import {
   type FixtureRun,
   type FixtureStore,
   fileFixtureStore,
+  fileFixtureStoreAt,
   fixturePathFor,
   importedOf,
   type Judgment,
@@ -61,7 +62,10 @@ import { msg } from "../messages.js";
 import { trajectoryCost } from "../pricing.js";
 import {
   blockedTargets,
+  maskEvent,
   maskedPaths,
+  maskHeader,
+  maskSecrets,
   maskTrajectory,
   outsideReplay,
   ReplaySession,
@@ -210,7 +214,7 @@ export interface RunOptions {
   mode?: Mode;
   /** Default: `loadConfig()`, the `viewport.config.*` in the working directory, as `viewport-evals run` reads it. */
   config?: ResolvedConfig;
-  /** Treat as CI (strict replay). Default: `process.env.CI` is set and not "false". */
+  /** Treat as CI (strict replay). Default: `isCi()`: `CI`, or a CI system's own variable (`CI_VARS`). */
   ci?: boolean;
   concurrency?: number;
   store?: FixtureStore;
@@ -257,8 +261,46 @@ export interface RunOptions {
   results?: boolean | string;
 }
 
-export const isCi = (env: Record<string, string | undefined> = process.env): boolean =>
-  env.CI !== undefined && env.CI !== "" && env.CI !== "false" && env.CI !== "0";
+/**
+ * Variables CI systems set that do not set `CI`: Jenkins, Azure Pipelines, AWS CodeBuild, TeamCity, Buildkite and
+ * others that do but are worth naming. The Python twin lists the same names.
+ */
+export const CI_VARS: readonly string[] = [
+  "JENKINS_URL",
+  "BUILD_ID",
+  "TF_BUILD",
+  "CODEBUILD_BUILD_ID",
+  "TEAMCITY_VERSION",
+  "BUILDKITE",
+  "GITHUB_ACTIONS",
+  "GITLAB_CI",
+  "CIRCLECI",
+  "TRAVIS",
+  "BITBUCKET_BUILD_NUMBER",
+  "DRONE",
+  "APPVEYOR",
+  "SEMAPHORE",
+  "BITRISE_IO",
+  "CF_BUILD_ID",
+  "HARNESS_BUILD_ID",
+  "CONTINUOUS_INTEGRATION",
+];
+
+const truthy = (v: string | undefined): boolean => {
+  const s = v?.trim().toLowerCase();
+  return s !== undefined && s !== "" && s !== "false" && s !== "0";
+};
+
+/**
+ * Whether this is a CI run. `CI` decides when it is set to something (in any case, surrounding spaces ignored):
+ * `false` or `0` means not CI, even on a CI system, and anything else means CI. Otherwise any of `CI_VARS` set to
+ * something other than `false` or `0` means CI. Pinned by spec/conformance/replay/ci.yaml.
+ */
+export const isCi = (env: Record<string, string | undefined> = process.env): boolean => {
+  const ci = env.CI?.trim();
+  if (ci !== undefined && ci !== "") return truthy(ci);
+  return CI_VARS.some((name) => truthy(env[name]));
+};
 
 /** The mode when none is given: `VIEWPORT_EVALS_MODE`, else `replay` in CI, else `auto`. */
 /** An imported run whose model calls were never recorded. */
@@ -694,7 +736,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
   const config = opts.config ?? (await loadConfig());
   const ci = opts.ci ?? isCi();
   const mode = opts.mode ?? defaultMode();
-  const store = opts.store ?? fileFixtureStore;
+  const store = opts.store ?? fileFixtureStoreAt(config.rootDir);
   const fixturePath = modelFixturePath(fixturePathFor(c, lc.file, config.fixturesDir), opts.model);
   const total = c.runs ?? 1;
   const required = requiredPasses(c, total);
@@ -711,9 +753,11 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
   };
   if (c.description !== undefined) base.description = c.description;
   if (opts.model !== undefined) base.model = opts.model;
+  // An error message can quote what the agent or a tool saw: it is masked like trajectories, in every mode.
   const done = (v: Partial<Verdict>): Verdict => ({
     ...base,
     ...v,
+    ...(v.error ? { error: { ...v.error, message: maskSecrets(v.error.message) } } : {}),
     duration_ms: Math.round(performance.now() - started),
   });
 
@@ -783,6 +827,10 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
       ...(opts.model !== undefined ? { model: opts.model } : {}),
     });
 
+    // What leaves the process (results files, reporters, exporters, fixtures) is masked in every mode, with the
+    // fixtures' masks and `redactTrajectory` hook, and assertions read it, so every mode judges what it stores.
+    const hook = config.replay.redactTrajectory;
+    const asStored = (t: Trajectory): Trajectory => maskTrajectory(t, hook);
     const runs: RunResult[] = [];
     const recordedRuns: FixtureRun[] = [];
     let passes = 0;
@@ -823,7 +871,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
 
     if (effective === "rescore") {
       for (const r of (fixture as Fixture).runs.slice(0, Math.max(total, 1))) {
-        const res = await evaluateRun(r.trajectory, 0, false, importedOf(r));
+        const res = await evaluateRun(asStored(r.trajectory), 0, false, importedOf(r));
         if ("error" in res) return done({ status: "error", error: res.error, runs });
         runs.push(res);
         if (res.passed) passes++;
@@ -837,7 +885,7 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
         const recordedRun = effective === "replay" ? (fixture as Fixture).runs[i] : undefined;
         // A recorded run without exchanges (an imported trace) can only be rescored.
         if (recordedRun && recordedRun.exchanges === undefined) {
-          const res = await evaluateRun(recordedRun.trajectory, 0, false, importedOf(recordedRun));
+          const res = await evaluateRun(asStored(recordedRun.trajectory), 0, false, importedOf(recordedRun));
           if ("error" in res) return done({ status: "error", error: res.error, runs });
           runs.push(res);
           if (res.passed) passes++;
@@ -849,10 +897,17 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
         const baseline = baselineOf(i);
         const attempt = runs.length + 1;
         const observer = opts.observer;
+        let header: TrajectoryHeader | undefined;
         const observe = observer
           ? {
-              onStart: (h: TrajectoryHeader) => observer.attemptStart?.(lc, attempt, h),
-              onEvent: (e: Event) => observer.event?.(lc, attempt, e),
+              onStart: (h: TrajectoryHeader) => {
+                header = maskHeader(h, hook);
+                observer.attemptStart?.(lc, attempt, header);
+              },
+              onEvent: (e: Event) => {
+                const masked = maskEvent(e, header, hook);
+                if (masked !== undefined) observer.event?.(lc, attempt, masked);
+              },
             }
           : {};
         for (;;) {
@@ -915,8 +970,8 @@ export async function runCase(lc: LoadedCase, opts: RunOptions): Promise<Verdict
           }
           break;
         }
-        // A record run is judged on what the fixture stores, so it passes or fails exactly as its replay will.
-        const stored = effective === "record" ? maskTrajectory(t, config.replay.redactTrajectory) : t;
+        // A run is judged on what it stores, so a record run passes or fails exactly as its replay will.
+        const stored = asStored(t);
         if (effective === "record")
           recordedRuns.push({
             ...(baseline ? { source: "imported" as const, baseline } : {}),

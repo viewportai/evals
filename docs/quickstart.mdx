@@ -1,14 +1,16 @@
 ---
 title: Quickstart
-description: Install Viewport Evals, write a trajectory test in code and as a YAML case, record once, replay in CI. Python and TypeScript side by side.
+description: Install Viewport Evals, test what your agent changed in a simulated world and the rules it must never break, in code and as a YAML case, then replay in CI. Python and TypeScript side by side.
 ---
 
 ## Install
 
-Packages are not on npm/PyPI yet; install from source:
+Packages are not on npm/PyPI yet; install from source.
+Runtime: Node 22.3 or later (Viewport Core needs it); building from source: Node 22.18 or later (the build tools need it). Python 3.11 or later.
 
 ```sh
-# Needs Node 22+ with corepack, and uv (it provides Python 3.11+ itself). Core is the shared runtime, also unreleased.
+# Building needs Node 22.18 or later and uv (it provides Python 3.11+). Core is the shared runtime, also unreleased.
+# Node 25 and later ship without corepack: run `npm install -g corepack` first (`make` falls back to npm on its own).
 git clone https://github.com/viewportai/core.git
 git clone https://github.com/viewportai/evals.git
 (cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
@@ -32,6 +34,13 @@ echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pn
 corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
 ```
 
+In either language, keep the results directory out of git: every local run writes it to `.viewport/` for
+`viewport-evals ui`. Fixtures in `__fixtures__/` are the part you commit.
+
+```sh
+echo ".viewport/" >> .gitignore
+```
+
 `file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it. Add this
 `tsconfig.json`:
 
@@ -46,16 +55,26 @@ title.
 
 ## Write a test in code
 
-Wrap the agent call in `trace()` and assert on what it did. The model here is a `script(...)` from the testing
-helpers, so the test runs with no keys; in your project you pass your real client.
+Test the world, not the path. The agent's tools act on a simulated world, plain JSON state plus the tools that
+change it, and the test asserts three things in this order:
+
+1. **What changed in the world**: `world.changed` lists the paths that changed, `world.state` is the end state.
+2. **Guard rules**: a tool it must never call, and a turn and cost budget.
+3. **Order, only where it truly matters**: here the refund amount comes from the lookup, so the lookup must come
+   first. Most agents need no sequence check at all.
+
+Wrap the agent call in `trace()` to capture what it did. The model here is a `script(...)` from the testing helpers,
+so the test runs with no keys; in your project you pass your real client.
 
 The agent under test is a plain tool-use loop on the Messages API. `wrap(client)` from the Anthropic adapter is the
-one line that makes its model calls and tool calls visible; framework adapters such as LangGraph's need no line at
-all. In Python the agent, the script and the tests sit in one file:
+one line that makes its model calls visible; world tools record their own calls and changes, and framework adapters
+such as LangGraph's need no line at all. In Python the world, the agent, the script and the tests sit in one file:
 
 <include lang="python" meta='title="main.py"'>../examples/python/quickstart/main.py</include>
 
-In TypeScript they are three files: the agent, the scripted model, and the test.
+In TypeScript they are four files: the world, the agent, the scripted model, and the test.
+
+<include lang="ts" meta='title="src/shop.ts"'>../examples/ts/quickstart/src/shop.ts</include>
 
 <include lang="ts" meta='title="src/agent.ts"'>../examples/ts/quickstart/src/agent.ts</include>
 
@@ -74,8 +93,10 @@ brings their types. In Python the pytest plugin loads on install, and `async def
 ## Write the same test as a YAML case
 
 Register the agent once: the function that runs one case. A `str -> str` callable gets the prompt; otherwise it gets
-a `CaseInput`. Register the function itself, not a factory that builds it. In Python, append this block to your
-`pyproject.toml` (`case_agent` is defined in `main.py` above):
+a `CaseInput`. Register the function itself, not a factory that builds it. Register the world too: a case that
+declares it under `world:` gets a fresh instance per run, in `worlds["shop"]` (Python) or `input.worlds.shop`
+(TypeScript). In Python, append this block to your `pyproject.toml` (`case_agent` and `shop` are defined in `main.py`
+above):
 
 <include lang="toml" meta='title="pyproject.toml"'>../examples/python/quickstart/pyproject.toml</include>
 
@@ -83,7 +104,8 @@ In TypeScript, use `viewport.config.ts` at the project root:
 
 <include lang="ts" meta='title="viewport.config.ts"'>../examples/ts/quickstart/viewport.config.ts</include>
 
-Then write cases in `evals/`. A single-case file's id defaults to its file name:
+Then write cases in `evals/`. A single-case file's id defaults to its file name. `expect.world` asserts the end state,
+`invariants` and the budgets are the guard rules, and `tools.exactly` comes last because only that order matters:
 
 <include lang="yaml" meta='title="evals/refund-happy-path.yaml"'>../examples/ts/quickstart/evals/refund-happy-path.yaml</include>
 
@@ -118,10 +140,16 @@ command prints `1 passed (replay)` and serves the model from that file.
 
 ## Record once, replay forever
 
+Recording starts once a real client replaces the script. The scripted model on this page makes no HTTP calls, so a
+test run of `main.py` or `support.test.ts` has nothing to record and passes the same way under `CI=true`. The CLI
+still writes a fixture for each YAML case: it holds the run's trajectory, which is what the command above recorded.
+
 You do not choose a mode for everyday work. Locally the default is `auto`: a test or case with a recording replays
 it, one without calls the model and records. Under `CI=true` the default is `replay`, which serves model calls from the
 fixture, refuses connections it has no recording for (for the transports listed in
 [replay fails closed](concepts/modes-and-fixtures#replay-fails-closed)), and fails on a missing fixture.
+
+With your real client in place of the script:
 
 ```sh
 uv run pytest main.py                             # first local run records __fixtures__/<test file>/<test>.fixture.json
@@ -136,13 +164,14 @@ rescore example.
 
 ## Gate CI
 
-Run the suite in your pull request workflow with no secrets. `CI=true` selects `replay`: model responses come from
-the fixtures, a connection with no recording errors the case instead of going live, and the exit code fails the
-check ([what replay enforces](concepts/modes-and-fixtures#replay-fails-closed)):
+Run the suite in your pull request workflow with no secrets, in `replay`: model responses come from the fixtures, a
+connection with no recording errors the case instead of going live, and the exit code fails the check
+([what replay enforces](concepts/modes-and-fixtures#replay-fails-closed)). CI selects `replay` by default; pass
+`--mode replay` anyway so the gate does not depend on how your CI system is detected:
 
 ```sh
-uv run viewport-evals run --reporter junit=reports/evals.xml
-corepack pnpm exec viewport-evals run --reporter github --reporter markdown=reports/evals.md
+uv run viewport-evals run --mode replay --reporter junit=reports/evals.xml
+corepack pnpm exec viewport-evals run --mode replay --reporter github --reporter markdown=reports/evals.md
 ```
 
 A reporter given `=path` writes that file. When it is the only reporter, the terminal stays quiet; add

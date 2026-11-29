@@ -523,3 +523,31 @@ describe("chrome", () => {
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
   });
 });
+
+describe("attempt cost", () => {
+  it("shows the verdict's priced cost, as the CLI prints it, when the events carry none", async () => {
+    const dir = `${FAIL}/cases/refund-over-limit`;
+    const strip = (line: string): string => {
+      if (!line.trim()) return line;
+      const e = JSON.parse(line) as { usage?: Record<string, unknown> };
+      if (e.usage) delete e.usage.cost_usd;
+      return JSON.stringify(e);
+    };
+    const fetch = dirFetch(FIXTURES, {
+      override: (rel) => {
+        if (rel === `${dir}/attempt-2.trajectory.jsonl`)
+          return enc(readFileSync(join(FIXTURES, rel), "utf8").split("\n").map(strip).join("\n"));
+        if (rel === `${dir}/verdict.json`) {
+          const v = JSON.parse(readFileSync(join(FIXTURES, rel), "utf8")) as { runs: Array<{ stats: object }> };
+          const run = v.runs[1] as { stats: Record<string, unknown> };
+          run.stats = { ...run.stats, cost_usd: 0.001899 };
+          return enc(JSON.stringify(v));
+        }
+        return undefined;
+      },
+    });
+    view(`/runs/${dir}?attempt=2`, { fetch });
+    const cost = await screen.findByText("$0.001899");
+    expect(cost.previousElementSibling?.textContent).toBe("Cost");
+  });
+});

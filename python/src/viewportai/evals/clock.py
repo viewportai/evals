@@ -136,6 +136,14 @@ class SimulatedClock:
     def busy(self) -> bool:
         return self._busy > 0
 
+    @property
+    def threads_busy(self) -> int:
+        """Executor threads (``asyncio.to_thread``, ``run_in_executor``) started from a loop whose timers follow this
+        clock and running now. A thread waiting in a simulated ``time.sleep`` does not count."""
+        with _lock:
+            entries = [e for e in _loops.values() if e.clock is self]
+        return sum(e.threads_busy for e in entries)
+
     @contextlib.contextmanager
     def busy_scope(self) -> Generator[None]:
         """Mark real work in progress: auto-advance waits until it ends."""
@@ -385,6 +393,41 @@ class _LoopPatch:
         self.own_time = "time" in vars(loop)
         self.original = loop.time
         loop.time = lambda: clock.now() / 1000  # type: ignore[method-assign]
+        # Executor work started from this loop (``asyncio.to_thread``, ``run_in_executor``: a durable workflow's
+        # database calls and sync steps) runs where the clock cannot see it. Count the threads running it, so settling
+        # waits for them instead of for a fixed slice of real time; a thread parked in a simulated ``time.sleep``
+        # waits on the clock and does not count.
+        self.running: dict[int, int] = {}
+        self.parked: set[int] = set()
+        self.own_executor = "run_in_executor" in vars(loop)
+        self.original_executor = loop.run_in_executor
+        loop.run_in_executor = self._run_in_executor  # type: ignore[method-assign,assignment]
+
+    def _run_in_executor(self, executor: Any, func: Any, *args: Any) -> asyncio.Future[Any]:
+        if func is _REAL_SLEEP:  # the clock's own real-time waits
+            return self.original_executor(executor, func, *args)
+
+        def tracked() -> Any:
+            me = threading.get_ident()
+            with _lock:
+                self.running[me] = self.running.get(me, 0) + 1
+            try:
+                return func(*args)
+            finally:
+                with _lock:
+                    left = self.running[me] - 1
+                    if left:
+                        self.running[me] = left
+                    else:
+                        del self.running[me]
+
+        return self.original_executor(executor, tracked)
+
+    @property
+    def threads_busy(self) -> int:
+        """Executor threads from this loop running now, not counting those parked on the simulated clock."""
+        with _lock:
+            return sum(1 for t in self.running if t not in self.parked)
 
     def close(self) -> None:
         for waiting in list(self.pending):
@@ -393,6 +436,10 @@ class _LoopPatch:
             self.loop.time = self.original  # type: ignore[method-assign]
         else:
             del self.loop.time
+        if self.own_executor:
+            self.loop.run_in_executor = self.original_executor  # type: ignore[method-assign]
+        else:
+            del self.loop.run_in_executor
 
 
 _loops: dict[asyncio.AbstractEventLoop, _LoopPatch] = {}
@@ -407,6 +454,9 @@ def _simulated_sleep(seconds: float) -> None:
     if entry is None or threading.get_ident() == entry.thread or entry.loop.is_closed():
         _REAL_SLEEP(seconds)
         return
+    me = threading.get_ident()
+    with _lock:
+        entry.parked.add(me)  # waits on the clock now: settling need not wait for this thread
     waiting = asyncio.run_coroutine_threadsafe(entry.clock.sleep(max(0.0, seconds) * 1000), entry.loop)
     entry.pending.add(waiting)
     try:
@@ -415,6 +465,8 @@ def _simulated_sleep(seconds: float) -> None:
         return  # the scope ended while this thread slept: let it go on
     finally:
         entry.pending.discard(waiting)
+        with _lock:
+            entry.parked.discard(me)
 
 
 @contextlib.contextmanager

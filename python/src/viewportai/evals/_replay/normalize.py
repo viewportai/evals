@@ -63,26 +63,59 @@ _SECRET_QUERY_PARAMS = frozenset({"key", "api_key", "api-key", "apikey", "access
 
 # Credential shapes masked wherever they appear in a stored string. Same patterns, same order, as the TS twin;
 # spec/conformance/replay/redact.yaml pins both. Explicit character classes rather than `\s` keep both regex engines
-# in agreement. `\1` in a replacement is the scheme of a URL with credentials.
+# in agreement. `\1` in a replacement is the part kept before the secret (a URL's scheme, a secret's name).
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # URL credentials: scheme://user:password@host keeps the scheme and host.
     (re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^ \t\r\n/:@]+:[^ \t\r\n/@]+@"), rf"\1{REDACTED}@"),
     # OpenAI (sk-, sk-proj-) and Anthropic (sk-ant-) keys.
     (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}"), REDACTED),
-    # Stripe live secret and restricted keys, and webhook signing secrets. Test keys (sk_test_) are left readable.
-    (re.compile(r"(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{10,}"), REDACTED),
-    (re.compile(r"(?<![A-Za-z0-9])whsec_[A-Za-z0-9+/=]{16,}"), REDACTED),
+    # Stripe secret and restricted keys, live and test (a test key still unlocks test-mode data), and webhook signing
+    # secrets. Obvious placeholders (YOUR, EXAMPLE, example, xxxx in the key) stay readable.
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_(?![A-Za-z0-9]*(?:YOUR|EXAMPLE|example|[xX]{4}))[A-Za-z0-9]{10,}"
+        ),
+        REDACTED,
+    ),
+    (
+        re.compile(r"(?<![A-Za-z0-9])whsec_(?![A-Za-z0-9+/=]*(?:YOUR|EXAMPLE|example|[xX]{4}))[A-Za-z0-9+/=]{16,}"),
+        REDACTED,
+    ),
     # GitHub tokens: personal (ghp_), OAuth (gho_), user-to-server (ghu_), server (ghs_), refresh (ghr_), fine-grained.
     (re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{30,}"), REDACTED),
     (re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}"), REDACTED),
     # Slack bot, app, user and refresh tokens.
     (re.compile(r"(?<![A-Za-z0-9])xox[abpr]-[A-Za-z0-9-]{10,}"), REDACTED),
+    # Groq (gsk_), xAI (xai-) and Hugging Face (hf_) keys.
+    (re.compile(r"(?<![A-Za-z0-9])gsk_[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"(?<![A-Za-z0-9])xai-[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}"), REDACTED),
+    # Google OAuth access tokens.
+    (re.compile(r"(?<![A-Za-z0-9])ya29\.[A-Za-z0-9_-]{20,}"), REDACTED),
     # JSON Web Tokens: header.payload.signature, both JSON parts base64url of an object.
     (re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"), REDACTED),
     # Bearer tokens, except obvious placeholders (Bearer YOUR_API_KEY).
     (re.compile(r"Bearer[ \t]+(?!YOUR_|<)[A-Za-z0-9._~+/=-]{8,}"), f"Bearer {REDACTED}"),
     (re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}"), REDACTED),
-    (re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}"), REDACTED),
+    # AWS secret access keys (40 characters of base64) only where they are named as one or follow an access key id, so
+    # other 40-character strings (hashes, ids) stay readable. Placeholders as above, which keeps AWS's documented
+    # example key readable.
+    (
+        re.compile(
+            r"((?:[Ss]ecret[_-]?[Aa]ccess[_-]?[Kk]ey|SECRET[_-]?ACCESS[_-]?KEY)[\"']?[ \t]*[:=][ \t]*[\"']?)"
+            r"(?![A-Za-z0-9/+]*(?:YOUR|EXAMPLE|example|[xX]{4}))[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    (
+        re.compile(
+            r"((?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}[^A-Za-z0-9/+]{1,8})"
+            r"(?![A-Za-z0-9/+]*(?:YOUR|EXAMPLE|example|[xX]{4}))[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    # AWS access key ids: long-term (AKIA) and temporary (ASIA).
+    (re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}"), REDACTED),
 )
 
 _DIGITS = re.compile(r"[0-9]+")

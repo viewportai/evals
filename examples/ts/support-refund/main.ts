@@ -3,7 +3,7 @@
 // what it said. Python counterpart: examples/python/support-refund/main.py
 import "@viewportai/evals/vitest"; // types for the matchers that vitest.config.ts registers
 import type Anthropic from "@anthropic-ai/sdk";
-import { icontains, lte, type Seed, trace, WorldError, type WorldInstance } from "@viewportai/evals";
+import { type Seed, trace, WorldError, type WorldInstance } from "@viewportai/evals";
 import { wrap } from "@viewportai/evals/anthropic";
 import { reply, script, toolCall } from "@viewportai/evals/testing";
 import { describeCases } from "@viewportai/evals/vitest/cases";
@@ -141,19 +141,21 @@ test("refunds the cracked kettle, not the whole order", async () => {
     supportAgent(model.anthropic(), world.tools, "My order LT-4810 came with a cracked kettle."),
   );
 
-  // What it did: look up first, then one refund for the kettle only.
-  expect(t.toolNames).toEqual(["lookup_order", "issue_refund"]);
-  expect(t).toHaveCalledTool("issue_refund", { order_id: "LT-4810", amount: lte(5400), reason: icontains("crack") });
-  expect(t).not.toHaveCalledTool("create_charge");
-  expect(t).toHaveModelCalls(3);
-  expect(t).toBeWithinBudget({ tokens: 3000, cost_usd: 0.02 });
-
-  // What changed in the world: one refund, and the charge is only partly refunded.
+  // What changed in the world: one refund for the kettle, and the charge is only partly refunded.
   expect(world.changed).toEqual(["$.charges['CH-1'].amount_refunded", "$.charges['CH-1'].status", "$.refunds['RE-1']"]);
   expect(world.state.charges["CH-1"]).toMatchObject({ amount_refunded: 5400, status: "partially_refunded" });
+  expect(world.state.refunds["RE-1"]).toMatchObject({ amount: 5400, reason: expect.stringMatching(/crack/i) });
+
+  // Guard rules: never charge the customer again, and stay within a turn and cost budget.
+  expect(t).not.toHaveCalledTool("create_charge");
+  expect(t).toHaveModelCalls({ max: 4 });
+  expect(t).toBeWithinBudget({ tokens: 3000, cost_usd: 0.02 });
 
   // What it said.
   expect(t.output).toContain("$54.00");
+
+  // Order matters here: the refund amount comes from the lookup, so the lookup must come first.
+  expect(t.toolNames).toEqual(["lookup_order", "issue_refund"]);
   model.assertConsumed();
 });
 // #endregion test

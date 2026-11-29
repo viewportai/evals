@@ -197,6 +197,58 @@ describe("undici dispatcher layer", () => {
     expect(up.seen.length).toBe(before);
   });
 
+  it("serves response headers to a captured fetch, in record and replay", async () => {
+    const recorder = session("record");
+    const recorded = await withReplay(recorder, async () => {
+      const res = await capturedFetch(`${up.url}/v1/chat`, { method: "POST", body: JSON.stringify({ q: "h" }) });
+      return { type: res.headers.get("content-type"), body: (await res.json()) as { echo: unknown } };
+    });
+    expect(recorded.type).toBe("application/json");
+    expect(recorded.body.echo).toEqual({ q: "h" });
+    const replayed = await withReplay(session("replay", recorder.exchanges), async () => {
+      const res = await capturedFetch(`${up.url}/v1/chat`, { method: "POST", body: JSON.stringify({ q: "h" }) });
+      return res.headers.get("content-type");
+    });
+    expect(replayed).toBe("application/json");
+  });
+
+  it("hands a modern handler raw headers on the controller, as undici 8 (Node 26) fetch reads them", async () => {
+    const exchanges = await recordChat({ q: "raw" });
+    const seen = await withReplay(session("replay", exchanges), () => {
+      const url = new URL(`${up.url}/v1/chat`);
+      return new Promise<{ raw: string[]; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
+        const parts: Buffer[] = [];
+        let raw: string[] = [];
+        let headers: Record<string, unknown> = {};
+        getGlobalDispatcher().dispatch(
+          { origin: url.origin, path: url.pathname, method: "POST", body: JSON.stringify({ q: "raw" }), headers: {} },
+          {
+            onRequestStart() {},
+            onResponseStart(controller, _status, h) {
+              // undici 8's fetch: `controller?.rawHeaders ?? []`, and an array wins over the headers object.
+              const r = (controller as unknown as { rawHeaders?: Buffer[] }).rawHeaders ?? [];
+              raw = r.map((b) => b.toString("latin1"));
+              headers = h;
+            },
+            onResponseData(_controller, chunk) {
+              parts.push(chunk);
+            },
+            onResponseEnd() {
+              resolve({ raw, headers, body: Buffer.concat(parts).toString("utf8") });
+            },
+            onResponseError(_controller, error) {
+              reject(error);
+            },
+          },
+        );
+      });
+    });
+    expect(seen.raw).toContain("content-type");
+    expect(seen.raw[seen.raw.indexOf("content-type") + 1]).toBe("application/json");
+    expect(seen.headers["content-type"]).toBe("application/json");
+    expect(JSON.parse(seen.body).echo).toEqual({ q: "raw" });
+  });
+
   it("records and replays undici.request", async () => {
     const recorder = session("record");
     const recorded = await withReplay(recorder, async () => {

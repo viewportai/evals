@@ -26,7 +26,7 @@ jobs:
       # Replay mode: deterministic, offline, seconds. Exit code 1 fails the check.
       - name: Golden evals (replay)
         run: >
-          npx @viewportai/evals run "evals/**/*.yaml" --tag golden
+          npx @viewportai/evals run "evals/**/*.yaml" --mode replay --tag golden
           --reporter pretty
           --reporter junit=reports/evals-junit.xml
           --reporter markdown=reports/evals.md

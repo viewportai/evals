@@ -6,7 +6,9 @@ lands in both languages, with a conformance vector in `spec/` that proves they a
 
 ## Setup
 
-Requirements: Node 22+ with corepack (it provides the pinned pnpm), Python 3.11+, and uv.
+Requirements: runtime: Node 22.3 or later (Viewport Core needs it); building from source: Node 22.18 or later (tsup
+needs it), with corepack (it provides the pinned pnpm). Python 3.11+ and uv. The package's `engines` field states the
+runtime need (`>=22.3`), so this repo's build tools need a newer Node than the published package does.
 
 Until `@viewportai/core` and `viewport-core` are published, this repo builds against a sibling checkout of the
 `core` repo at `../core`: pnpm links `../core/ts` and uv installs `../core/python` in editable mode. Core's TypeScript

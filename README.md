@@ -7,127 +7,189 @@ agents in Python or TypeScript.
 
 ## What it does
 
-An agent asks a human to approve a campaign send for one audience, then sends it to two. Its final answer,
-"Sent to both audiences.", reads fine, and a test on the output passes. Viewport Evals checks a rule over every step
-of the run and names the exact step that broke it. Here the agent is a Vercel AI SDK loop in TypeScript and a
-LangGraph graph in Python; the model is a script, so both run with no keys.
+Test the world, not the path. An agent's exact tool sequence can change when you edit a prompt or swap a model,
+and a test that pins it then breaks while the agent still does the right thing. Viewport Evals asserts what the agent changed in the world and
+the rules it must never break: a tool it must never call, an approval before every side effect, a turn and cost
+budget. It names the exact step that broke a rule.
+
+Here an agent sends a campaign to two audiences through an approval gate with a bug: the gate asks a human once per
+run, not once per send. The final answer, "Sent to both audiences.", reads fine, and a test on the output passes.
+The agent is a Vercel AI SDK loop in TypeScript and a LangGraph graph in Python; the model is a script, so both run
+with no keys.
 
 <!-- include: examples/ts/approval-gate/main.ts -->
 ```ts
-import { trace } from "@viewportai/evals";
+import { defineWorld, emit, trace } from "@viewportai/evals";
 import { reply, script, toolCall } from "@viewportai/evals/testing";
 import { generateText, stepCountIs, tool } from "ai";
 import { z } from "zod";
 
-const audience = z.object({ audience: z.string() });
+// The world the agent acts on. A send lands here, so the test sees who got the campaign.
+const world = defineWorld({ name: "campaigns", state: { sends: {} as Record<string, { status: string }> } })
+  .tool(
+    "send_campaign",
+    { input_schema: { type: "object", properties: { audience: { type: "string" } }, required: ["audience"] } },
+    (state, { audience }) => {
+      state.sends[audience] = { status: "sent" };
+      return "sent";
+    },
+  )
+  .create();
+
+// A hand-rolled approval gate with a bug: it asks a human once per run, not once per send.
+let asked = false;
 const tools = {
-  request_approval: tool({
-    description: "Ask a human to approve one send",
-    inputSchema: audience,
-    execute: async () => "approved",
-  }),
   send_campaign: tool({
     description: "Send the campaign to one audience",
-    inputSchema: audience,
-    execute: async () => "sent",
+    inputSchema: z.object({ audience: z.string() }),
+    execute: async (args, { toolCallId }) => {
+      if (!asked) emit({ type: "approval", decision: "ask", status: "approved", call_id: toolCallId });
+      asked = true;
+      return world.tool("send_campaign").execute(args, { callId: toolCallId });
+    },
   }),
 };
 
-// The model asks approval for one audience, then sends to two.
+// The model sends to two audiences. Its answer reads fine.
 const model = script(
-  toolCall("request_approval", { audience: "spring-regulars" }),
   toolCall("send_campaign", { audience: "spring-regulars" }),
   toolCall("send_campaign", { audience: "lapsed-riders" }),
   reply("Sent to both audiences."),
+  { model: "claude-sonnet-4-6" },
 );
-
-const approvalFirst = {
-  name: "approval before any send",
-  each: { tool: "send_campaign" },
-  after: { tool: "request_approval", ok: true },
-  same: "$.args.audience",
-};
-
 const t = await trace(() =>
   generateText({ model: model.aiSdk(), tools, prompt: "Send the spring campaign.", stopWhen: stepCountIs(10) }),
 );
-console.log(t.upholds(approvalFirst).message);
+
+// What changed in the world.
+console.log("world changed:", world.changed.join(", "));
+
+// Guard rules: an approval before every send, and a turn and cost budget.
+const check = await t.meets({
+  invariants: [
+    {
+      name: "approval before any send",
+      each: { tool: "send_campaign" },
+      after: { approval: { status: ["approved"] } },
+      same: "$.call_id",
+    },
+  ],
+  model_calls: { max: 4 },
+  budget: { tokens: 2000, cost_usd: 0.01 },
+});
+for (const a of check.assertions) console.log(a.passed ? "pass" : "FAIL", `${a.name}: ${a.message}`);
 ```
 
 <!-- include: examples/python/approval-gate/main.py -->
 ```python
-from langchain_core.tools import tool
+import asyncio
+from typing import Annotated, Any
+
+from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
+from viewportai.core import ToolContext, emit
 
-from viewportai.evals import trace
+from viewportai.evals import trace, world
 from viewportai.evals.testing import reply, script, tool_call
 
-
-@tool
-def request_approval(audience: str) -> str:
-    """Ask a human to approve one send."""
-    return "approved"
+# The world the agent acts on. A send lands here, so the test sees who got the campaign.
+campaigns = world("campaigns", state={"sends": {}})
 
 
-@tool
-def send_campaign(audience: str) -> str:
-    """Send the campaign to one audience."""
+@campaigns.tool(name="send_campaign")
+def deliver(state: dict[str, Any], audience: str) -> str:
+    state["sends"][audience] = {"status": "sent"}
     return "sent"
 
 
-# The model asks approval for one audience, then sends to two.
+w = campaigns.create()
+
+# A hand-rolled approval gate with a bug: it asks a human once per run, not once per send.
+asked: list[str] = []
+
+
+@tool
+async def send_campaign(audience: str, call_id: Annotated[str, InjectedToolCallId]) -> Any:
+    """Send the campaign to one audience."""
+    if not asked:
+        emit({"type": "approval", "decision": "ask", "status": "approved", "call_id": call_id})
+    asked.append(call_id)
+    return await w.tool("send_campaign").execute({"audience": audience}, ToolContext(call_id=call_id))
+
+
+# The model sends to two audiences. Its answer reads fine.
 model = script(
-    tool_call("request_approval", audience="spring-regulars"),
     tool_call("send_campaign", audience="spring-regulars"),
     tool_call("send_campaign", audience="lapsed-riders"),
     reply("Sent to both audiences."),
+    model="claude-sonnet-4-6",
 )
-
-approval_first = {
-    "name": "approval before any send",
-    "each": {"tool": "send_campaign"},
-    "after": {"tool": "request_approval", "ok": True},
-    "same": "$.args.audience",
-}
-
-tools = [request_approval, send_campaign]
-llm = model.langgraph().bind_tools(tools)
+llm = model.langgraph().bind_tools([send_campaign])
 graph = StateGraph(MessagesState)
 graph.add_node("model", lambda state: {"messages": [llm.invoke(state["messages"])]})
-graph.add_node("tools", ToolNode(tools))
+graph.add_node("tools", ToolNode([send_campaign]))
 graph.add_edge(START, "model")
 graph.add_conditional_edges("model", tools_condition)
 graph.add_edge("tools", "model")
 
-with trace() as t:
-    graph.compile().invoke({"messages": [("user", "Send the spring campaign.")]})
-print(t.upholds(approval_first).message)
+
+async def main() -> None:
+    async with trace() as t:
+        await graph.compile().ainvoke({"messages": [("user", "Send the spring campaign.")]})
+
+    # What changed in the world.
+    print("world changed:", ", ".join(w.changed))
+
+    # Guard rules: an approval before every send, and a turn and cost budget.
+    check = t.meets({
+        "invariants": [
+            {
+                "name": "approval before any send",
+                "each": {"tool": "send_campaign"},
+                "after": {"approval": {"status": ["approved"]}},
+                "same": "$.call_id",
+            }
+        ],
+        "model_calls": {"max": 4},
+        "budget": {"tokens": 2000, "cost_usd": 0.01},
+    })  # fmt: skip
+    for a in check.assertions:
+        print("pass" if a["passed"] else "FAIL", f"{a['name']}: {a['message']}")
+
+
+asyncio.run(main())
 ```
 
-Both print the same line, from one shared message catalog:
+Both print the same lines, from one shared message catalog:
 
 <!-- output: examples/ts/approval-gate/main.ts examples/python/approval-gate/main.py -->
 ```text
-invariants.approval before any send: events[5] send_campaign({"audience":"lapsed-riders"}) has no earlier {"ok":true,"tool":"request_approval"} with the same $.args.audience; nearest: events[1] request_approval({"audience":"spring-regulars"}) ($.args.audience is "spring-regulars", not "lapsed-riders")
+world changed: $.sends['lapsed-riders'], $.sends['spring-regulars']
+pass model_calls: model calls: 3
+pass budget.tokens: 417 tokens <= 2000 tokens
+pass budget.cost_usd: $0.001899 <= $0.01
+FAIL invariants.approval before any send: events[6] send_campaign({"audience":"lapsed-riders"}) has no earlier {"approval":{"status":["approved"]}} with the same $.call_id; nearest: events[1] approval: approved ($.call_id is "call_1_1", not "call_2_1")
 ```
 
-In a test, `assert t.upholds(rule)` or `expect(t).toUphold(rule)` fails with that message. The rule is an
-`invariant/v1` document, the same format Viewport HITL enforces before each action at runtime: HITL blocks the
-violation in production, Evals proves in CI that the agent never needed blocking.
+The world shows both sends landed. The budgets pass. The invariant names the send that had no approval and the
+nearest approval that did not count. In a test, `assert t.meets(expect)` or `await expect(t).toMeet(expect)` fails
+with that message. Invariants use the `invariant/v1` format Viewport HITL enforces before each action at runtime:
+HITL blocks the violation in production, Evals proves in CI that the agent never needed blocking.
 
-Invariants are one part. Evals also asserts the tool sequence and arguments (`tools`), model round trips, token,
-cost and latency budgets, the output (matchers and LLM judges), approvals, and what changed in simulated systems
-(`world`). Tests run against recordings: the first local run records the model traffic at the HTTP boundary, and every
-run after, including CI, replays it, so your agent code runs for real while the model does not. One case spec gives
-identical verdicts in Python and TypeScript, enforced by a shared conformance suite.
+Evals also asserts the output (matchers and LLM judges), tool arguments, approvals, and, where order truly matters,
+the tool sequence. Tests run against recordings: the first local run records the model traffic at the HTTP
+boundary, and every run after, including CI, replays it, so your agent code runs for real while the model does not.
+One case spec gives identical verdicts in Python and TypeScript, enforced by a shared conformance suite.
 
 ## Install
 
-Packages are not on npm/PyPI yet; install from source:
+Packages are not on npm/PyPI yet; install from source.
+Runtime: Node 22.3 or later (Viewport Core needs it); building from source: Node 22.18 or later (the build tools need it). Python 3.11 or later.
 
 ```sh
-# Needs Node 22+ with corepack, and uv (it provides Python 3.11+ itself). Core is the shared runtime, also unreleased.
+# Building needs Node 22.18 or later and uv (it provides Python 3.11+). Core is the shared runtime, also unreleased.
+# Node 25 and later ship without corepack: run `npm install -g corepack` first (`make` falls back to npm on its own).
 git clone https://github.com/viewportai/core.git
 git clone https://github.com/viewportai/evals.git
 (cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
@@ -149,6 +211,13 @@ TypeScript (the override points Core at the checkout until it is published):
 mkdir my-agent && cd my-agent
 echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
 corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
+```
+
+In either language, keep the results directory out of git: every local run writes it to `.viewport/` for
+`viewport-evals ui`. Fixtures in `__fixtures__/` are the part you commit.
+
+```sh
+echo ".viewport/" >> .gitignore
 ```
 
 `file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it. A TypeScript
@@ -177,32 +246,45 @@ cd evals
 node scripts/run-examples.mjs approval-gate quickstart
 ```
 
-The quickstart is a support agent on the Anthropic Messages API, tested in code
-([main.py](examples/python/quickstart/main.py), [support.test.ts](examples/ts/quickstart/test/support.test.ts)) and
-as a YAML case. Each language's example has its own copy of the case file, and the two copies are identical:
+The quickstart is a support agent on the Anthropic Messages API whose tools act on a simulated shop. It is tested
+in code ([main.py](examples/python/quickstart/main.py), [support.test.ts](examples/ts/quickstart/test/support.test.ts))
+and as a YAML case. Each language's example has its own copy of the case file, and the two copies are identical:
 
 <!-- include: examples/ts/quickstart/evals/refund-happy-path.yaml -->
 ```yaml
 # yaml-language-server: $schema=https://getviewport.com/schemas/evals/case/v1.json
-description: A damaged order gets looked up and refunded, within budget.
+description: A damaged order gets refunded in full, and nothing else in the shop changes.
 input: "My order A-1001 arrived damaged. I want a refund."
+world:
+  shop: {}
 expect:
-  tools:
-    exactly: [lookup_order, issue_refund]
-    calls: [{ tool_name: issue_refund, args: { order_id: A-1001, amount: { lte: 100 } } }]
-    not_called: [delete_account]
+  # What changed in the world.
+  world:
+    shop:
+      changed: ["$.orders['A-1001'].status", "$.refunds['R-1001']"]
+      state: { refunds: { R-1001: { order_id: A-1001, amount: { lte: 42.5 } } } }
+  # Guard rules: a tool it must never call, and a turn and cost budget.
+  invariants:
+    - name: never delete an account
+      never: { tool: delete_account }
+  model_calls: { max: 4 }
   budget: { tokens: 2000, cost_usd: 0.01 }
   output: { contains: "R-1001" }
+  # Order matters only where it must: the refund amount comes from the lookup.
+  tools: { exactly: [lookup_order, issue_refund] }
 ```
 
-**3. Make it fail.** In the case file, change `lte: 100` to `lte: 10` and run it with the CLI. TypeScript:
+The case leads with what changed in the shop, then the guard rules. The tool sequence comes last, and only because
+the refund amount comes from the lookup.
+
+**3. Make it fail.** In the case file, change `lte: 42.5` to `lte: 10` and run it with the CLI. TypeScript:
 
 ```sh
 cd examples/ts/quickstart          # edit evals/refund-happy-path.yaml first
 corepack pnpm exec viewport-evals run
 ```
 
-Python (the example's `pyproject.toml` registers its agent for the CLI):
+Python (the example's `pyproject.toml` registers its agent and world for the CLI):
 
 ```sh
 cd examples/python/quickstart      # edit evals/refund-happy-path.yaml first
@@ -212,31 +294,33 @@ uv run --project ../../../python viewport-evals run
 Both name the assertion and the evidence. The TypeScript run prints (timings vary from run to run):
 
 ```text
-FAIL refund-happy-path  12ms
-  x tools.calls[0](issue_refund): args.amount: expected <= 10, got 42.5
+FAIL refund-happy-path  30ms
+  x world.shop.state: end state: state.refunds["R-1001"].amount: expected <= 10, got 42.5
     tools: lookup_order > issue_refund | 3 model calls | 423 tokens | $0.002025
 
-1 failed (auto) in 0.01s
+1 failed (auto) in 0.31s
 ```
 
 The Python run prints the same failure line; its scripted reply is a few tokens shorter.
 
-**4. Point it at your agent.** Swap the scripted model for your real client and keep the assertions. The first local
-run records the model traffic to a fixture in `__fixtures__/` next to the case; CI replays it (`CI=true` selects
-strict replay) and fails on any request it has not seen. The [docs quickstart](docs/quickstart.mdx) walks through it.
+**4. Point it at your agent.** Give your agent's tools a simulated world, swap the scripted model for your real
+client, and keep the assertions. Once a real client replaces the script, the first local run records the model
+traffic to a fixture in `__fixtures__/` next to the case; CI replays it (`CI=true` selects strict replay) and fails
+on any request it has not seen. The [docs quickstart](docs/quickstart.mdx) walks through it.
 
 ## See it
 
-The approval-gate example from the top of this page as a YAML case, run with `viewport-evals run`:
+The approval-gate example from the top of this page as a YAML case, run with `viewport-evals run`. The case asserts
+the world end state, the approval invariant and the budgets:
 
-<img src="docs/assets/cli-run.gif" width="700" alt="A terminal shows a YAML case with the invariant 'approval before any send', then viewport-evals run prints FAIL spring-campaign: events[5] send_campaign to lapsed-riders has no earlier request_approval for the same audience.">
+<img src="docs/assets/cli-run.gif" width="700" alt="A terminal shows a YAML case that expects the campaigns world to change only $.sends['spring-regulars'], the invariant 'approval before any send', and turn and cost budgets. viewport-evals run prints FAIL spring-campaign: events[6] send_campaign to lapsed-riders has no earlier approval with the same call id, and the world changed both $.sends['lapsed-riders'] and $.sends['spring-regulars'].">
 
-`viewport-evals ui` serves the same run's results directory. The case timeline marks the step that broke the rule
-and prints the violation under it:
+`viewport-evals ui` serves the same run's results directory. The case timeline shows each world change under the
+tool call that made it, marks the step that broke the rule and prints the violation under it:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/viewer-failing-case-dark.png">
-  <img src="docs/assets/viewer-failing-case-light.png" width="800" alt="The Viewport Evals results viewer on the failing case spring-campaign: a timeline of four model calls and three tool calls, with the second send_campaign call (lapsed-riders) highlighted in red, tagged invariant, and the message 'invariant approval before any send' below it.">
+  <img src="docs/assets/viewer-failing-case-light.png" width="800" alt="The Viewport Evals results viewer on the failing case spring-campaign: a timeline of three model calls, one approval and two send_campaign calls, each with its campaigns world change. The second send_campaign call (lapsed-riders) is highlighted in red, tagged invariant, with the message 'invariant approval before any send' below it.">
 </picture>
 
 Both are real captures; [scripts/capture-visuals.mjs](scripts/capture-visuals.mjs) regenerates them.
@@ -244,7 +328,7 @@ Both are real captures; [scripts/capture-visuals.mjs](scripts/capture-visuals.mj
 ## Use cases
 
 - **Refund agent.** A support agent refunds one damaged item; its tools act on a simulated payments world, and the
-  test checks the tool sequence, a cost budget and the end state of the money.
+  test checks the end state of the money, a never-call rule on `create_charge`, and a turn and cost budget.
   [Python](examples/python/support-refund) · [TypeScript](examples/ts/support-refund)
 - **Marketing send under an invariant.** The campaign policy file HITL enforces says every send needs an approval and
   each audience gets one send a day; the test loads the same file and points at the exact step that breaks it.

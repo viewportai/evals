@@ -26,7 +26,16 @@ from .errors import ReplayBlockedError, ReplayMissError, ReplayUnusedError
 from .key import JsonValue, match_key, stable_json
 from .normalize import DEFAULT_HOSTS, DEFAULT_IGNORE, mask_secrets
 from .proxy import UPSTREAM_HEADER, ReplayProxy, start_replay_proxy
-from .redact import blocked_targets, mask_trajectory, masked_paths, masked_warning, redact_payload, warn_masked
+from .redact import (
+    blocked_targets,
+    mask_event,
+    mask_header,
+    mask_trajectory,
+    masked_paths,
+    masked_warning,
+    redact_payload,
+    warn_masked,
+)
 from .session import ReplaySession, is_transient_status
 from .transport import current_session, install, replay_scope, uninstall
 
@@ -54,6 +63,8 @@ __all__ = [
     "current_session",
     "install",
     "is_transient_status",
+    "mask_event",
+    "mask_header",
     "mask_secrets",
     "mask_trajectory",
     "masked_paths",

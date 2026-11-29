@@ -1,5 +1,6 @@
-# Registers the quickstart's agent for the CLI, so `uv run --project ../../../python viewport-evals run` works here.
-# Not a project: the example runs on the package's own environment. In your project this section sits in your own
-# pyproject.toml.
+# Registers the quickstart's agent and world for the CLI, so `uv run --project ../../../python viewport-evals run`
+# works here. Not a project: the example runs on the package's own environment. In your project this section sits in
+# your own pyproject.toml.
 [tool.viewport.evals]
 agent = "main:case_agent"
+worlds = { shop = "main:shop" }

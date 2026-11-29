@@ -1,6 +1,6 @@
 ---
 title: Viewport Evals
-description: Tests for agents that act. Assert which tools your agent called, with which arguments, in how many round trips and at what cost, offline in pytest and vitest.
+description: Tests for agents that act. Assert what your agent changed in the world and the rules it must never break, offline in pytest and vitest.
 ---
 
 **Status: In development.** Version 0.1.0 is built and tested in the repository; nothing is published to npm or
@@ -11,11 +11,14 @@ agent did to it, offline in pytest and vitest, in front of every pull request me
 observability platforms such as Langfuse, Braintrust, LangSmith and Phoenix: production traces come in as tests,
 scores go out.
 
-It checks what an agent **did**, not only what it said: which tools it called, in what order, with which arguments,
-how many model round trips it took, what it cost, whether it asked for approval before acting, what it changed in
-the systems it touched, and whether the final answer holds up. You write the test in code with `trace()` or as a
-YAML case. The first local run records the model traffic; every run after, and every CI run, replays it. Your agent
-code runs for real, the model does not, so tests are offline, keyless and deterministic.
+Test the world, not the path. It checks what an agent **did**, not only what it said, and it leads with what
+lasts: what the agent changed in the systems it touched, and the rules it must never break, such as a tool it must
+never call, an approval before every side effect, and a turn and cost budget. It also checks tool arguments,
+whether the final answer holds up, and, where order truly matters, the tool sequence. An exact sequence can change
+when you edit a prompt or swap a model while the agent still does the right thing, so pin it only when one step
+depends on another. You write the test in code with `trace()` or as a YAML case. The first local run records the
+model traffic; every run after, and every CI run, replays it. Your agent code runs for real, the model does not, so
+tests are offline, keyless and deterministic.
 
 ## Why trajectory tests
 
@@ -36,8 +39,9 @@ judges.
 ## 30-second example
 
 A support agent refunds a cracked kettle from a tea order. Its tools act on a simulated payments world, and the model
-is a script, so the test runs with no keys. It checks what the agent did, what changed in the world, and what it
-said. In your project you pass your real client; the first run records it.
+is a script, so the test runs with no keys. It checks what changed in the world first, then the guard rules and the
+reply, and the tool order last, because the refund amount comes from the lookup. In your project you pass your real
+client; the first run records it.
 
 <include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../examples/python/support-refund/main.py#test</include>
 
@@ -49,8 +53,8 @@ The same expectations work as a YAML case, run by `viewport-evals run`, by pytes
 
 ## What ships in 0.1
 
-- `trace()` and its query helpers, pytest and vitest integration, and YAML cases with a strict schema: tools, model
-  calls, budgets, output, errors, approvals and gated actions, skills, agents, handoffs, any event type, and
+- `trace()` and its query helpers, pytest and vitest integration, and YAML cases with a strict schema: world end
+  states, invariants, tools, model calls, budgets, output, errors, approvals and gated actions, skills, agents, handoffs, any event type, and
   assertion plugins.
 - Record and replay at the HTTP boundary, with five [modes](concepts/modes-and-fixtures), pass thresholds over
   repeated runs, LLM judges with cached verdicts, and CI gates.

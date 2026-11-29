@@ -427,3 +427,105 @@ vectors:
           - { type: model_call, id: s2, model: detailer, provider: scripted, started_at: "2026-01-01T00:00:00.019Z", latency_ms: 7, usage: { input_tokens: 30, output_tokens: 5 } }
     expect: { model_calls: 2, budget: { tokens: 50 } }
     expected: {"id": "v", "passes": 1, "required": 1, "runs": [{"assertions": [{"actual": 2, "expected": 2, "message": "model calls: 2", "name": "model_calls", "passed": true}, {"actual": 50, "expected": 50, "message": "50 tokens <= 50 tokens", "name": "budget.tokens", "passed": true}], "passed": true, "recorded": false, "retries": 0, "stats": {"cost_usd": null, "latency_ms": 14, "model_calls": 2, "tokens": 50, "tools": []}}], "status": "pass", "tags": [], "total": 1}
+  - name: a framework function tool and the core-recorded tool it calls count once
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, model: m, usage: { input_tokens: 10, output_tokens: 5 } }
+          - { type: world_change, world: payments, parent_id: core1, tool_call_id: core1, changes: [ { op: add, path: "$.charges['CH-1']", after: 1 } ] }
+          - { type: tool_call, id: core1, tool_name: create_charge, args: { amount: 500 }, started_at: "2026-01-01T00:00:00.000Z", latency_ms: 0 }
+          - { type: tool_call, id: oai1, parent_id: agent1, tool_name: create_charge, args: { amount: 500 }, started_at: "2026-11-29T02:00:00.010Z", latency_ms: 3, attributes: { viewport.evals.source: framework } }
+          - { type: agent, id: agent1, name: billing, attributes: { viewport.evals.source: framework } }
+    expect: { tools: { exactly: [ create_charge ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual:
+                - create_charge
+              expected:
+                - create_charge
+              message: sequence is create_charge
+              name: tools.exactly
+              passed: true
+              score: 1
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - create_charge
+      status: pass
+      tags: []
+      total: 1
+  - name: a core-recorded call inside a framework call's time counts once, whatever its arguments
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, model: m, usage: { input_tokens: 10, output_tokens: 5 } }
+          - { type: tool_call, id: core1, tool_name: create_charge, args: { amount: 500, currency: usd }, started_at: "2026-01-01T00:00:00.011Z", latency_ms: 2 }
+          - { type: tool_call, id: oai1, tool_name: create_charge, args: { amount: 500 }, started_at: "2026-01-01T00:00:00.010Z", latency_ms: 5, attributes: { viewport.evals.source: framework } }
+    expect: { tools: { calls: [ { tool_name: create_charge, count: 1 } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 1
+              expected: 1
+              message: "matching calls: 1"
+              name: tools.calls[0](create_charge)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 2
+            model_calls: 1
+            tokens: 15
+            tools:
+              - create_charge
+      status: pass
+      tags: []
+      total: 1
+  - name: same-named calls with different provider call ids stay two calls
+    trajectories:
+      - output: ok
+        events:
+          - { type: model_call, model: m, usage: { input_tokens: 10, output_tokens: 5 } }
+          - { type: tool_call, id: core1, call_id: a, tool_name: create_charge, args: { amount: 500 } }
+          - { type: tool_call, id: oai1, call_id: b, tool_name: create_charge, args: { amount: 500 }, attributes: { viewport.evals.source: framework } }
+    expect: { tools: { calls: [ { tool_name: create_charge, count: 2 } ] } }
+    expected:
+      id: v
+      passes: 1
+      required: 1
+      runs:
+        - assertions:
+            - actual: 2
+              expected: 2
+              message: "matching calls: 2"
+              name: tools.calls[0](create_charge)
+              passed: true
+          passed: true
+          recorded: false
+          retries: 0
+          stats:
+            cost_usd: null
+            latency_ms: 0
+            model_calls: 1
+            tokens: 15
+            tools:
+              - create_charge
+              - create_charge
+      status: pass
+      tags: []
+      total: 1

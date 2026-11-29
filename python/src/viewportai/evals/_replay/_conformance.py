@@ -1,6 +1,7 @@
 """Replay vectors (spec/conformance/replay), byte-identical to ``ts/src/replay/conformance.ts``.
 
-One ``op`` per vector: ``redact``, ``store``, ``egress``, ``blocked``, ``mode``. See the TS twin for each output.
+One ``op`` per vector: ``redact``, ``store``, ``egress``, ``blocked``, ``mode``, ``ci``, ``child_env``, ``orphan``. See
+the TS twin for each output.
 """
 
 from __future__ import annotations
@@ -67,6 +68,10 @@ def run_replay_vector(v: Mapping[str, Any]) -> object:  # noqa: PLR0911 - one re
             ci_override=v.get("ci_override", False),
         )
         return {"mode": r2.mode} if r2.warning is None else {"mode": r2.mode, "warning": r2.warning}
+    if op == "ci":
+        from .._run.runner import is_ci  # noqa: PLC0415 - the runner imports the replay package
+
+        return {"ci": is_ci(v.get("vars") or {})}
     if op == "child_env":
         return blackhole_env(v.get("allow_hosts") or [])
     if op == "orphan":

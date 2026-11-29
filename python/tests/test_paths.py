@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from viewportai.evals import _paths
-from viewportai.evals._fixture import MemoryFixtureStore, fixture_path_for
+from viewportai.evals._errors import FixtureError
+from viewportai.evals._fixture import FileFixtureStore, MemoryFixtureStore, fixture_path_for
 from viewportai.evals._paths import is_within, posix_relative, replace_with_retry, same_path, show_path, to_posix
 from viewportai.evals.results._documents import display_path
 
@@ -103,3 +104,34 @@ def test_replace_with_retry_replaces_and_retries_while_the_target_is_busy(
     monkeypatch.setattr(_paths.os, "replace", real)
     with pytest.raises(FileNotFoundError):
         replace_with_retry(tmp_path / "missing", tmp_path / "c.json")
+
+
+def _contain_layout(tmp_path: Path) -> tuple[Path, Path]:
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    (project / "evals").mkdir(parents=True)
+    elsewhere.mkdir()
+    (project / "evals" / "__fixtures__").symlink_to(elsewhere, target_is_directory=True)
+    return project, elsewhere
+
+
+def test_fixture_writes_refuse_a_directory_symlinked_out_of_the_project(tmp_path: Path) -> None:
+    project, elsewhere = _contain_layout(tmp_path)
+    store = FileFixtureStore(str(project))
+    with pytest.raises(FixtureError, match="not writing outside the project"):
+        store.write(str(project / "evals/__fixtures__/a.fixture.json"), {"id": "a", "runs": []})
+    with pytest.raises(FixtureError, match="not writing outside the project"):
+        store.write(str(project / "evals/__fixtures__/deep/er/a.fixture.json"), {"id": "a", "runs": []})
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_fixture_writes_inside_the_project_through_inner_links_and_to_explicit_outside_paths(tmp_path: Path) -> None:
+    project, elsewhere = _contain_layout(tmp_path)
+    store = FileFixtureStore(str(project))
+    (project / "real").mkdir()
+    (project / "inner").symlink_to(project / "real", target_is_directory=True)
+    store.write(str(project / "evals/new/a.fixture.json"), {"id": "a", "runs": []})
+    store.write(str(project / "inner/a.fixture.json"), {"id": "a", "runs": []})
+    store.write(str(elsewhere / "explicit.fixture.json"), {"id": "a", "runs": []})
+    assert (project / "evals/new/a.fixture.json").exists()
+    assert (project / "real/a.fixture.json").exists()
+    assert [p.name for p in elsewhere.iterdir()] == ["explicit.fixture.json"]

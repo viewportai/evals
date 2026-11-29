@@ -18,10 +18,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
+      fail-fast: false # one job's failure must not cancel the rest
       matrix:
         include:
           - { os: ubuntu-latest, node: 22 }
           - { os: ubuntu-latest, node: 24 }
+          - { os: ubuntu-latest, node: latest } # no corepack on Node 25+: exercises the Makefile fallback
           - { os: macos-latest, node: 22 }
           - { os: windows-latest, node: 22 }
     steps:
@@ -45,6 +47,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30 # a hang fails the job instead of holding the runner for hours
     strategy:
+      fail-fast: false # one job's failure must not cancel the rest
       matrix:
         include:
           - { os: ubuntu-latest, python: "3.11" }

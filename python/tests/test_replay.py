@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -10,6 +11,7 @@ from fake_upstream import FakeUpstream
 from viewportai.evals._fake_secrets import expand_fakes
 from viewportai.evals._replay import (
     DEFAULT_IGNORE,
+    UPSTREAM_HEADER,
     ReplayMissError,
     ReplaySession,
     ReplayUnusedError,
@@ -20,6 +22,7 @@ from viewportai.evals._replay import (
     start_replay_proxy,
 )
 from viewportai.evals._replay.normalize import mask_secrets, normalize_request
+from viewportai.evals._replay.proxy import authorize
 from viewportai.evals._replay.sse import format_sse_event, parse_sse
 
 VECTORS = expand_fakes(json.loads((Path(__file__).parent / "replay" / "key-vectors.json").read_text()))
@@ -114,13 +117,70 @@ def test_allow_hosts_pass_through_strict_replay(upstream: FakeUpstream) -> None:
 
 
 def test_proxy_serves_child_processes(upstream: FakeUpstream) -> None:
-    rec = ReplaySession(mode="record", hosts=[upstream.host])
+    rec = ReplaySession(mode="record")
     with start_replay_proxy(rec, upstream=upstream.url, upstream_scheme="http") as proxy:
-        assert proxy.url.startswith("http://127.0.0.1:")
-        assert "ANTHROPIC_BASE_URL" in proxy.env
+        assert re.fullmatch(r"http://127\.0\.0\.1:\d+/[0-9a-f]{64}", proxy.url)
+        assert proxy.env["ANTHROPIC_BASE_URL"] == f"{proxy.url}/__upstream/api.anthropic.com"
         r = httpx.post(f"{proxy.url}/v1/messages", json={"messages": ["via proxy"]})
         assert r.json()["echo"] == ["via proxy"]
     assert rec.recorded_count == 1
+    assert len(rec.exchanges) == 1  # the configured upstream is the child's provider: recorded
+
+
+def _raw(url: str, path: str, headers: dict[str, str] | None = None) -> httpx.Response:
+    """A request to the proxy's port with an exact path and Host header."""
+    base = httpx.URL(url)
+    with httpx.Client() as c:
+        req = c.build_request("POST", f"http://127.0.0.1:{base.port}{path}", json={}, headers=headers or {})
+        return c.send(req)
+
+
+def test_proxy_is_not_an_open_relay(upstream: FakeUpstream) -> None:
+    s = ReplaySession(mode="record")
+    with start_replay_proxy(s, upstream_scheme="http") as proxy:
+        token_path = httpx.URL(proxy.url).path
+        route = f"/__upstream/{upstream.host}/v1/chat"
+        # DNS rebinding: the right token, but the browser sends the attacker's host name.
+        r = _raw(proxy.url, token_path + route, {"host": "evil.example:80"})
+        assert (r.status_code, r.headers["x-viewport-error"]) == (403, "evals.replay_proxy_forbidden")
+        # Another local process without the token, or with a wrong one.
+        assert _raw(proxy.url, route).status_code == 403
+        assert _raw(proxy.url, "/" + "0" * 64 + route).status_code == 403
+        assert _raw(proxy.url, "/v1/chat", {UPSTREAM_HEADER: upstream.url}).status_code == 403
+        # The token, but an upstream that is no provider host (cloud metadata, here a local server).
+        r = _raw(proxy.url, token_path + route)
+        assert (r.status_code, r.headers["x-viewport-error"]) == (403, "evals.replay_proxy_forbidden_upstream")
+        r = _raw(proxy.url, token_path + "/v1/chat", {UPSTREAM_HEADER: "http://169.254.169.254"})
+        assert r.status_code == 403
+    assert upstream.requests == []
+    assert s.exchanges == []
+
+
+def test_proxy_relays_allow_listed_hosts_without_recording(upstream: FakeUpstream) -> None:
+    s = ReplaySession(mode="record", allow_hosts=[upstream.host])
+    with start_replay_proxy(s, upstream_scheme="http") as proxy:
+        r = httpx.post(f"{proxy.url}/__upstream/{upstream.host}/v1/chat", json={"messages": ["x"]})
+        assert r.json()["echo"] == ["x"]
+    assert s.exchanges == []
+    assert s.recorded_count == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "host", "expected"),
+    [
+        ("/{t}/v1/messages", "127.0.0.1:5", "/v1/messages"),
+        ("/{t}", "localhost:5", "/"),
+        ("/{t}?x=1", "LOCALHOST:5", "/?x=1"),
+        ("/{t}x/v1", "127.0.0.1:5", None),
+        ("/v1/{t}", "127.0.0.1:5", None),
+        ("/{t}/v1", "127.0.0.1:6", None),
+        ("/{t}/v1", "127.0.0.2:5", None),
+        ("/{t}/v1", None, None),
+    ],
+)
+def test_proxy_authorize(path: str, host: str | None, expected: str | None) -> None:
+    token = "a" * 64
+    assert authorize(path.format(t=token), host, 5, token) == expected
 
 
 def test_masking_and_sse_format() -> None:

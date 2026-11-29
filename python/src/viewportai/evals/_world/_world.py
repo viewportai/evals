@@ -156,7 +156,10 @@ def _signature_tool(d: _ToolDef, call: Callable[[Callable[[Any], Any]], Any]) ->
     bound.__qualname__ = d.name
     bound.__doc__ = d.description
     bound.__module__ = getattr(fn, "__module__", __name__)
-    return tool(name=d.name, description=d.description, output_schema=d.output_schema, attributes=d.attributes)(bound)
+    made: Tool[Any] = tool(
+        name=d.name, description=d.description, output_schema=d.output_schema, attributes=d.attributes
+    )(bound)
+    return made
 
 
 class World:

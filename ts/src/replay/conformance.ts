@@ -7,13 +7,14 @@
  * - `blocked`: connection attempts through a transport that serves recordings -> how many strict replay counted, and
  *   the verdict message.
  * - `mode`: `resolveMode` -> the mode and the warning.
+ * - `ci`: `isCi(vars)` -> whether the environment is a CI run.
  * - `child_env`: `blackholeEnv(allow_hosts)`.
  * - `orphan`: a session-less connection while strict sessions are open -> the decision and each session's count.
  * The Python twin is `_replay/_conformance.py`.
  */
 import { msg } from "../messages.js";
 import { resolveMode } from "../run/mode.js";
-import type { Mode } from "../run/runner.js";
+import { isCi, type Mode } from "../run/runner.js";
 import { blackholeEnv, maskSecrets } from "./normalize.js";
 import { blockedTargets } from "./redact.js";
 import { decideEgress, ReplaySession, refuse, serve, serveWire, storedResponse } from "./session.js";
@@ -21,7 +22,8 @@ import type { Exchange, ReplayMode } from "./types.js";
 
 export interface ReplayVector {
   name: string;
-  op: "redact" | "store" | "egress" | "blocked" | "mode" | "child_env" | "orphan";
+  op: "redact" | "store" | "egress" | "blocked" | "mode" | "ci" | "child_env" | "orphan";
+  vars?: Record<string, string>;
   sessions?: Array<{ allow_hosts?: string[] }>;
   input?: string;
   response?: { status: number; headers?: Record<string, string>; body_text?: string; body_base64?: string };
@@ -93,6 +95,8 @@ export function runReplayVector(v: ReplayVector): unknown {
       });
       return r.warning === undefined ? { mode: r.mode } : { mode: r.mode, warning: r.warning };
     }
+    case "ci":
+      return { ci: isCi(v.vars ?? {}) };
     case "child_env":
       return blackholeEnv(v.allow_hosts ?? []);
     case "orphan": {

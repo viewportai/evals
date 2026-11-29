@@ -50,6 +50,8 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
   in `CaseInput.event`. A step is input, never evidence: it is not recorded as an `approval` event.
 - An invariant whose `each` matches no event in a run still passes, but its assertion carries a `note`
   (`invariants.note.unmatched`) that the pretty reporter prints, so a vacuous guard no longer passes silently.
+- `collect` in `[tool.viewport.evals]`: `false` stops the pytest plugin from collecting YAML cases (for hosts whose
+  cases need setup pytest does not do), and a list of globs narrows what it collects.
 - `viewport-evals ui` without a viewer bundle (a source checkout, or a package vendored from git) prints how to build
   one (`make build-dist`, or the viewer build plus `scripts/copy-viewer.mjs`) or pass `--bundle <dir>`.
 
@@ -58,12 +60,54 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - The YAML case runner installs framework adapters from `instrument` (config or `VIEWPORT_EVALS_INSTRUMENT`), like
   `trace()` does. A case agent on LangGraph, the OpenAI Agents SDK or the AI SDK is captured without wrapping itself
   in `trace()`; `instrument: false` turns capture off.
+- A framework function tool that calls a world tool (or any core-recorded tool) of the same name counts once in
+  `tools`, invariants and budgets. Tool calls from different capture layers now dedupe by call id, nesting, time or
+  equal arguments; the kept call carries the agent parent and its `world_change`.
+- The viewer's attempt summary shows the cost the CLI reports (the verdict's priced `cost_usd`, to the micro-dollar)
+  instead of `-` when the trajectory's events carry no cost.
+
+### Security
+
+- Results files, reporters and exporters are masked in every mode. Replay, live and auto runs used to write
+  trajectories, outputs and messages to the results directory (`report.json`, `verdict.json`, attempt, world and
+  invariants files), to every reporter and to every exporter unmasked; only record mode masked. Each run's
+  trajectory, its streamed header and events, and error messages now get the fixtures' masks and
+  `replay.redact_trajectory`, and assertions read the masked values in every mode.
+- `import` redacts every key with a credential segment (`secret`, `password`, `passwd`, `pwd`, `token`,
+  `credential(s)`, `cookie`, `authorization`, `auth`) or compound (`api_key`, `private_key`, `client_secret`,
+  `access_key`, `secret_key`), split on `-`, `_`, spaces and camelCase. `client_secret`, `token`, `db_password` and
+  `private_key` used to pass through; `author` and `session_id` stay readable. Both languages, with vectors.
+- The markdown reporter (PR comments, `$GITHUB_STEP_SUMMARY`) escapes model output, tool results and error messages:
+  `<`, `>` and `&` become entities and link brackets are escaped, so a reply cannot inject HTML, close the
+  `<details>` block or add a link.
+- `serveScript` and `ScriptServer` refuse a request whose Host is not their loopback address and port (DNS
+  rebinding).
+- `@viewportai/evals` declares `engines.node` `>=22.3`, the runtime Viewport Core needs.
 
 ### Not in this release
 
 - Temporal time-skipping bridge.
 - Pydantic AI and Mastra adapters.
 - A library of ready-made LLM judges (the judge interface and `llm_judge` / `llmJudge` are included).
+
+### Known limits
+
+Security-relevant limits (replay egress, CI detection, masking, masked tool arguments, file writes) are listed in
+[SECURITY.md](SECURITY.md#known-limits). Others:
+
+- Replaying HTTP exchanges recorded in one language from the other is best effort, because provider SDKs send
+  different defaults. Trajectories, and therefore `rescore`, are fully portable.
+- Temporal is not bridged: there is no time-skipping integration for Temporal workflows.
+- The simulated clock patches timers only when asked (`patch="timers"`); the default patches wall-clock reads only.
+  In Python, concurrent `patch="timers"` scopes share one event loop timeline, and uvloop is not supported.
+- The sync `DBOS.start_workflow` runs on DBOS's thread pool, which does not inherit the trace's context: its sleeps
+  run in real time and its events are not captured. Use `DBOS.start_workflow_async`.
+- The test servers `serveScript` (TypeScript) and `ScriptServer` (Python) check for a loopback Host naming their port,
+  as the replay proxy does, but take no path token, so a recording made through one replays in a later process.
+  Another process on the same machine can call one while it runs; it serves only scripted replies.
+- Python records model calls through `httpx` only; a `boto3` or `requests` model call is blocked in replay rather than
+  recorded.
+- `migrate` is TypeScript only, because the pre-v1 format was.
 
 ## Planned for v0.2
 
@@ -73,3 +117,4 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
   for example a `pytest_viewport_case_setup` hook or a fixture name in config.
 - Synchronous world tool execution (`instance.call(name, args)`) for hosts whose tool layer is synchronous, such as
   DBOS steps.
+- Append cases to an open results run (a shared results-run handle across `run_cases` calls).

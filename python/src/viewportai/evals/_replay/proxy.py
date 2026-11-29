@@ -3,7 +3,13 @@
 The Claude Agent SDK spawns a CLI; point it at the proxy with ``proxy.env`` and every request it makes is served by
 the session. The server runs on a background thread, so it works under any event loop or none.
 
-Upstream routing, first match wins:
+It is not an open relay. Every request must name the proxy by a loopback Host (``127.0.0.1:<port>`` or
+``localhost:<port>``, so a DNS-rebinding page is refused) and start with the proxy's random path token (part of
+``url`` and ``env``, so another local process cannot use it). An upstream must be a provider host the session records
+(the default list, ``hosts``, ``upstream``) or an allow-listed host (``allow_hosts``, forwarded live and never
+stored); anything else is refused with 403.
+
+Upstream routing, after the token, first match wins:
 
 1. ``x-viewport-upstream: <base URL>`` request header.
 2. A ``/__upstream/<host[:port]>/...`` path prefix (scheme from ``upstream_scheme``, default https).
@@ -13,8 +19,10 @@ Upstream routing, first match wins:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import re
+import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Literal
@@ -23,6 +31,8 @@ import httpx
 
 from ._types import WireRequest, WireResponse
 from .errors import ReplayMissError
+from .normalize import url_port
+from .session import serve_wire
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -63,6 +73,23 @@ def resolve_upstream(
     return _join_base(upstream, raw_path)
 
 
+_TOKEN_SEGMENT = re.compile(r"^/([^/?]*)(.*)$", re.DOTALL)
+
+
+def authorize(raw_path: str, host: str | None, port: int, token: str) -> str | None:
+    """The request path with the proxy's token removed, or ``None`` when the request is not authorized.
+
+    Authorized means a loopback Host naming the proxy's port and the token as the first path segment.
+    """
+    if (host or "").lower() not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+        return None
+    m = _TOKEN_SEGMENT.match(raw_path)
+    if m is None or not hmac.compare_digest(m.group(1).encode(), token.encode()):
+        return None
+    rest = m.group(2)
+    return "/" + rest if rest == "" or rest.startswith("?") else rest
+
+
 def _join_base(base: str, raw_path: str) -> httpx.URL:
     b = httpx.URL(base)
     prefix = b.raw_path.decode("ascii").split("?", 1)[0].rstrip("/")
@@ -84,16 +111,19 @@ class ReplayProxy:
         self.session = session
         self._upstream = upstream
         self._scheme: Literal["https", "http"] = upstream_scheme
+        self._token = secrets.token_hex(32)
+        # The configured upstream is the child's provider (its own base URL): recorded like a wrap()ed client's.
+        session.add_host(upstream)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._client: httpx.Client | None = None
 
     @property
     def url(self) -> str:
-        """``http://127.0.0.1:<port>``"""
+        """``http://127.0.0.1:<port>/<token>``: the base URL to hand a child. Requests without the token are refused."""
         if self._server is None:
             raise RuntimeError("ReplayProxy is not started")
-        return f"http://127.0.0.1:{self._server.server_address[1]}"
+        return f"http://127.0.0.1:{self._server.server_address[1]}/{self._token}"
 
     @property
     def env(self) -> dict[str, str]:
@@ -166,10 +196,33 @@ class ReplayProxy:
     # -- request handling (server threads) ---------------------------------------------------------------------
 
     def _serve(self, h: BaseHTTPRequestHandler, client: httpx.Client) -> None:
+        server = self._server
+        own_port = server.server_address[1] if server is not None else -1
+        path = authorize(h.path, h.headers.get("host"), own_port, self._token)
+        if path is None:
+            _read_body(h)
+            _refuse(h, 403, "evals.replay_proxy_forbidden", "replay proxy: missing token or non-loopback Host")
+            return
+        try:
+            url = resolve_upstream(
+                path, h.headers.get(UPSTREAM_HEADER), upstream=self._upstream, upstream_scheme=self._scheme
+            )
+        except Exception:
+            _read_body(h)
+            _refuse(h, 400, "evals.replay_proxy_bad_upstream", "replay proxy: the upstream is not a valid URL")
+            return
+        egress = self.session.proxy_egress(url.host, url_port(url))
+        if egress == "block":
+            _read_body(h)
+            _refuse(
+                h,
+                403,
+                "evals.replay_proxy_forbidden_upstream",
+                f"replay proxy: {url.netloc.decode('ascii')} is neither a provider host nor allow-listed;"
+                " add it to hosts or allow_hosts",
+            )
+            return
         body = _read_body(h)
-        url = resolve_upstream(
-            h.path, h.headers.get(UPSTREAM_HEADER), upstream=self._upstream, upstream_scheme=self._scheme
-        )
         forward = [(k, v) for k, v in h.headers.items() if k.lower() not in _HOP_BY_HOP]
 
         def upstream(w: WireRequest) -> WireResponse:
@@ -180,7 +233,9 @@ class ReplayProxy:
             return WireResponse(r.status_code, {k.lower(): v for k, v in r.headers.items()}, r.content)
 
         try:
-            served = self.session.handle(WireRequest(h.command, url, body), upstream)
+            request = WireRequest(h.command, url, body)
+            # An allow-listed host is relayed live and never stored: only provider traffic belongs in a fixture.
+            served = self.session.handle(request, upstream) if egress == "serve" else serve_wire(upstream(request))
         except Exception as error:
             miss = isinstance(error, ReplayMissError)
             payload = json.dumps(
@@ -208,6 +263,17 @@ class ReplayProxy:
                 h.wfile.flush()
         h.wfile.write(b"0\r\n\r\n")
         h.wfile.flush()
+
+
+def _refuse(h: BaseHTTPRequestHandler, status: int, code: str, message: str) -> None:
+    payload = json.dumps({"type": "error", "error": {"type": "forbidden", "message": message}}).encode("utf-8")
+    h.send_response(status)
+    h.send_header("content-type", "application/json")
+    h.send_header("x-should-retry", "false")
+    h.send_header("x-viewport-error", code)
+    h.send_header("content-length", str(len(payload)))
+    h.end_headers()
+    h.wfile.write(payload)
 
 
 def _read_body(h: BaseHTTPRequestHandler) -> bytes | None:

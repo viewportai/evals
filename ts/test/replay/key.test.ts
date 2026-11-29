@@ -103,6 +103,14 @@ describe("redaction helpers", () => {
     expect(maskSecrets("sk-short")).toBe("sk-short");
   });
 
+  it("masks Groq, xAI, Hugging Face and Google OAuth tokens", () => {
+    const tail = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEF";
+    for (const head of ["gsk_", "xai-", "hf_", "ya29."]) {
+      expect(maskSecrets(`key ${head}${tail} end`)).toBe("key [REDACTED] end");
+      expect(maskSecrets(`${head}short`)).toBe(`${head}short`);
+    }
+  });
+
   it("redacts credential query parameters and keeps the rest verbatim", () => {
     expect(redactPath("/v1/x", "?api-version=2024-10-01&API_KEY=abc&b=%20")).toBe(
       "/v1/x?api-version=2024-10-01&API_KEY=[REDACTED]&b=%20",

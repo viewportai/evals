@@ -528,13 +528,35 @@ const caseId: Check = (v, at, out) => {
   }
 };
 
+/**
+ * A case's `fixture`: relative to the case file and inside its directory, so a case can never read or write a file
+ * elsewhere. Lexical, so both languages and the schema pattern agree on every OS: no leading `/` or `\`, no drive
+ * letter, no `..` segment.
+ */
+const fixturePath: Check = (v, at, out) => {
+  if (!expectType(v, at, out, "string")) return;
+  const p = v as string;
+  if (p.length === 0) return issue(out, at, "min_length", "must not be empty");
+  if (/^[/\\]|^[A-Za-z]:/.test(p)) {
+    return issue(out, at, "fixture_path", `must be relative to the case file; got absolute path ${JSON.stringify(p)}`);
+  }
+  if (p.split(/[/\\]/).includes("..")) {
+    issue(
+      out,
+      at,
+      "fixture_path",
+      `must stay inside the case file's directory (no .. segment); got ${JSON.stringify(p)}`,
+    );
+  }
+};
+
 const caseProps = (): Record<string, Check> => ({
   $schema: str(),
   id: caseId,
   description: str(),
   ...optionProps(),
   input,
-  fixture: str(1),
+  fixture: fixturePath,
   world: worldDecls,
   expect: expectCheck,
 });

@@ -45,6 +45,12 @@ When two sources see the same model call, the trace keeps one event (matched by 
 higher-level source and fills missing usage fields from the other, so counts are never doubled. Scripted fakes emit
 their own `model_call` events with synthetic response ids, so they dedupe the same way.
 
+Tool calls dedupe the same way. A framework function tool whose body calls a Viewport Core tool of the same name,
+such as a world tool, is one `tool_call`: matched by `call_id`, nesting, time or equal arguments, never across two
+different call ids. The core event is kept with the framework's agent parent, so its `world_change` stays under it
+and `tools`, invariants and budgets count the call once. A wrapper with a different name is a different tool, and
+both calls stay.
+
 Pick adapters with `instrument` in config (`true`, `false` or a list of slugs, also `VIEWPORT_EVALS_INSTRUMENT`), which
 the YAML case runner follows, or `trace(instrument=...)` for one scope.
 

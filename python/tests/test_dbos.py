@@ -129,6 +129,12 @@ expect:
 """
 
 
+def _why(v: Any) -> str:
+    """The verdict's failing assertions and error, so a CI log shows the reason and not just the status."""
+    failed = [a for r in v.get("runs", []) for a in r.get("assertions", []) if not a.get("passed")]
+    return f"status={v['status']} error={v.get('error')} failed={failed}"
+
+
 async def test_inquiry_to_paid_booking_to_reminder_is_one_yaml_case(dbos: Any) -> None:
     """Multi-episode acceptance: the episodes of a booking (inquiry, staff approval, payment webhook, a durable 24-hour
     reminder) as one case file, on a per-run simulated clock, in milliseconds of wall time."""
@@ -164,7 +170,7 @@ async def test_inquiry_to_paid_booking_to_reminder_is_one_yaml_case(dbos: Any) -
     t0 = time.perf_counter()
     v = await arun_case(lc, RunOptions(config=resolve_config(agent=agent), mode="live"))
     assert time.perf_counter() - t0 < 2.0
-    assert v["status"] == "pass", v
+    assert v["status"] == "pass", _why(v)
     events = v["runs"][0]["trajectory"]["events"]
     reminder = next(e for e in events if e.get("tool_name") == "send_reminder")
     assert reminder["episode_id"] == "ep_3"

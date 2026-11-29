@@ -55,6 +55,7 @@ from .._errors import ViewportEvalsError
 from .._expect.baseline import assert_baseline
 from .._expect.evaluate import MODEL_ATTRIBUTE, EvalContext, aevaluate, reads_trajectory
 from .._fixture import (
+    FileFixtureStore,
     Fixture,
     FixtureStore,
     file_fixture_store,
@@ -69,7 +70,17 @@ from .._invariants.load import union_invariants
 from .._matrix import classify_flake, flake_counts, model_summary
 from .._messages import msg
 from .._pricing import trajectory_cost
-from .._replay import ReplaySession, blocked_targets, mask_trajectory, masked_paths, replay_scope, warn_masked
+from .._replay import (
+    ReplaySession,
+    blocked_targets,
+    mask_event,
+    mask_header,
+    mask_secrets,
+    mask_trajectory,
+    masked_paths,
+    replay_scope,
+    warn_masked,
+)
 from .._replay.tools import RecordedTools, ToolMiss
 from .._replay.transport import outside_replay
 from .._trajectory import latency_ms, model_calls, token_totals, tool_names
@@ -97,9 +108,43 @@ Report = dict[str, Any]
 T = TypeVar("T")
 
 
+CI_VARS: tuple[str, ...] = (
+    "JENKINS_URL",
+    "BUILD_ID",
+    "TF_BUILD",
+    "CODEBUILD_BUILD_ID",
+    "TEAMCITY_VERSION",
+    "BUILDKITE",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "CIRCLECI",
+    "TRAVIS",
+    "BITBUCKET_BUILD_NUMBER",
+    "DRONE",
+    "APPVEYOR",
+    "SEMAPHORE",
+    "BITRISE_IO",
+    "CF_BUILD_ID",
+    "HARNESS_BUILD_ID",
+    "CONTINUOUS_INTEGRATION",
+)
+"""Variables CI systems set that do not set ``CI``: Jenkins, Azure Pipelines, AWS CodeBuild, TeamCity, Buildkite and
+others that do but are worth naming. The TS twin lists the same names."""
+
+
+def _truthy(v: str | None) -> bool:
+    return v is not None and v.strip().lower() not in ("", "false", "0")
+
+
 def is_ci(env: Mapping[str, str] | None = None) -> bool:
-    ci = (os.environ if env is None else env).get("CI")
-    return ci is not None and ci not in ("", "false", "0")
+    """Whether this is a CI run. ``CI`` decides when it is set to something (in any case, surrounding spaces ignored):
+    ``false`` or ``0`` means not CI, even on a CI system, and anything else means CI. Otherwise any of ``CI_VARS`` set
+    to something other than ``false`` or ``0`` means CI. Pinned by spec/conformance/replay/ci.yaml."""
+    e = os.environ if env is None else env
+    ci = e.get("CI")
+    if ci is not None and ci.strip() != "":
+        return _truthy(ci)
+    return any(_truthy(e.get(name)) for name in CI_VARS)
 
 
 def default_mode(env: Mapping[str, str] | None = None) -> Mode:
@@ -145,6 +190,9 @@ def _turns_of(c: Mapping[str, Any]) -> tuple[list[dict[str, str]], list[str], di
     turns = list(inp["turns"]) if inp.get("turns") else [inp["prompt"]] if inp.get("prompt") is not None else []
     return history, turns, dict(inp.get("context") or {})
 
+
+QUIET_THREADS_CAP_S = 2.0
+"""How long (real seconds) settling between episodes waits for executor threads before it stops counting them."""
 
 AGENT_RETURNED_FUNCTION = (
     "the agent returned a function, not its output: `agent` must name the function that runs a case (prom"
@@ -378,13 +426,18 @@ async def run_agent_once(
         loop = asyncio.get_running_loop()
 
         async def quiet() -> None:
-            """Wait until nothing runs: no ready task, nothing holding the clock, no new event for a few ms of real
-            time (work on other threads, such as a durable workflow's steps, gets that long to show up)."""
+            """Wait until nothing runs: no ready task, nothing holding the clock, no executor thread this loop
+            started still working (a durable workflow's database calls and sync steps), and no new event over three
+            checks. Thread work is waited for by counting the threads, not for a fixed slice of real time, so a slow
+            machine cannot let it slip into the next episode; a thread still running after ``QUIET_THREADS_CAP_S``
+            of real time (a poller that never ends) stops counting."""
             stable, seen = 0, -1
+            cap = time.perf_counter() + QUIET_THREADS_CAP_S
             while stable < 3:
                 await (sim.settle() if sim is not None else asyncio.sleep(0))
                 n = len(recorder.events) + len(finished)
-                stable = stable + 1 if n == seen and not (sim is not None and sim.busy) else 0
+                threads = sim is not None and sim.threads_busy > 0 and time.perf_counter() < cap
+                stable = stable + 1 if n == seen and not (sim is not None and sim.busy) and not threads else 0
                 seen = n
                 await loop.run_in_executor(None, _REAL_SLEEP, 0.002)
 
@@ -660,6 +713,28 @@ def model_fixture_path(path: str, model: str | None) -> str:
     )
 
 
+def _masked_stream(
+    observer: RunObserver,
+    lc: LoadedCase,
+    attempt: int,
+    hook: Callable[[dict[str, Any]], dict[str, Any]] | None,
+) -> tuple[Callable[[TrajectoryHeader], None], Callable[[dict[str, Any]], None]]:
+    """The live hooks of one attempt, with the header and every event masked as the stored trajectory is."""
+    header: dict[str, Any] = {}
+
+    def on_start(h: TrajectoryHeader) -> None:
+        header.clear()
+        header.update(mask_header(h, hook))
+        observer.attempt_start(lc, attempt, dict(header))
+
+    def on_event(e: dict[str, Any]) -> None:
+        masked = mask_event(e, header, hook)
+        if masked is not None:
+            observer.event(lc, attempt, masked)
+
+    return on_start, on_event
+
+
 def _err(code: str, message: str) -> dict[str, str]:
     return {"code": code, "message": message}
 
@@ -671,7 +746,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
     config = opts.config
     ci = is_ci() if opts.ci is None else opts.ci
     mode: Mode = opts.mode or config.mode or default_mode()
-    store = opts.store or file_fixture_store
+    store = opts.store or FileFixtureStore(config.root_dir)
     path = model_fixture_path(fixture_path_for(c, lc.file, config.fixtures_dir), opts.model)
     total: int = c.get("runs", 1)
     required = required_passes(c, total)
@@ -685,6 +760,9 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
         base["model"] = opts.model
 
     def done(**v: Any) -> Verdict:
+        # An error message can quote what the agent or a tool saw: it is masked like trajectories, in every mode.
+        if isinstance(v.get("error"), dict):
+            v["error"] = {**v["error"], "message": mask_secrets(v["error"]["message"])}
         return {**base, **v, "duration_ms": round((time.perf_counter() - started) * 1000)}
 
     skip = c.get("skip")
@@ -743,6 +821,13 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             worlds={name: d.initial() for name, d in worlds.items()} if worlds else None,
             model=opts.model,
         )
+        # What leaves the process (results files, reporters, exporters, fixtures) is masked in every mode, with the
+        # fixtures' masks and ``redact_trajectory`` hook, and assertions read it, so every mode judges what it stores.
+        hook = config.replay.redact_trajectory
+
+        def as_stored(t: dict[str, Any]) -> dict[str, Any]:
+            return mask_trajectory(t, hook)
+
         runs: list[dict[str, Any]] = []
         recorded_runs: list[dict[str, Any]] = []
         passes = 0
@@ -783,7 +868,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
         if effective == "rescore":
             assert fixture is not None
             for r in fixture["runs"][: max(total, 1)]:
-                res = await evaluate_run(r["trajectory"], 0, False, imported_of(r))
+                res = await evaluate_run(as_stored(r["trajectory"]), 0, False, imported_of(r))
                 if "error" in res:
                     return done(status="error", error=res["error"], runs=runs)
                 runs.append(res)
@@ -800,7 +885,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
             for i in range(plan):
                 recorded_run = fixture["runs"][i] if effective == "replay" and fixture is not None else None
                 if recorded_run is not None and "exchanges" not in recorded_run:
-                    res = await evaluate_run(recorded_run["trajectory"], 0, False, imported_of(recorded_run))
+                    res = await evaluate_run(as_stored(recorded_run["trajectory"]), 0, False, imported_of(recorded_run))
                     if "error" in res:
                         return done(status="error", error=res["error"], runs=runs)
                     runs.append(res)
@@ -812,8 +897,7 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                 on_start: Callable[[TrajectoryHeader], None] | None = None
                 on_event: Callable[[dict[str, Any]], None] | None = None
                 if opts.observer is not None:
-                    on_start = functools.partial(opts.observer.attempt_start, lc, attempt)
-                    on_event = functools.partial(opts.observer.event, lc, attempt)
+                    on_start, on_event = _masked_stream(opts.observer, lc, attempt, hook)
                 while True:
                     session = ReplaySession(
                         mode="replay"
@@ -876,8 +960,8 @@ async def arun_case(lc: LoadedCase, opts: RunOptions) -> Verdict:
                         retries += 1
                         continue
                     break
-                # A record run is judged on what the fixture stores, so it passes or fails exactly as its replay will.
-                stored = mask_trajectory(t, config.replay.redact_trajectory) if effective == "record" else t
+                # A run is judged on what it stores, so a record run passes or fails exactly as its replay will.
+                stored = as_stored(t)
                 if effective == "record":
                     imported = {"source": "imported", "baseline": baseline} if baseline is not None else {}
                     recorded_runs.append({**imported, "exchanges": list(session.exchanges), "trajectory": stored})

@@ -3,8 +3,8 @@
  * (sorted keys, ECMAScript numbers, 2-space indent), atomically, so diffs are minimal and parallel workers never
  * see a half-written file.
  */
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { stableJson, type Trajectory } from "@viewportai/core";
 import type { Case } from "./case/types.js";
 import { FixtureError } from "./errors.js";
@@ -104,6 +104,75 @@ export function parseFixture(text: string, path: string): Fixture {
 /** The text a fixture is written as: stable JSON, 2-space indent, trailing newline. */
 export const formatFixture = (f: Fixture): string => `${stableJson(f, { indent: 2 })}\n`;
 
+const outside = (root: string, p: string): boolean => {
+  const rel = relative(root, p);
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+};
+
+/** The real path of `dir`: its nearest existing ancestor resolved, plus the parts that do not exist yet. */
+async function realDir(dir: string): Promise<string> {
+  const rest: string[] = [];
+  let at = dir;
+  for (;;) {
+    try {
+      return join(await realpath(at), ...rest);
+    } catch (err) {
+      const parent = dirname(at);
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT" || parent === at) throw err;
+      rest.unshift(basename(at));
+      at = parent;
+    }
+  }
+}
+
+/**
+ * Refuse a path inside the project (a fixture, an imported case) whose directory really lives outside it, through a symlinked directory
+ * (a cloned repo can commit `__fixtures__ -> ~/.ssh`). A path outside the project is an explicit choice and is
+ * written as given; the file itself is replaced by rename, which never writes through a symlink.
+ */
+export async function assertContained(path: string, root: string): Promise<void> {
+  const base = resolve(root);
+  const target = resolve(path);
+  if (outside(base, target)) return;
+  const realBase = await realDir(base);
+  const real = await realDir(dirname(target));
+  if (outside(realBase, real)) {
+    throw new FixtureError(
+      "evals.fixture_invalid",
+      `${path}: not writing outside the project: its directory resolves to ${real}, outside ${realBase} (a symlinked directory?)`,
+    );
+  }
+}
+
+/**
+ * Fixtures as files, written atomically (temp file plus rename), kept inside `root` (default: the working directory
+ * at write time) as `assertContained` describes. The runner uses the config's `rootDir`.
+ */
+export function fileFixtureStoreAt(root?: string): FixtureStore {
+  return {
+    read: (path) => fileFixtureStore.read(path),
+    async write(path, fixture) {
+      const base = root ?? process.cwd();
+      // Before mkdir, which would create directories through the link, and after, in case one appeared.
+      await assertContained(path, base);
+      await mkdir(dirname(path), { recursive: true });
+      await assertContained(path, base);
+      await writeFixtureFile(path, fixture);
+    },
+  };
+}
+
+async function writeFixtureFile(path: string, fixture: Fixture): Promise<void> {
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, formatFixture(fixture));
+  try {
+    await renameWithRetry(tmp, path);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
 export const fileFixtureStore: FixtureStore = {
   async read(path) {
     let text: string;
@@ -115,17 +184,7 @@ export const fileFixtureStore: FixtureStore = {
     }
     return parseFixture(text, path);
   },
-  async write(path, fixture) {
-    await mkdir(dirname(path), { recursive: true });
-    const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tmp, formatFixture(fixture));
-    try {
-      await renameWithRetry(tmp, path);
-    } catch (err) {
-      await unlink(tmp).catch(() => {});
-      throw err;
-    }
-  },
+  write: (path, fixture) => fileFixtureStoreAt().write(path, fixture),
 };
 
 /** A Map keyed by POSIX path: `files.get(join(dir, "a.fixture.json"))` finds the entry on Windows too. */

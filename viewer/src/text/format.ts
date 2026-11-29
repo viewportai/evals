@@ -23,6 +23,13 @@ export function formatCost(usd: number | undefined | null): string {
   return `${sign}$${int.format(a)}`;
 }
 
+/** A run's cost exactly as the CLI prints it: dollars rounded to the micro-dollar, shortest form ($0.001899). */
+export function formatUsd(usd: number | undefined | null): string {
+  if (usd === undefined || usd === null || !Number.isFinite(usd)) return "-";
+  const micro = Math.floor(Math.abs(usd) * 1e6 + 0.5) / 1e6;
+  return `${usd < 0 && micro > 0 ? "-" : ""}$${String(micro)}`;
+}
+
 const S = 1000;
 const M = 60 * S;
 const H = 60 * M;

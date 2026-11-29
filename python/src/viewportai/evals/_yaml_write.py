@@ -56,6 +56,32 @@ def yaml_string(s: str, flow: bool = False) -> str:
         return s
     if '"' in s and "'" not in s and not any(_must_escape(ord(ch)) for ch in s):
         return f"'{s}'"
+    return _quoted(s)
+
+
+def double_quoted(s: str) -> str:
+    """A string as a double-quoted YAML scalar, always (safe in block and flow context alike)."""
+    for ch in s:
+        if 0xD800 <= ord(ch) <= 0xDFFF:
+            raise ValueError(f"cannot write a lone surrogate (U+{ord(ch):04X}) as YAML")
+    return _quoted(s)
+
+
+def comment_text(s: str) -> str:
+    """Untrusted text for a ``# ...`` comment: every character core treats as a line break or refuses raw (control
+    characters, NEL, U+2028, U+2029, BOM) is written as a ``\\xHH`` or ``\\uHHHH`` escape, so the comment stays one
+    line and cannot add keys to the document. TypeScript's ``commentText`` gives the same text."""
+    out: list[str] = []
+    for ch in s:
+        cp = ord(ch)
+        if _must_escape(cp) or 0xD800 <= cp <= 0xDFFF:
+            out.append(f"\\x{cp:02X}" if cp <= 0xFF else f"\\u{cp:04X}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _quoted(s: str) -> str:
     out = ['"']
     for ch in s:
         named = _NAMED.get(ch)

@@ -1,0 +1,7 @@
+cases:
+  - { id: absolute, input: hi, fixture: /etc/viewport.fixture.json }
+  - { id: drive, input: hi, fixture: "C:\\fixtures\\a.fixture.json" }
+  - { id: climbs, input: hi, fixture: ../../outside.fixture.json }
+  - { id: climbs-midway, input: hi, fixture: "__fixtures__/../../b.fixture.json" }
+  - { id: empty, input: hi, fixture: "" }
+  - { id: inside, input: hi, fixture: __fixtures__/shared..v2.fixture.json }

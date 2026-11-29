@@ -75,7 +75,7 @@ Harness, per vector:
 vectors:
   - name: ...
     mode: live | record | rescore | replay | auto
-    env: { CI: "true" }                     # optional; ci is true when CI is set and not "", "false"
+    env: { CI: "true" }                     # optional; ci is true when CI is set and not "", "0" or "false" (any case)
     case: { ... }                           # full case document
     fixture:                                # optional existing fixture at conformance/__fixtures__/v.fixture.json
       hash_from_case: true                  #   set case_hash to caseHash(case)
@@ -247,6 +247,7 @@ Harnesses: `ts/src/replay/conformance.ts` and `viewportai.evals._replay._conform
 | `egress` | `mode` (default `replay`), `hosts?`, `allow_hosts?`, `host`, `port` | `serve`, `allow` or `block` |
 | `blocked` | `mode`, `hosts?`, `allow_hosts?`, `attempts: [{ host, port, transport }]` | `{ blocked, message }`: each attempt whose egress is `block` is counted; `message` is `verdict.replay_blocked` or null |
 | `mode` | `ci`, `flag?`, `env?`, `config?`, `ci_override?` | `{ mode, warning? }` from `resolveMode` / `resolve_mode` |
+| `ci` | `vars` (environment variables) | `{ ci }` from `isCi` / `is_ci`: `CI` decides when set (`false` or `0` means not CI), else a CI system's own variable means CI |
 | `child_env` | `allow_hosts` | `blackholeEnv` / `blackhole_env`: the proxy environment a child process gets under strict replay |
 | `orphan` | `sessions: [{ allow_hosts? }]` (each a strict session), `host`, `port` | `{ egress, blocked }`: what a session-less connection may do, and each session's blocked count after it |
 

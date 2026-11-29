@@ -5,7 +5,7 @@ responses as ts/src/testing/targets/http.ts."""
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
@@ -297,10 +297,21 @@ def script_handler(script: Script, mod: Any = httpx) -> Any:
     return handle
 
 
+_FORBIDDEN = {
+    "type": "error",
+    "error": {"type": "permission_error", "message": "the script server answers only a loopback Host naming its port"},
+}
+
+
 class ScriptServer:
     """Serves a Script over real HTTP on 127.0.0.1, for clients that cannot take a transport (a CLI child process
     such as the Claude Agent SDK's) and for record and replay tests that must go through the network layer.
-    Use as a context manager, or call ``close()``."""
+    Use as a context manager, or call ``close()``.
+
+    A request must name the server by a loopback Host (``127.0.0.1:<port>`` or ``localhost:<port>``), as the replay
+    proxy requires, so a DNS-rebinding page cannot drive it. There is no path token: recorded paths stay the same
+    across runs, so another local process can still call it while it runs (CHANGELOG known limits). TypeScript's
+    ``serveScript`` matches."""
 
     def __init__(self, script: Script, env: dict[str, str] | None = None) -> None:
         import threading  # noqa: PLC0415
@@ -313,6 +324,16 @@ class ScriptServer:
                 return
 
             def _serve(self) -> None:
+                port = cast("tuple[str, int]", self.server.server_address)[1]
+                host = (self.headers.get("host") or "").lower()
+                if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                    data = json.dumps(_FORBIDDEN).encode()
+                    self.send_response(403)
+                    self.send_header("content-type", "application/json")
+                    self.send_header("content-length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 n = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(n) if n else b""
                 request = httpx.Request(self.command, f"http://127.0.0.1{self.path}", content=body)

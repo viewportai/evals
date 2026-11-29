@@ -640,6 +640,35 @@ def _case_id(v: object, at: str, out: list[SpecIssue]) -> None:
         )
 
 
+_ABSOLUTE = re.compile(r"^[/\\]|^[A-Za-z]:")
+_SEPARATORS = re.compile(r"[/\\]")
+
+
+def _fixture_path(v: object, at: str, out: list[SpecIssue]) -> None:
+    """A case's ``fixture``: relative to the case file and inside its directory, so a case can never read or write
+    a file elsewhere. Lexical, so both languages and the schema pattern agree on every OS: no leading ``/`` or
+    ``\\``, no drive letter, no ``..`` segment."""
+    if not _expect_type(v, at, out, "string"):
+        return
+    p = str(v)
+    if not p:
+        _issue(out, at, "min_length", "must not be empty")
+    elif _ABSOLUTE.match(p):
+        _issue(
+            out,
+            at,
+            "fixture_path",
+            f"must be relative to the case file; got absolute path {json.dumps(p, ensure_ascii=False)}",
+        )
+    elif ".." in _SEPARATORS.split(p):
+        _issue(
+            out,
+            at,
+            "fixture_path",
+            f"must stay inside the case file's directory (no .. segment); got {json.dumps(p, ensure_ascii=False)}",
+        )
+
+
 def _case_props() -> dict[str, Check]:
     return {
         "$schema": _str(),
@@ -647,7 +676,7 @@ def _case_props() -> dict[str, Check]:
         "description": _str(),
         **_option_props(),
         "input": _input,
-        "fixture": _str(1),
+        "fixture": _fixture_path,
         "world": _world_decls,
         "expect": _expect_check,
     }

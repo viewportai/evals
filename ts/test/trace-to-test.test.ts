@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   trace as coreTrace,
@@ -8,6 +9,7 @@ import {
   withToolServer,
   wrapTool,
 } from "@viewportai/core";
+import { loadYaml } from "@viewportai/core/yaml";
 import { describe, expect, it } from "vitest";
 import { casesDirOf } from "../src/cli/import.js";
 import { formatDiff, trajectoryDiff, unchanged } from "../src/diff/index.js";
@@ -93,6 +95,28 @@ describe("importTraces", () => {
       ["email"],
     );
     expect(t.events[0]).toMatchObject({ args: { Email: "[REDACTED]", note: "key [REDACTED]" } });
+  });
+
+  it("redacts credential key segments, not words that merely contain one (Python asserts the same)", () => {
+    const args = {
+      author: "dana",
+      session_id: "s-1",
+      episode_id: "ep_1",
+      session_token: "st",
+      auth_header: "ah",
+      clientSecret: "cs",
+      APIKey: "ak",
+    };
+    const t = redactTrajectory({ events: [{ type: "tool_call", tool_name: "x", args }] } as Trajectory);
+    expect((t.events[0] as { args: unknown }).args).toEqual({
+      author: "dana",
+      session_id: "s-1",
+      episode_id: "ep_1",
+      session_token: "[REDACTED]",
+      auth_header: "[REDACTED]",
+      clientSecret: "[REDACTED]",
+      APIKey: "[REDACTED]",
+    });
   });
 
   it("samples by hash of the id, stably", () => {
@@ -229,6 +253,49 @@ expect:
     expect((await cli(["import", "trace.json", "--case", "refund", "--append"], dir, io)).out).toBe(
       "appended 1 run to evals/__fixtures__/refund.fixture.json\n",
     );
+  });
+
+  it("escapes a trace id with line breaks so it cannot add keys to the case", async () => {
+    const evil = "lf-1\nskip: true\nagent: evil\r\x1b\u2028\u0085#";
+    const dir = project({
+      "viewport.config.mjs": config,
+      "evals/.keep": "",
+      "t.json": JSON.stringify({ id: evil, input: "hi\nskip: true", events: [] }),
+    });
+    expect((await cli(["import", "t.json", "--case", "inj"], dir)).code).toBe(0);
+    const text = readFileSync(join(dir, "evals/inj.yaml"), "utf8");
+    expect(text.split("\n").slice(0, 5).join("\n")).toBe(
+      [
+        "# Imported from t.json (trace lf-1\\x0Askip: true\\x0Aagent: evil\\x0D\\x1B\\u2028\\x85#) by viewport-evals import.",
+        "# Review it, run `viewport-evals run --accept` to fill the ~ placeholders, then commit the case and fixture.",
+        'id: "inj"',
+        'description: "Imported trajectory trace lf-1\\nskip: true\\nagent: evil\\r\\x1B\\u2028\\x85#."',
+        'tags: ["imported"]',
+      ].join("\n"),
+    );
+    const doc = loadYaml(text).value as Record<string, unknown>;
+    expect(Object.keys(doc)).toEqual(["id", "description", "tags", "input", "replay", "expect"]);
+    expect(doc.description).toBe(`Imported trajectory trace ${evil}.`);
+    expect(doc.input).toBe("hi\nskip: true");
+    expect((await cli(["validate"], dir)).code).toBe(0);
+  });
+
+  it("refuses to write a fixture or case through a directory symlinked out of the project", async () => {
+    const dir = project({ "viewport.config.mjs": config, "evals/.keep": "", "trace.json": sample("multi-trace.json") });
+    const elsewhere = mkdtempSync(join(tmpdir(), "vpe-elsewhere-"));
+    try {
+      symlinkSync(elsewhere, join(dir, "evals/__fixtures__"), "dir");
+      const r = await cli(["import", "trace.json", "--case", "esc"], dir);
+      expect(r.code).toBe(2);
+      expect(r.err).toMatch(/not writing outside the project/);
+      expect(existsSync(join(dir, "evals/esc.yaml"))).toBe(false);
+      symlinkSync(elsewhere, join(dir, "cases"), "dir");
+      const c = await cli(["import", "trace.json", "--case", "esc2", "--dir", "cases"], dir);
+      expect(c.err).toMatch(/not writing outside the project/);
+      expect(readdirSync(elsewhere)).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("samples traces into one case each, in --dir", async () => {

@@ -26,7 +26,15 @@ from ._case.load import LoadedCase
 from ._config import MODES, EvalsConfig, Mode, load_config
 from ._conformance import emit_lines, run_conformance
 from ._diff import format_diff, imported_label, trajectory_diff, unchanged
-from ._fixture import FIXTURE_SCHEMA_URL, file_fixture_store, fixture_path_for, new_fixture, parse_fixture
+from ._fixture import (
+    FIXTURE_SCHEMA_URL,
+    FileFixtureStore,
+    assert_contained,
+    file_fixture_store,
+    fixture_path_for,
+    new_fixture,
+    parse_fixture,
+)
 from ._generated import SCHEMAS, VERSION
 from ._import import ImportedTrace, import_traces, parse_source, parse_traces, prompt_of, sample_traces
 from ._messages import usd
@@ -35,6 +43,7 @@ from ._pricing import PriceTable, call_cost, trajectory_cost
 from ._run.mode import resolve_mode
 from ._run.runner import RunOptions, arun_cases, default_mode, imported_of, is_ci
 from ._trajectory import latency_ms, model_calls, token_totals, tool_names
+from ._yaml_write import comment_text, double_quoted
 from .reporters import Reporter, pretty_reporter, reporter_for, stats_line
 from .results import ResultsReporter, results_enabled, results_reporter
 from .results._cli import UsageError as ResultsUsageError
@@ -669,7 +678,18 @@ description: Replace this with a case for your agent.
 input: "My order A-1001 arrived damaged."
 allow_empty: true # the starter agent calls no model; delete this line once yours does
 expect:
+  # Test the world, not the path. First, what changed: give your agent tools on a simulated world (declare it under
+  # world: in this file and in your config), then assert its end state, for example:
+  #   world: { shop: { changed: ["$.refunds['R-1001']"] } }
+  # Then the guard rules: a tool it must never call, and a turn and token budget. Add cost_usd to the budget once
+  # your model has a price (built in for common models, or under pricing in your config); unpriced fails closed.
+  invariants:
+    - name: never delete an account
+      never: { tool: delete_account }
+  model_calls: { max: 10 }
+  budget: { tokens: 20000 }
   output: { contains: "A-1001" }
+  # Pin the exact tool sequence only where order truly matters (a refund amount that comes from a lookup):
   # tools: { exactly: ~ }   # run with --accept to fill this from a recording, then review the diff
 """,
     ".github/workflows/evals.yml": """name: evals
@@ -683,8 +703,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync
-      # CI=true selects replay: no model calls, no keys; a missing fixture fails the case.
-      - run: uv run viewport-evals run --reporter junit=reports/evals.xml
+      # Replay: no model calls, no keys; a missing fixture fails the case. CI selects it too; --mode makes it explicit.
+      - run: uv run viewport-evals run --mode replay --reporter junit=reports/evals.xml
 """,
 }
 
@@ -773,17 +793,19 @@ def imported_input(trace: ImportedTrace) -> str:
 
 
 def _q(s: str) -> str:
-    return json.dumps(s, ensure_ascii=False)
+    """Every value is double-quoted, its line breaks and control characters escaped: data never becomes YAML syntax."""
+    return double_quoted(s)
 
 
 def imported_case_yaml(case_id: str, trace: ImportedTrace, source: str, tags: Sequence[str]) -> str:
     """A new case for an imported trace, with ``~`` placeholders for ``run --accept``. The same text as TypeScript's
-    ``importedCaseYaml``."""
+    ``importedCaseYaml``. Untrusted values are double-quoted scalars, and in comments are escaped by ``comment_text``,
+    so a line break in a trace id cannot add keys to the case."""
     tid = trace.get("id")
     description = f"Imported {trace['format']} trace" + (f" {tid}" if tid else "") + "."
-    from_trace = f" (trace {tid})" if tid and not source.endswith(tid) else ""
+    from_trace = f" (trace {comment_text(tid)})" if tid and not source.endswith(tid) else ""
     lines = [
-        f"# Imported from {source}{from_trace} by viewport-evals import.",
+        f"# Imported from {comment_text(source)}{from_trace} by viewport-evals import.",
         "# Review it, run `viewport-evals run --accept` to fill the ~ placeholders, then commit the case and fixture.",
         f"id: {_q(case_id)}",
         f"description: {_q(description)}",
@@ -822,11 +844,14 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def _write_import(io: CliIo, path: str, runs: list[dict[str, Any]], append: bool, fresh: dict[str, Any]) -> None:
-    """Write the imported runs: appended to the fixture at ``path`` with ``--append``, else ``fresh``."""
+def _write_import(
+    io: CliIo, root: str, path: str, runs: list[dict[str, Any]], append: bool, fresh: dict[str, Any]
+) -> None:
+    """Write the imported runs: appended to the fixture at ``path`` with ``--append``, else ``fresh``. The fixture
+    stays inside ``root`` (``assert_contained``)."""
     existing = file_fixture_store.read(path) if append else None
     fixture = {**existing, "runs": [*existing["runs"], *runs]} if existing is not None else fresh
-    file_fixture_store.write(path, fixture)
+    FileFixtureStore(root).write(path, fixture)
     io.stdout.write(f"{'appended' if existing else 'wrote'} {_plural(len(runs), 'run')} to {show_path(path, io.cwd)}\n")
 
 
@@ -867,7 +892,7 @@ def _import_command(args: Sequence[str], io: CliIo) -> int:
     if ns.out:
         runs = [run_of(t) for t in traces]
         fresh = {"$schema": FIXTURE_SCHEMA_URL, "id": ns.case, "recorded_at": now, "runs": runs}
-        _write_import(io, str(Path(io.cwd, ns.out)), runs, ns.append, fresh)
+        _write_import(io, io.cwd, str(Path(io.cwd, ns.out)), runs, ns.append, fresh)
         return EXIT_OK
 
     known = {lc.case["id"]: lc for lc in load_cases(cfg.cases, cwd=cfg.root_dir)}
@@ -882,11 +907,19 @@ def _import_command(args: Sequence[str], io: CliIo) -> int:
             target = cases_dir / f"{case_id}.yaml"
             if target.exists():
                 raise UsageError(f'{show(target)} exists but holds no case "{case_id}"')
+            case_file, case = str(target), {"id": case_id, "input": imported_input(group[0])}
+            # Both paths are checked before anything is written, so a refused fixture leaves no orphan case file.
+            assert_contained(case_file, cfg.root_dir)
+            assert_contained(fixture_path_for(case, case_file, cfg.fixtures_dir), cfg.root_dir)
             _write_atomic(target, imported_case_yaml(case_id, group[0], label, ns.tag))
             io.stdout.write(f"wrote case {case_id} to {show(target)}\n")
-            case_file, case = str(target), {"id": case_id, "input": imported_input(group[0])}
         _write_import(
-            io, fixture_path_for(case, case_file, cfg.fixtures_dir), runs, ns.append, new_fixture(case, runs, now)
+            io,
+            cfg.root_dir,
+            fixture_path_for(case, case_file, cfg.fixtures_dir),
+            runs,
+            ns.append,
+            new_fixture(case, runs, now),
         )
     if any(case_id not in known for case_id, _ in groups):
         io.stdout.write("next: viewport-evals run --accept, then review and commit the diff\n")

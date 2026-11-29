@@ -177,12 +177,12 @@ def test_late_traffic_after_the_scope_ended_is_refused(srv: Server) -> None:
     assert s.exchanges == []
 
 
-def _record(output: str, expect: dict[str, Any]) -> dict[str, Any]:
+def _record(output: str, expect: dict[str, Any], case_id: str = "stripe") -> dict[str, Any]:
     def agent(_: Any) -> str:
         emit({"type": "model_call", "model": "m"})
         return output
 
-    c: dict[str, Any] = {"id": "stripe", "input": "x", "expect": expect}
+    c: dict[str, Any] = {"id": case_id, "input": "x", "expect": expect}
     opts = RunOptions(config=resolve_config(agent=agent), mode="record", store=MemoryFixtureStore(), ci=False)
     return dict(run_case(LoadedCase(c, "evals/stripe.yaml", 0), opts))
 
@@ -197,6 +197,15 @@ def test_record_fails_when_masking_changes_an_asserted_value_and_warns() -> None
     assert any("case stripe: masking changed output in the stored trajectory" in str(w.message) for w in caught)
 
 
-def test_test_keys_stay_readable_so_record_and_replay_agree() -> None:
-    v = _record("key sk_test_51Habcdefghijklmnop", {"output": {"contains": "sk_test_51Habcdefghijklmnop"}})
+def test_test_keys_are_masked_too_and_asserting_on_one_warns() -> None:
+    key = "sk_test_" + "51Habcdefghijklmnop"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        v = _record(f"key {key}", {"output": {"contains": key}}, case_id="stripe-test")
+    assert v["status"] == "fail"
+    assert any("case stripe-test: masking changed output in the stored trajectory" in str(w.message) for w in caught)
+
+
+def test_placeholder_keys_stay_readable_so_record_and_replay_agree() -> None:
+    v = _record("key sk_test_xxxxxxxxxxxxxxxx", {"output": {"contains": "sk_test_xxxxxxxxxxxxxxxx"}})
     assert v["status"] == "pass"

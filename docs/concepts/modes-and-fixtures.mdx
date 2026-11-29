@@ -14,11 +14,13 @@ description: How Viewport Evals records model traffic at the HTTP boundary and r
 | `live` | runs | real calls; nothing is written | nightly or pre-deploy gates with `runs` and thresholds |
 
 The mode comes from, highest first: `--mode` (CLI) or `--viewport-mode` / `--rerecord` (pytest), the
-`VIEWPORT_EVALS_MODE` environment variable, `mode` in config, then the default: `replay` when `CI` is set (and not
-`false` or `0`), otherwise `auto`. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope, and
+`VIEWPORT_EVALS_MODE` environment variable, `mode` in config, then the default: `replay` in CI, otherwise `auto`. A
+run is in CI when `CI` is set to anything but `false` or `0`, or, with `CI` unset, when a CI system's own variable is
+set (Jenkins, Azure Pipelines, AWS CodeBuild, TeamCity, Buildkite and more; the [CI guide](../guides/ci) lists them).
+An explicit `CI=false` wins. Pass `--mode replay` in CI jobs anyway, so the gate does not depend on detection. In code, `trace(mode=...)` / `trace(fn, { mode })` overrides it for one scope, and
 `trace(replay=...)` / `trace(fn, { replay })` takes the same replay options as config.
 
-Under `CI`, a config `mode` that can call models (`auto`, `record`, `live`) is ignored: the run uses `replay` and
+In CI, a config `mode` that can call models (`auto`, `record`, `live`) is ignored: the run uses `replay` and
 prints one warning naming the ignored mode. To run that mode in CI on purpose, set `ci_override = true` (Python) or
 `ciOverride: true` (TypeScript) next to it, or pass `--mode` or `VIEWPORT_EVALS_MODE`. Each of those still prints
 one warning that model calls can reach the network. A config `replay` or `rescore` applies silently.
@@ -100,8 +102,13 @@ Services that commonly need an entry:
 | An OpenTelemetry collector your agent exports to | `localhost:4318` (HTTP) or `localhost:4317` (gRPC) | `localhost:4318`, `localhost:4317` |
 | Phoenix, self-hosted | `localhost:6006` | `localhost:6006` |
 | Langfuse or another tracing backend in Docker | `localhost:3000` | `localhost:3000` |
-| Testcontainers (databases, queues) | `localhost` on a random port, plus the Docker socket | `localhost` (the Docker socket is a Unix path and is never blocked) |
+| Testcontainers HTTP services (an API, a queue's HTTP admin) | `localhost` on a random port, plus the Docker socket | `localhost` (the Docker socket is a Unix path and is never blocked) |
 | A tool server on your network | `tools.internal:8443` | `tools.internal:8443` |
+
+Database drivers are a different case. In Node, a driver on `net` or `tls` (node-postgres, mysql2) is blocked like
+any socket and needs an entry. In Python, drivers with their own C sockets (libpq through psycopg, grpcio) are not
+intercepted, so strict replay does not block their connections and they need no entry; see the known limits in
+[SECURITY.md](https://github.com/viewportai/evals/blob/main/SECURITY.md#known-limits).
 
 ```yaml
 # a case
@@ -172,6 +179,10 @@ corrupt a file. `viewport-evals show <fixture>` prints a recorded run as a tree 
 cost.
 
 `FixtureStore` (`read`, `write`) is pluggable; files are the default and an in-memory store ships for tests.
+The file store keeps writes inside the project (the config's root directory, else the working directory): a fixture
+path inside the project whose directory resolves outside it, through a symlinked directory, is refused with
+`evals.fixture_invalid` before anything is created. A path you point outside the project yourself is written as
+given. `fileFixtureStoreAt(root)` (TypeScript) and `FileFixtureStore(root)` (Python) set the root explicitly.
 
 ## Staleness
 
@@ -198,15 +209,34 @@ xfailed; 1 means a fail, error or xpass; 2 means a usage or spec error.
 
 ## Redaction
 
-Request headers are not stored, so `Authorization`, `x-api-key` and friends never reach a fixture. Credential
-shapes are masked wherever they appear in stored exchange bodies, in the trajectories written to fixtures, and in
-exporter payloads: OpenAI and Anthropic keys (`sk-...`), `Bearer` tokens, GitHub tokens (`ghp_`, `gho_`, `ghu_`,
-`ghs_`, `ghr_`, `github_pat_`), Stripe keys (`sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`, `whsec_`), Slack
-tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`), JSON Web Tokens, credentials in URLs (`scheme://user:pass@`), Google
-`AIza...` and AWS `AKIA...` keys. Secret query parameters (`key`, `api_key`, `access_token`, `token`) are masked in
-stored URLs. Masking applies to what is stored or sent, never to what the agent receives. For anything else,
-`replay.redact` runs on every exchange and `replay.redact_trajectory` (`redactTrajectory` in TypeScript) on every
-trajectory before it is written. Binary bodies are stored as base64 and are not masked.
+Request headers are not stored, so `Authorization`, `x-api-key` and friends never reach a fixture. In every mode,
+credential shapes are masked wherever they appear in stored exchange bodies, in the trajectories written to
+fixtures, in the results directory, in reporter output (pretty, json, junit, markdown, GitHub annotations and step
+summary) and in exporter payloads:
+
+- credentials in URLs (`scheme://user:pass@`, the scheme and host are kept)
+- OpenAI and Anthropic keys (`sk-...`, `sk-proj-...`, `sk-ant-...`)
+- Stripe secret and restricted keys, live and test (`sk_live_`, `sk_test_`, `rk_live_`, `rk_test_`), and webhook
+  signing secrets (`whsec_`). A test key still unlocks test-mode data, so it is masked too
+- GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`)
+- Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxr-`)
+- Groq (`gsk_`), xAI (`xai-`) and Hugging Face (`hf_`) keys
+- Google OAuth access tokens (`ya29.`) and Google API keys (`AIza...`)
+- JSON Web Tokens (`eyJ...` header, payload and signature)
+- `Bearer` tokens
+- AWS access key ids (`AKIA...`, `ASIA...`), and AWS secret access keys (40 characters) where they are named as one
+  (`secret_access_key`, `SecretAccessKey`, `secretAccessKey`, `SECRET_ACCESS_KEY`, with `=` or `:`) or follow an
+  access key id after 1 to 8 separator characters (`,`, `:`, a space, quotes). Other 40-character strings, such as
+  commit hashes, stay readable
+
+Obvious placeholders stay readable so examples keep working: a Stripe key, webhook secret or AWS secret containing
+`YOUR`, `EXAMPLE`, `example` or `xxxx`, and `Bearer YOUR_...` or `Bearer <...>`. Secret query parameters (`key`,
+`api_key`, `api-key`, `apikey`, `access_token`, `token`, compared case-insensitively) are masked in stored URLs.
+Masking applies to what is stored, reported or sent, never to what the agent receives. Assertions read the masked
+trajectory in every mode, so a run is judged on what it stores and a record run passes or fails exactly as its replay
+will. For anything else, `replay.redact` runs on every exchange and `replay.redact_trajectory` (`redactTrajectory` in
+TypeScript) on every trajectory before it is written or reported; events streamed while a run is in progress reach
+the hook one at a time, as a trajectory with one event. Binary bodies are stored as base64 and are not masked.
 
 ## Rescore and imported traces
 

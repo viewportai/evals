@@ -72,6 +72,30 @@ export function yamlString(s: string, flow = false): string {
   const cps = codePointsOf(s);
   if (plainOk(s, cps, flow)) return s;
   if (s.includes('"') && !s.includes("'") && !cps.some(mustEscape)) return `'${s}'`;
+  return quoted(cps);
+}
+
+/** A string as a double-quoted YAML scalar, always (safe in block and flow context alike). */
+export function doubleQuoted(s: string): string {
+  return quoted(codePointsOf(s));
+}
+
+/**
+ * Untrusted text for a `# ...` comment: every character core treats as a line break or refuses raw (control
+ * characters, NEL, U+2028, U+2029, BOM) is written as a `\xHH` or `\uHHHH` escape, so the comment stays one line and
+ * cannot add keys to the document. Python's `comment_text` gives the same text.
+ */
+export function commentText(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) as number;
+    if (mustEscape(cp) || (cp >= 0xd800 && cp <= 0xdfff)) out += cp <= 0xff ? `\\x${hex(cp, 2)}` : `\\u${hex(cp, 4)}`;
+    else out += ch;
+  }
+  return out;
+}
+
+function quoted(cps: readonly number[]): string {
   let out = '"';
   for (const cp of cps) {
     const ch = String.fromCodePoint(cp);

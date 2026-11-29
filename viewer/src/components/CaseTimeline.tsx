@@ -37,6 +37,7 @@ import {
   formatInt,
   formatOffset,
   formatTokens,
+  formatUsd,
   shortId,
 } from "../text/format.js";
 import {
@@ -78,6 +79,9 @@ export interface CaseTimelineProps {
   renderInvariantLink?: (name: string, children: ReactNode) => ReactNode;
   /** Rows rendered before "Show all". */
   rowLimit?: number;
+  /** The attempt's cost as the CLI reports it (the verdict's `runs[n].stats.cost_usd`, priced from the config's
+   *  table). Shown instead of the sum of event `usage.cost_usd` when it is a number. */
+  costUsd?: number | null;
   className?: string;
 }
 
@@ -118,6 +122,7 @@ export function CaseTimeline({
   defaultTimeMode = "virtual",
   renderInvariantLink,
   rowLimit = 600,
+  costUsd,
   className,
 }: CaseTimelineProps) {
   const [mode, setMode] = useState<TimeMode>(defaultTimeMode);
@@ -179,7 +184,7 @@ export function CaseTimeline({
     ...(timeline.gaps.length ? ([["Elapsed", formatDuration(s.elapsedMs)]] as Array<[string, string]>) : []),
     ["Model calls", formatInt(s.modelCalls)],
     ["Tokens", `${formatTokens(s.inputTokens)} in / ${formatTokens(s.outputTokens)} out`],
-    ["Cost", formatCost(s.costUsd)],
+    ["Cost", formatUsd(typeof costUsd === "number" ? costUsd : s.costUsd)],
     ["Tool calls", formatInt(s.toolCalls)],
   ];
   if (s.errors) stats.push(["Errors", formatInt(s.errors)]);

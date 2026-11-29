@@ -98,8 +98,8 @@ try {
     const browser = await chromium.launch({ channel: "chrome" });
     for (const colorScheme of ["light", "dark"]) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme, deviceScaleFactor: 2 });
-      // ?event=5 selects the step that broke the invariant; collapse its detail panel so the whole run fits.
-      await page.goto(`${base}runs/${run}/cases/spring-campaign?tab=timeline&event=5`);
+      // ?event=6 selects the step that broke the invariant; collapse its detail panel so the whole run fits.
+      await page.goto(`${base}runs/${run}/cases/spring-campaign?tab=timeline&event=6`);
       await page.locator("[data-row-button][aria-expanded=true]").click();
       await page.mouse.move(0, 0);
       await page.evaluate(() => document.activeElement?.blur());

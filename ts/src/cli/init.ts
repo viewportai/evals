@@ -27,7 +27,18 @@ description: Replace this with a case for your agent.
 input: "My order A-1001 arrived damaged."
 allow_empty: true # the starter agent calls no model; delete this line once yours does
 expect:
+  # Test the world, not the path. First, what changed: give your agent tools on a simulated world (declare it under
+  # world: in this file and in your config), then assert its end state, for example:
+  #   world: { shop: { changed: ["$.refunds['R-1001']"] } }
+  # Then the guard rules: a tool it must never call, and a turn and token budget. Add cost_usd to the budget once
+  # your model has a price (built in for common models, or under pricing in your config); unpriced fails closed.
+  invariants:
+    - name: never delete an account
+      never: { tool: delete_account }
+  model_calls: { max: 10 }
+  budget: { tokens: 20000 }
   output: { contains: "A-1001" }
+  # Pin the exact tool sequence only where order truly matters (a refund amount that comes from a lookup):
   # tools: { exactly: ~ }   # run with --accept to fill this from a recording, then review the diff
 `,
   ".github/workflows/evals.yml": `name: evals
@@ -42,8 +53,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: npm ci
-      # CI=true selects replay: no model calls, no keys; a missing fixture fails the case.
-      - run: npx viewport-evals run --reporter junit=reports/evals.xml
+      # Replay: no model calls, no keys; a missing fixture fails the case. CI selects it too; --mode makes it explicit.
+      - run: npx viewport-evals run --mode replay --reporter junit=reports/evals.xml
 `,
 };
 

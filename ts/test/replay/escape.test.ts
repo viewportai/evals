@@ -296,8 +296,37 @@ describe("record judges what replay will see", () => {
     }
   });
 
-  it("leaves test keys readable, so a test-mode run passes in record and replay alike", async () => {
-    const c = { id: "stripe-test", input: "x", expect: { output: { contains: "sk_test_51Habcdefghijklmnop" } } };
+  it("masks a test key too (it unlocks test-mode data), so asserting on one fails in record with a warning", async () => {
+    const key = `sk_test_${"51Habcdefghijklmnop"}`;
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => warnings.push(w.message);
+    process.on("warning", onWarning);
+    try {
+      const c = { id: "stripe-test", input: "x", expect: { output: { contains: key } } };
+      const v = await runCase(
+        { case: c, file: "/virtual/evals/stripe-test.yaml", index: 0 },
+        {
+          mode: "record",
+          config: resolveConfig({
+            agent: () => {
+              emit({ type: "model_call", model: "m" });
+              return `key ${key}`;
+            },
+          }),
+          store: memoryFixtureStore(),
+          ci: false,
+        },
+      );
+      expect(v.status).toBe("fail");
+      await sleep(5);
+      expect(warnings.join("\n")).toContain("case stripe-test: masking changed output in the stored trajectory");
+    } finally {
+      process.off("warning", onWarning);
+    }
+  });
+
+  it("leaves a placeholder key readable, so a docs-style run passes in record and replay alike", async () => {
+    const c = { id: "stripe-test", input: "x", expect: { output: { contains: "sk_test_xxxxxxxxxxxxxxxx" } } };
     const v = await runCase(
       { case: c, file: "/virtual/evals/stripe-test.yaml", index: 0 },
       {
@@ -305,7 +334,7 @@ describe("record judges what replay will see", () => {
         config: resolveConfig({
           agent: () => {
             emit({ type: "model_call", model: "m" });
-            return "key sk_test_51Habcdefghijklmnop";
+            return "key sk_test_xxxxxxxxxxxxxxxx";
           },
         }),
         store: memoryFixtureStore(),

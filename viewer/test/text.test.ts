@@ -9,6 +9,7 @@ import {
   formatOffset,
   formatRelative,
   formatTokens,
+  formatUsd,
   pluralize,
   preview,
   shortId,
@@ -89,6 +90,15 @@ describe("formatting", () => {
       "$1.24",
       "$1,204",
       "-$0.0040",
+      "-",
+    ]);
+    // The CLI's figure, to the micro-dollar.
+    expect([0.001899, 0.0018994, 0.0000004, 1.5, -0.002, null].map(formatUsd)).toEqual([
+      "$0.001899",
+      "$0.001899",
+      "$0",
+      "$1.5",
+      "-$0.002",
       "-",
     ]);
     expect(

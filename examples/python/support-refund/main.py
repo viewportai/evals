@@ -12,7 +12,7 @@ from typing import Any
 
 from viewportai.core import Tool, ToolContext
 
-from viewportai.evals import CaseInput, WorldError, icontains, load_cases, lte, resolve_config, run_cases, trace
+from viewportai.evals import CaseInput, WorldError, load_cases, resolve_config, run_cases, trace
 from viewportai.evals.anthropic import wrap
 from viewportai.evals.testing import reply, script, tool_call
 from viewportai.evals.worlds import payments
@@ -127,19 +127,21 @@ async def test_refunds_the_cracked_kettle_not_the_whole_order() -> None:
             model.async_anthropic(), world.tools, "My order LT-4810 came with a cracked kettle."
         )
 
-    # What it did: look up first, then one refund for the kettle only.
-    assert t.tool_names == ["lookup_order", "issue_refund"]
-    assert t.called("issue_refund", order_id="LT-4810", amount=lte(5400), reason=icontains("crack"))
-    assert not t.called("create_charge")
-    assert len(t.model_calls) == 3
-    assert t.meets({"budget": {"tokens": 3000, "cost_usd": 0.02}})
-
-    # What changed in the world: one refund, and the charge is only partly refunded.
+    # What changed in the world: one refund for the kettle, and the charge is only partly refunded.
     assert world.changed == ["$.charges['CH-1'].amount_refunded", "$.charges['CH-1'].status", "$.refunds['RE-1']"]
     assert world.state["charges"]["CH-1"]["status"] == "partially_refunded"
+    assert world.state["refunds"]["RE-1"]["amount"] == 5400
+
+    # Guard rules: never charge the customer again, and stay within a turn and cost budget.
+    assert not t.called("create_charge")
+    assert len(t.model_calls) <= 4
+    assert t.meets({"budget": {"tokens": 3000, "cost_usd": 0.02}})
 
     # What it said.
     assert "$54.00" in t.output
+
+    # Order matters here: the refund amount comes from the lookup, so the lookup must come first.
+    assert t.tool_names == ["lookup_order", "issue_refund"]
     model.assert_consumed()
 
 

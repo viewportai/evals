@@ -322,3 +322,49 @@ def test_wall_patching_without_time_machine_warns_once(monkeypatch: pytest.Monke
         warnings.simplefilter("error")
         with c.patched():
             pass
+
+
+SLOW_WORKER = """
+id: slow-worker
+clock: { start: 2026-11-25T09:00:00Z }
+allow_empty: true
+input:
+  script:
+    - user: start the slow job
+    - user: next
+"""
+
+
+@pytest.mark.parametrize("ms", [50, 200])
+async def test_work_on_a_worker_thread_lands_in_the_episode_that_started_it(ms: int) -> None:
+    """Windows CI flake (DBOS multi-episode case): the runner waited a fixed few milliseconds of real time for work on
+    other threads, so an event from a slower thread slipped into the next episode. It now waits until no executor
+    thread it started is running (a thread parked in a simulated ``time.sleep`` does not count)."""
+    import threading
+
+    from viewportai.core import span
+
+    from viewportai.evals import CaseInput, RunOptions, arun_case, resolve_config
+    from viewportai.evals._case.load import parse_case_file
+
+    def slow() -> None:
+        threading.Event().wait(ms / 1000)  # real work the clock cannot see (time.sleep here would follow the clock)
+        with span({"type": "tool_call", "tool_name": "slow_job", "args": {}}) as s:
+            s.set(result="done")
+
+    background: list[asyncio.Future[None]] = []
+
+    async def agent(inp: CaseInput) -> str:
+        if inp.episode == 0:
+            background.append(asyncio.ensure_future(asyncio.to_thread(slow)))  # not awaited: the episode returns first
+            return "started"
+        with span({"type": "tool_call", "tool_name": "next_step", "args": {}}) as s:
+            s.set(result="ok")
+        return "next"
+
+    [lc] = parse_case_file(SLOW_WORKER, "evals/slow.yaml")
+    v = await arun_case(lc, RunOptions(config=resolve_config(agent=agent), mode="live"))
+    await asyncio.gather(*background)
+    events = v["runs"][0]["trajectory"]["events"]
+    episodes = {e["tool_name"]: e["episode_id"] for e in events if e["type"] == "tool_call"}
+    assert episodes == {"slow_job": "ep_0", "next_step": "ep_1"}, (v["status"], v.get("error"), events)

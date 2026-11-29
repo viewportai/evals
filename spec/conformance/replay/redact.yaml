@@ -8,12 +8,29 @@ vectors:
   - { name: a bearer placeholder stays readable, op: redact, input: "Bearer YOUR_API_KEY_HERE", expected: Bearer YOUR_API_KEY_HERE }
   - { name: google api key, op: redact, input: "{{fake:AIza|SyA1234567890abcdefghijklmnopqrstuv}}", expected: "[REDACTED]" }
   - { name: aws access key id, op: redact, input: "id={{fake:AKIA|ABCDEFGHIJKLMNOP}};", expected: "id=[REDACTED];" }
+  - { name: aws temporary access key id, op: redact, input: "id={{fake:ASIA|ABCDEFGHIJKLMNOP}};", expected: "id=[REDACTED];" }
+  - { name: aws secret access key by name, op: redact, input: "aws_secret_access_key = {{fake:abcdEFGH1234ijklMNOP|5678qrst/+UVwxyz9012}}", expected: "aws_secret_access_key = [REDACTED]" }
+  - { name: aws secret access key in env style, op: redact, input: "AWS_SECRET_ACCESS_KEY={{fake:abcdEFGH1234ijklMNOP|5678qrst/+UVwxyz9012}}\n", expected: "AWS_SECRET_ACCESS_KEY=[REDACTED]\n" }
+  - name: aws secret access key in json
+    op: redact
+    input: '{"AccessKeyId": "{{fake:ASIA|ABCDEFGHIJKLMNOP}}", "SecretAccessKey": "{{fake:abcdEFGH1234ijklMNOP|5678qrst/+UVwxyz9012}}"}'
+    expected: '{"AccessKeyId": "[REDACTED]", "SecretAccessKey": "[REDACTED]"}'
+  - { name: aws secret access key in camel case, op: redact, input: "secretAccessKey: '{{fake:abcdEFGH1234ijklMNOP|5678qrst/+UVwxyz9012}}'", expected: "secretAccessKey: '[REDACTED]'" }
+  - { name: aws secret access key after its key id, op: redact, input: "{{fake:AKIA|ABCDEFGHIJKLMNOP}},{{fake:abcdEFGH1234ijklMNOP|5678qrst/+UVwxyz9012}}", expected: "[REDACTED],[REDACTED]" }
+  - { name: aws documented example secret stays readable, op: redact, input: "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", expected: aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY }
+  - { name: a 40-character hash stays readable, op: redact, input: "commit 0123456789abcdef0123456789abcdef01234567 and secret_access_key_id", expected: commit 0123456789abcdef0123456789abcdef01234567 and secret_access_key_id }
+  - { name: a named secret of another length stays readable, op: redact, input: "secret_access_key=abcdEFGH1234ijklMNOP5678qrst/+UVwxyz90123", expected: secret_access_key=abcdEFGH1234ijklMNOP5678qrst/+UVwxyz90123 }
   - { name: github personal token, op: redact, input: "token {{fake:ghp_|abcdefghijklmnopqrstuvwxyz0123456789}}", expected: "token [REDACTED]" }
   - { name: github oauth token, op: redact, input: "{{fake:gho_|abcdefghijklmnopqrstuvwxyz0123456789AB}}", expected: "[REDACTED]" }
   - { name: github fine-grained token, op: redact, input: "{{fake:github_pat_|11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz}}", expected: "[REDACTED]" }
   - { name: github short prefix is kept, op: redact, input: "ghp_short", expected: ghp_short }
   - { name: stripe live secret key, op: redact, input: "{{fake:sk_live_|51Habcdefghijklmnop}}", expected: "[REDACTED]" }
-  - { name: a stripe test key stays readable, op: redact, input: "sk_test_51Habcdefghijklmnop", expected: sk_test_51Habcdefghijklmnop }
+  - { name: stripe test secret key, op: redact, input: "{{fake:sk_test_|51Habcdefghijklmnop}}", expected: "[REDACTED]" }
+  - { name: stripe test restricted key, op: redact, input: "key={{fake:rk_test_|51Habcdefghijklmnop}}&x", expected: "key=[REDACTED]&x" }
+  - { name: a stripe xxxx placeholder stays readable, op: redact, input: "sk_test_xxxxxxxxxxxxxxxxxxxx", expected: sk_test_xxxxxxxxxxxxxxxxxxxx }
+  - { name: a stripe EXAMPLE placeholder stays readable, op: redact, input: "sk_live_EXAMPLEKEY1234567", expected: sk_live_EXAMPLEKEY1234567 }
+  - { name: a stripe YOUR placeholder stays readable, op: redact, input: "rk_test_YOURKEYHERE123456", expected: rk_test_YOURKEYHERE123456 }
+  - { name: a webhook secret placeholder stays readable, op: redact, input: "whsec_xxxxxxxxxxxxxxxxxxxxxxxx", expected: whsec_xxxxxxxxxxxxxxxxxxxxxxxx }
   - { name: stripe restricted key, op: redact, input: "{{fake:rk_live_|51Habcdefghijklmnop}}", expected: "[REDACTED]" }
   - { name: stripe webhook secret, op: redact, input: "{{fake:whsec_|abcdefghijklmnopqrstuvwx}}", expected: "[REDACTED]" }
   - { name: a bearer angle-bracket placeholder stays readable, op: redact, input: "Bearer <your-token-here>", expected: Bearer <your-token-here> }
@@ -32,3 +49,12 @@ vectors:
     expected: a [REDACTED] b [REDACTED] c [REDACTED]
   - { name: key glued to a word is kept, op: redact, input: "my{{fake:sk-proj-|abcdefghijklmnopqrstuv}}", expected: "my{{fake:sk-proj-|abcdefghijklmnopqrstuv}}" }
   - { name: non-ascii text survives, op: redact, input: "café ☕ {{fake:sk-proj-|abcdefghijklmnopqrstuv}} 日本", expected: "café ☕ [REDACTED] 日本" }
+  - { name: groq key, op: redact, input: "key {{fake:gsk_|abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP}} here", expected: "key [REDACTED] here" }
+  - { name: groq short prefix is kept, op: redact, input: "gsk_short", expected: gsk_short }
+  - { name: xai key, op: redact, input: "{{fake:xai-|abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ}}", expected: "[REDACTED]" }
+  - { name: xai short prefix is kept, op: redact, input: "xai-grok and taxai-abcdefghijklmnopqrstuvwxyz", expected: "xai-grok and taxai-abcdefghijklmnopqrstuvwxyz" }
+  - { name: hugging face token, op: redact, input: "HF_TOKEN={{fake:hf_|abcdefghijklmnopqrstuvwxyzABCDEFGH}}", expected: "HF_TOKEN=[REDACTED]" }
+  - { name: hugging face short prefix is kept, op: redact, input: "hf_hub and hf_short", expected: "hf_hub and hf_short" }
+  - { name: google oauth access token, op: redact, input: "token={{fake:ya29.|a0AfH6SMBabcdefghijklmnopqrstuvwxyz0123456789-_}}&x=1", expected: "token=[REDACTED]&x=1" }
+  - { name: a google oauth bearer token, op: redact, input: "Authorization: Bearer {{fake:ya29.|a0AfH6SMBabcdefghijklmnopqrstuvwxyz}}", expected: "Authorization: Bearer [REDACTED]" }
+  - { name: google oauth short prefix is kept, op: redact, input: "ya29.short", expected: ya29.short }

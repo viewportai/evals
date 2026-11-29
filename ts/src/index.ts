@@ -125,6 +125,7 @@ export {
   type FixtureRun,
   type FixtureStore,
   fileFixtureStore,
+  fileFixtureStoreAt,
   fixturePathFor,
   formatFixture,
   type Judgment,

@@ -263,7 +263,11 @@ safe globally; adapters that would patch a client class or override user configu
 importable framework's adapter fails to install, Evals warns instead of silently capturing nothing.
 
 **Dedupe.** A framework adapter and a client wrapper can see the same model call. Model calls carry the provider
-response id, and the trace keeps the higher-level event (framework over client over spans).
+response id, and the trace keeps the higher-level event (framework over client over spans). Tool calls dedupe
+too: a framework function tool whose body calls a core-recorded tool of the same name (a world tool) is one call.
+Two tool calls from different sources match by `call_id`, then by nesting, then by time containment, then by equal
+arguments in order; two different call ids never match. The core-recorded event is kept, so its `world_change`
+stays attached, and it takes the adapter's agent parent and call id.
 
 Each adapter declares a supported range as an optional peer (npm) or extra (PyPI). Pydantic AI and Mastra adapters
 are designed but deferred past v0.1 (section 15).
@@ -322,7 +326,7 @@ Usage is estimated deterministically when omitted, so budget tests are stable. R
 
 ## 14. Parity
 
-Same concepts and names in both languages, idiomatic in each: `t.tool_names` / `t.toolNames`, decorators and
+Same behavior and verdicts, names idiomatic to each language: `t.tool_names` / `t.toolNames`, decorators and
 `pyproject.toml` in Python, `defineConfig` and `viewport.config.ts` in TypeScript, `VIEWPORT_EVALS_MODE` in both.
 Single-language pieces are named as such: the Vercel AI SDK adapter and the Promptfoo bridge (TypeScript), the DBOS
 bridge and the Pydantic Evals bridge (Python), `migrate` (TypeScript).

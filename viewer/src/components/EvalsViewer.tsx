@@ -365,6 +365,7 @@ function CaseScreen({ route }: { route: Extract<Route, { name: "case" }> }) {
             <CaseTimeline
               trajectory={trajectory.trajectory}
               invariants={invariants}
+              costUsd={v?.runs[n - 1]?.stats?.cost_usd ?? null}
               live={attemptLive}
               {...(route.event !== undefined ? { focusEvent: route.event } : {})}
               renderInvariantLink={(_name, children) => (

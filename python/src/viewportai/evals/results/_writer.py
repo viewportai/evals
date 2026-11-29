@@ -457,5 +457,6 @@ def results_enabled(flag: bool | None, env: Mapping[str, str] | None = None) -> 
     locally and off under ``CI`` (a CI job that wants the viewer passes ``--results`` and uploads the dir)."""
     if flag is not None:
         return flag
-    ci = (os.environ if env is None else env).get("CI")
-    return ci is None or ci in ("", "false", "0")
+    from .._run.runner import is_ci  # noqa: PLC0415 - the runner imports the results writer
+
+    return not is_ci(env)

@@ -34,7 +34,8 @@ from ._langsmith import is_langsmith, langsmith_traces
 from ._segments import is_record, segment_records, split_segment, traces_from_records
 
 __all__ = [
-    "DEFAULT_REDACT_KEYS",
+    "REDACT_KEY_COMPOUNDS",
+    "REDACT_KEY_SEGMENTS",
     "ImportedTrace",
     "TraceFormat",
     "braintrust_traces",
@@ -185,24 +186,68 @@ def _read_directory(root: Path) -> list[ImportedTrace]:
     return [*(traces_from_records(records, _segments_of(records)) if records else []), *traces]
 
 
-DEFAULT_REDACT_KEYS: tuple[str, ...] = (
+REDACT_KEY_SEGMENTS: tuple[str, ...] = (
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "token",
+    "credential",
+    "credentials",
+    "cookie",
     "authorization",
+    "auth",
+)
+"""Key segments whose values are always redacted. A key is split into segments (on ``-``, ``_``, spaces and camelCase
+boundaries, lowercased) and redacted when one segment is in this list: ``db_password``, ``X-Auth-Token`` and
+``auth_header`` match; ``author`` and ``session_id`` do not. Same lists in TypeScript (spec/conformance/import)."""
+
+REDACT_KEY_COMPOUNDS: tuple[str, ...] = (
     "api_key",
     "apikey",
-    "x-api-key",
-    "password",
-    "secret",
-    "access_token",
-    "refresh_token",
-    "cookie",
-    "set-cookie",
+    "private_key",
+    "privatekey",
+    "client_secret",
+    "access_key",
+    "secret_key",
 )
+"""Compound names redacted wherever they appear in a key, compared without separators: ``clientSecret``,
+``x-api-key``."""
+
+_CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
+_CAMEL_2 = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
+def key_segments(k: str) -> list[str]:
+    """A key's segments: camelCase split (``clientSecret``, ``APIKey``), lowercased, split on every non-alphanumeric
+    run."""
+    snake = _CAMEL_2.sub(r"\1_\2", _CAMEL_1.sub(r"\1_\2", k)).lower()
+    return [s for s in _NON_ALNUM.split(snake) if s]
+
+
+_SEGMENTS = frozenset(REDACT_KEY_SEGMENTS)
+_COMPOUNDS: tuple[str, ...] = tuple(dict.fromkeys(c.replace("_", "") for c in REDACT_KEY_COMPOUNDS))
+
+
+def is_redacted_key(k: str, extra: frozenset[str] | set[str] = frozenset()) -> bool:
+    """Whether import redacts the value under key ``k``: a credential segment or compound, or one of ``extra``
+    exactly."""
+    if k.lower() in extra:
+        return True
+    segments = key_segments(k)
+    if any(s in _SEGMENTS for s in segments):
+        return True
+    compact = "".join(segments)
+    return any(c in compact for c in _COMPOUNDS)
 
 
 def redact_trajectory(t: Mapping[str, Any], keys: Sequence[str] = ()) -> dict[str, Any]:
-    """A redacted copy: values under any key in ``keys`` (plus the defaults, case-insensitively) become
-    ``[REDACTED]``, and API-key and bearer shapes in every string are masked, as fixtures are."""
-    drop = {k.lower() for k in (*DEFAULT_REDACT_KEYS, *keys)}
+    """A redacted copy: values under a key with a credential segment or compound (``REDACT_KEY_SEGMENTS``,
+    ``REDACT_KEY_COMPOUNDS``) or equal to one of ``keys`` (case-insensitively) become ``[REDACTED]``, except core
+    secret markers, which stay as they are; the value masks fixtures use (API keys, bearer tokens, URL credentials)
+    run over every string."""
+    extra = {k.lower() for k in keys}
 
     def walk(v: object) -> object:
         xs, o = arr(v), obj(v)
@@ -210,7 +255,7 @@ def redact_trajectory(t: Mapping[str, Any], keys: Sequence[str] = ()) -> dict[st
             return [walk(x) for x in xs]
         if isinstance(v, Mapping):
             # A core secret marker ([redacted hmac:...]) is already redacted and stays as is, so stubs still match it.
-            return {k: REDACTED if k.lower() in drop and not _is_marker(x) else walk(x) for k, x in o.items()}
+            return {k: REDACTED if is_redacted_key(k, extra) and not _is_marker(x) else walk(x) for k, x in o.items()}
         return v
 
     return cast("dict[str, Any]", mask_json(cast("Any", walk(t))))

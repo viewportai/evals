@@ -23,7 +23,7 @@
  */
 
 import type * as ChildProcess from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import type * as Http from "node:http";
 import { STATUS_CODES } from "node:http";
@@ -284,10 +284,19 @@ class ReplayDispatcher extends Dispatcher {
   }
 }
 
-function makeController(): Controller & { reasonOrAbort(): Error } {
+/**
+ * The controller a served response hands its handler. `rawHeaders` matters: undici 8 (bundled with Node 26) builds
+ * fetch's response headers from `controller.rawHeaders` and ignores the headers object when that is an array, so a
+ * controller without it serves a response with no headers at all (no content-type, so SDKs stop parsing JSON).
+ */
+type ServedController = Controller & { reasonOrAbort(): Error; rawHeaders: Buffer[]; rawTrailers: Buffer[] };
+
+function makeController(): ServedController {
   let aborted = false;
   let reason: Error | null = null;
   return {
+    rawHeaders: [],
+    rawTrailers: [],
     get aborted() {
       return aborted;
     },
@@ -310,7 +319,7 @@ function makeController(): Controller & { reasonOrAbort(): Error } {
 }
 
 /** Feed a served response to a handler of either API generation. */
-function responder(handler: Handler, controller: Controller) {
+function responder(handler: Handler, controller: ServedController) {
   const modern = typeof handler.onRequestStart === "function" || typeof handler.onResponseStart === "function";
   return {
     start(): void {
@@ -319,11 +328,10 @@ function responder(handler: Handler, controller: Controller) {
     },
     headers(status: number, headers: Record<string, string>): void {
       const text = STATUS_CODES[status] ?? "";
+      const raw = Object.entries(headers).flatMap(([k, v]) => [Buffer.from(k, "latin1"), Buffer.from(v, "latin1")]);
+      controller.rawHeaders = raw;
       if (modern) handler.onResponseStart?.(controller, status, headers, text);
-      else {
-        const raw = Object.entries(headers).flatMap(([k, v]) => [Buffer.from(k, "latin1"), Buffer.from(v, "latin1")]);
-        handler.onHeaders?.(status, raw, () => {}, text);
-      }
+      else handler.onHeaders?.(status, raw, () => {}, text);
     },
     data(chunk: Uint8Array): void {
       const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
@@ -461,6 +469,17 @@ function collect(dispatcher: Dispatcher, opts: Dispatcher.DispatchOptions): Prom
 // Layer 3: node:http and node:https
 
 const proxies = new WeakMap<ReplaySession, Promise<ReplayProxy>>();
+/** Each session's proxy token, known before its proxy starts, so a request can carry it at creation. */
+const proxyTokens = new WeakMap<ReplaySession, string>();
+
+function proxyToken(session: ReplaySession): string {
+  let token = proxyTokens.get(session);
+  if (token === undefined) {
+    token = randomBytes(32).toString("hex");
+    proxyTokens.set(session, token);
+  }
+  return token;
+}
 
 /**
  * The session's loopback replay proxy, started on first use (outside the scope), unreferenced so it never keeps the
@@ -473,7 +492,7 @@ function proxyFor(session: ReplaySession): Promise<ReplayProxy> {
   if (proxy === undefined) {
     proxy = outsideReplay(async () => {
       const { startReplayProxy } = await import("./proxy.js");
-      return startReplayProxy(session, { unref: true });
+      return startReplayProxy(session, { unref: true, token: proxyToken(session) });
     });
     proxies.set(session, proxy);
   }
@@ -550,7 +569,15 @@ function patchHttp(mod: typeof http | typeof https, protocol: "http:" | "https:"
       return undefined;
     };
     return call(
-      { ...rest, headers: setHeader(options.headers, "x-viewport-upstream", origin), createConnection },
+      {
+        ...rest,
+        headers: setHeader(
+          setHeader(options.headers, "x-viewport-upstream", origin),
+          "x-viewport-proxy-token",
+          proxyToken(session),
+        ),
+        createConnection,
+      },
       callback,
     );
   } as RequestFn;

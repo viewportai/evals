@@ -110,7 +110,10 @@ export const viewportMatchers = {
       pass: check.passed,
       message: () =>
         check.passed
-          ? `expected a violation, but every invariant held: ${check.assertions.map((a) => a.name).join(", ")}`
+          ? [
+              `expected a violation, but every invariant held: ${check.assertions.map((a) => a.name).join(", ")}`,
+              ...check.message.split("\n").filter((line) => line.startsWith("note ")),
+            ].join("\n")
           : check.message,
     };
   },

@@ -17,10 +17,12 @@ import { loadCases } from "../case/files.js";
 import type { Case } from "../case/types.js";
 import { loadConfig } from "../config.js";
 import {
+  assertContained,
   FIXTURE_SCHEMA_URL,
   type Fixture,
   type FixtureRun,
   fileFixtureStore,
+  fileFixtureStoreAt,
   fixturePathFor,
   newFixture,
 } from "../fixture.js";
@@ -29,6 +31,7 @@ import { importOtlp } from "../otel/index.js";
 import { renameWithRetry, showPath } from "../paths.js";
 import { parse, positiveInt } from "./args.js";
 import { type CliIo, EXIT, UsageError } from "./io.js";
+import { commentText, doubleQuoted } from "./yaml-write.js";
 
 export const IMPORT_HELP = `Usage: viewport-evals import <source> --case <id> [options]
 
@@ -64,7 +67,8 @@ export const parseTrace = (text: string, name: string): Trajectory[] =>
 
 // ---------------------------------------------------------------- the case file
 
-const q = (s: string): string => JSON.stringify(s);
+/** Every value is double-quoted, its line breaks and control characters escaped: data never becomes YAML syntax. */
+const q = doubleQuoted;
 
 /** The directory of the first cases glob before any wildcard: `evals/**\/*.yaml` -> `evals`. */
 export function casesDirOf(globs: readonly string[]): string {
@@ -80,13 +84,14 @@ export function casesDirOf(globs: readonly string[]): string {
 
 /**
  * A new case for an imported trace: YAML text with `~` placeholders for `run --accept`. The same text in both
- * languages (strings are JSON-quoted, which YAML reads as double-quoted scalars).
+ * languages. Untrusted values (the source, the trace id, the prompt) are double-quoted scalars, and in comments are
+ * escaped by `commentText`, so a line break in a trace id cannot add keys to the case.
  */
 export function importedCaseYaml(id: string, trace: ImportedTrace, source: string, tags: readonly string[]): string {
   const prompt = promptOf(trace.trajectory.input);
   const input = importedInput(trace);
   const lines = [
-    `# Imported from ${source}${trace.id && !source.endsWith(trace.id) ? ` (trace ${trace.id})` : ""} by viewport-evals import.`,
+    `# Imported from ${commentText(source)}${trace.id && !source.endsWith(trace.id) ? ` (trace ${commentText(trace.id)})` : ""} by viewport-evals import.`,
     "# Review it, run `viewport-evals run --accept` to fill the ~ placeholders, then commit the case and fixture.",
     `id: ${q(id)}`,
     `description: ${q(`Imported ${trace.format} trace${trace.id ? ` ${trace.id}` : ""}.`)}`,
@@ -180,7 +185,7 @@ export async function importCommand(args: readonly string[], io: CliIo): Promise
     const fixture: Fixture = existing
       ? { ...existing, runs: [...existing.runs, ...runs] }
       : { $schema: FIXTURE_SCHEMA_URL, id: values.case, recorded_at: now, runs };
-    await fileFixtureStore.write(path, fixture);
+    await fileFixtureStoreAt(io.cwd).write(path, fixture);
     io.stdout.write(`${existing ? "appended" : "wrote"} ${plural(runs.length, "run")} to ${show(path)}\n`);
     return EXIT.ok;
   }
@@ -205,14 +210,17 @@ export async function importCommand(args: readonly string[], io: CliIo): Promise
       caseFile = join(casesDir, `${group.id}.yaml`);
       if (await exists(caseFile)) throw new UsageError(`${show(caseFile)} exists but holds no case "${group.id}"`);
       const first = group.traces[0] as ImportedTrace;
+      c = { id: group.id, input: importedInput(first) };
+      // Both paths are checked before anything is written, so a refused fixture leaves no orphan case file.
+      await assertContained(caseFile, config.rootDir);
+      await assertContained(fixturePathFor(c, caseFile, config.fixturesDir), config.rootDir);
       await writeAtomic(caseFile, importedCaseYaml(group.id, first, label, values.tag ?? []));
       wroteCase = true;
-      c = { id: group.id, input: importedInput(first) };
     }
     const path = fixturePathFor(c, caseFile, config.fixturesDir);
     const existing = values.append ? await fileFixtureStore.read(path) : undefined;
     const fixture: Fixture = existing ? { ...existing, runs: [...existing.runs, ...runs] } : newFixture(c, runs, now);
-    await fileFixtureStore.write(path, fixture);
+    await fileFixtureStoreAt(config.rootDir).write(path, fixture);
     if (wroteCase) io.stdout.write(`wrote case ${group.id} to ${show(caseFile)}\n`);
     io.stdout.write(`${existing ? "appended" : "wrote"} ${plural(runs.length, "run")} to ${show(path)}\n`);
   }

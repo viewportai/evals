@@ -3,6 +3,8 @@
 - YAML cases (the config's ``cases`` globs, default ``evals/**/*.yaml``) are collected as tests, one per case, with
   their tags as markers: ``pytest -m golden``. Only Viewport case files are collected (a ``$schema`` naming the case
   schema, or a top-level ``input`` or ``cases``); other YAML under those globs is left alone, and a near miss warns.
+  ``collect = false`` in config turns YAML collection off (run those cases with the CLI or ``run_cases``), and
+  ``collect = ["glob", ...]`` collects only the files those globs match.
 - Every test gets its own fixture file (``<test dir>/__fixtures__/<file stem>/<test name>.fixture.json``), so
   ``with trace() as t:`` inside a test records once and replays after, and the ``trajectory`` fixture yields a Trace
   around the whole test.
@@ -70,7 +72,9 @@ class _State:
     def is_case_file(self, path: Path) -> bool:
         if self._case_files is None:
             ev = self.evals
-            self._case_files = set(find_case_files(ev.cases, cwd=ev.root_dir))
+            # `collect = false` turns YAML collection off; a list of globs narrows it.
+            globs = ev.cases if ev.collect is True else ev.collect or []
+            self._case_files = set(find_case_files(globs, cwd=ev.root_dir)) if globs else set()
         return path.resolve() in self._case_files
 
 

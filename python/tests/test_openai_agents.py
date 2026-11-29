@@ -5,7 +5,8 @@ from agents import Agent, RunConfig, Runner, function_tool
 
 from viewportai.evals import trace
 from viewportai.evals.openai_agents import auto_instrument
-from viewportai.evals.testing import reply, script, tool_call
+from viewportai.evals.testing import fake_tool, reply, script, tool_call
+from viewportai.evals.worlds import payments
 
 
 @function_tool
@@ -56,3 +57,59 @@ async def test_streamed_run_and_tool_error() -> None:
     assert t.tool_names == ["issue_refund"]
     assert t.tool_calls[0].error is not None
     assert len(t.model_calls) == 2
+
+
+async def test_function_tool_calling_a_world_tool_counts_once() -> None:
+    card = {"brand": "visa", "last4": "4242", "status": "valid"}
+    w = payments.create(
+        {"customers": {"cus_1": {"id": "cus_1", "name": "Ada", "email": "ada@example.com", "card": card}}}
+    )
+
+    @function_tool
+    async def create_charge(customer_id: str, amount: int, currency: str, idempotency_key: str) -> object:
+        """Charge a customer."""
+        args = {"customer_id": customer_id, "amount": amount, "currency": currency, "idempotency_key": idempotency_key}
+        return await w.tool("create_charge").execute(args)
+
+    s = script(
+        tool_call("create_charge", customer_id="cus_1", amount=500, currency="usd", idempotency_key="k1"),
+        reply("Charged."),
+    )
+    agent = Agent(name="billing", model=s.openai_agents(), tools=[create_charge])
+    with trace(fixture=False) as t:
+        t.output = (await Runner.run(agent, "Charge Ada 5 dollars")).final_output
+    assert t.tool_names == ["create_charge"]
+    call = t.tool_calls[0]
+    assert call.parent_id == t.agents[0].id
+    assert t.within("billing").tool_names == ["create_charge"]
+    events = t.to_trajectory().model_dump(exclude_none=True)["events"]
+    changes = [e for e in events if e["type"] == "world_change"]
+    assert len(changes) == 1
+    assert changes[0]["parent_id"] == call.id
+    assert changes[0]["tool_call_id"] == call.id
+    assert w.changed == ["$.charges['CH-1']"]
+
+
+async def test_sync_world_and_fake_tools_run_inside_an_async_agent() -> None:
+    w = payments.create({"customers": {"cus_1": {"id": "cus_1", "name": "Ada", "email": "ada@example.com"}}})
+    notify = fake_tool("notify", handler=lambda args: f"sent to {args['to']}")
+
+    @function_tool
+    async def get_customer(customer_id: str) -> object:
+        """Get a customer (a sync world handler, driven through execute)."""
+        return await w.tool("get_customer").execute({"customer_id": customer_id})
+
+    @function_tool
+    async def send_notice(to: str) -> object:
+        """Notify (a sync fake tool, driven through execute)."""
+        return await notify.execute({"to": to})
+
+    s = script(tool_call("get_customer", customer_id="cus_1"), tool_call("send_notice", to="ada"), reply("Done."))
+    agent = Agent(name="ops", model=s.openai_agents(), tools=[get_customer, send_notice])
+    with trace(fixture=False) as t:
+        t.output = (await Runner.run(agent, "Look up Ada and notify her")).final_output
+    assert t.output == "Done."
+    assert t.tool_names == ["get_customer", "notify", "send_notice"]
+    assert t.tool_calls[0].result == {"id": "cus_1", "name": "Ada", "email": "ada@example.com"}
+    assert notify.calls[0].args == {"to": "ada"}
+    assert t.tool_calls[1].result == "sent to ada"

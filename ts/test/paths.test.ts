@@ -1,8 +1,17 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { fixturePathFor, memoryFixtureStore } from "../src/fixture.js";
+import { type Fixture, fileFixtureStoreAt, fixturePathFor, memoryFixtureStore } from "../src/fixture.js";
 import { isWithin, posixRelative, renameWithRetry, samePath, showPath, toPosix } from "../src/paths.js";
 import { displayPath } from "../src/report/results/documents.js";
 
@@ -69,5 +78,52 @@ describe("paths at the boundary", () => {
     await renameWithRetry(path.join(dir, "a.tmp"), path.join(dir, "a.json"));
     expect(readFileSync(path.join(dir, "a.json"), "utf8")).toBe("new");
     await expect(renameWithRetry(path.join(dir, "missing"), path.join(dir, "b.json"))).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe("fixture writes stay inside the project", () => {
+  const fixture: Fixture = { id: "a", runs: [] };
+
+  function layout() {
+    const root = mkdtempSync(path.join(tmpdir(), "vpe-contain-"));
+    const project = path.join(root, "project");
+    const elsewhere = path.join(root, "elsewhere");
+    mkdirSync(path.join(project, "evals"), { recursive: true });
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, path.join(project, "evals", "__fixtures__"), "dir");
+    return { root, project, elsewhere };
+  }
+
+  it("refuses a fixture whose directory is a symlink out of the project, and creates nothing there", async () => {
+    const { root, project, elsewhere } = layout();
+    try {
+      const store = fileFixtureStoreAt(project);
+      await expect(store.write(path.join(project, "evals/__fixtures__/a.fixture.json"), fixture)).rejects.toThrow(
+        /not writing outside the project/,
+      );
+      await expect(
+        store.write(path.join(project, "evals/__fixtures__/deep/er/a.fixture.json"), fixture),
+      ).rejects.toThrow(/not writing outside the project/);
+      expect(readdirSync(elsewhere)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("writes inside the project, through links that stay inside it, and to explicit paths outside it", async () => {
+    const { root, project, elsewhere } = layout();
+    try {
+      const store = fileFixtureStoreAt(project);
+      mkdirSync(path.join(project, "real"));
+      symlinkSync(path.join(project, "real"), path.join(project, "inner"), "dir");
+      await store.write(path.join(project, "evals/new/a.fixture.json"), fixture);
+      await store.write(path.join(project, "inner/a.fixture.json"), fixture);
+      await store.write(path.join(elsewhere, "explicit.fixture.json"), fixture);
+      expect(existsSync(path.join(project, "evals/new/a.fixture.json"))).toBe(true);
+      expect(existsSync(path.join(project, "real/a.fixture.json"))).toBe(true);
+      expect(readdirSync(elsewhere)).toEqual(["explicit.fixture.json"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

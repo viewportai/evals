@@ -2,7 +2,7 @@
   "$schema": "https://getviewport.com/schemas/evals/fixture/v1.json",
   "case_hash": "sha256:68efedaa2017504d80b28d8d308c24e665e31733e87b37b7ec827c6b65feaa49",
   "id": "refund-happy-path",
-  "recorded_at": "2026-11-29T00:24:03.291Z",
+  "recorded_at": "2026-11-29T02:32:54.717Z",
   "recorder": {
     "language": "python",
     "package": "viewport-evals",
@@ -19,12 +19,12 @@
               "viewport.evals.source": "client"
             },
             "finish_reason": "tool_use",
-            "id": "evt_01M8JAZZEMF6XJ41KX0G4ZMXAF",
-            "latency_ms": 0.777,
+            "id": "evt_01M8JJBXNJDKAKHKQ21HD89WN0",
+            "latency_ms": 0.43,
             "model": "claude-sonnet-4-6",
             "provider": "anthropic",
             "response_id": "fake_1",
-            "started_at": "2026-11-29T00:24:03.283Z",
+            "started_at": "2026-11-29T02:32:54.705Z",
             "turn": 0,
             "type": "model_call",
             "usage": {
@@ -40,15 +40,16 @@
               "viewport.evals.source": "client"
             },
             "call_id": "call_1_1",
-            "id": "evt_01M8JAZZESY98MPEEPP05DV0EA",
-            "latency_ms": 5.017,
+            "id": "evt_01M8JJBXNR98GM79JY7NGN8TS3",
+            "latency_ms": 0.225,
             "result": {
+              "customer_id": "C-7",
               "damaged": true,
               "order_id": "A-1001",
               "status": "delivered",
               "total": 42.5
             },
-            "started_at": "2026-11-29T00:24:03.284Z",
+            "started_at": "2026-11-29T02:32:54.712Z",
             "tool_name": "lookup_order",
             "turn": 0,
             "type": "tool_call"
@@ -58,18 +59,42 @@
               "viewport.evals.source": "client"
             },
             "finish_reason": "tool_use",
-            "id": "evt_01M8JAZZESY98MPEEPP05DV0EC",
-            "latency_ms": 0.133,
+            "id": "evt_01M8JJBXNSC80HP0M1K2905ZHY",
+            "latency_ms": 0.203,
             "model": "claude-sonnet-4-6",
             "provider": "anthropic",
             "response_id": "fake_2",
-            "started_at": "2026-11-29T00:24:03.289Z",
+            "started_at": "2026-11-29T02:32:54.713Z",
             "turn": 0,
             "type": "model_call",
             "usage": {
               "input_tokens": 119,
               "output_tokens": 22
             }
+          },
+          {
+            "changes": [
+              {
+                "after": "refunded",
+                "before": "delivered",
+                "op": "replace",
+                "path": "$.orders['A-1001'].status"
+              },
+              {
+                "after": {
+                  "amount": 42.5,
+                  "order_id": "A-1001"
+                },
+                "op": "add",
+                "path": "$.refunds['R-1001']"
+              }
+            ],
+            "id": "evt_01M8JJBXNTFD37EKCEDEBAKJG0",
+            "parent_id": "evt_01M8JJBXNTFD37EKCEDEBAKJFZ",
+            "tool_call_id": "evt_01M8JJBXNTFD37EKCEDEBAKJFZ",
+            "turn": 0,
+            "type": "world_change",
+            "world": "shop"
           },
           {
             "args": {
@@ -80,12 +105,12 @@
               "viewport.evals.source": "client"
             },
             "call_id": "call_2_1",
-            "id": "evt_01M8JAZZETCC7Y28K8EJ7R0Q7T",
-            "latency_ms": 0.357,
+            "id": "evt_01M8JJBXNTFD37EKCEDEBAKJFZ",
+            "latency_ms": 0.3,
             "result": {
               "refund_id": "R-1001"
             },
-            "started_at": "2026-11-29T00:24:03.289Z",
+            "started_at": "2026-11-29T02:32:54.714Z",
             "tool_name": "issue_refund",
             "turn": 0,
             "type": "tool_call"
@@ -95,12 +120,12 @@
               "viewport.evals.source": "client"
             },
             "finish_reason": "end_turn",
-            "id": "evt_01M8JAZZETCC7Y28K8EJ7R0Q7W",
-            "latency_ms": 0.083,
+            "id": "evt_01M8JJBXNVA8H00VXDFJ7W1MHK",
+            "latency_ms": 0.17,
             "model": "claude-sonnet-4-6",
             "provider": "anthropic",
             "response_id": "fake_3",
-            "started_at": "2026-11-29T00:24:03.290Z",
+            "started_at": "2026-11-29T02:32:54.715Z",
             "turn": 0,
             "type": "model_call",
             "usage": {
@@ -109,11 +134,11 @@
             }
           }
         ],
-        "id": "trj_01M8JAZYRYXXC9EJ1BF6KQW61X",
+        "id": "trj_01M8JJBWVXNRMK7TKPPPGTJ5HT",
         "input": "My order A-1001 arrived damaged. I want a refund.",
-        "latency_ms": 699.677,
+        "latency_ms": 830.889,
         "output": "Sorry about that. Refund R-1001 is on its way.",
-        "started_at": "2026-11-29T00:24:02.590Z"
+        "started_at": "2026-11-29T02:32:53.885Z"
       }
     }
   ]

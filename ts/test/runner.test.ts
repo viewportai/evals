@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { emit } from "@viewportai/core";
@@ -69,6 +69,9 @@ describe("runner", () => {
     expect(defaultMode({ VIEWPORT_EVALS_MODE: "live", CI: "1" })).toBe("live");
     expect(() => defaultMode({ VIEWPORT_EVALS_MODE: "fast" })).toThrow(/must be one of/);
     expect(isCi({ CI: "0" })).toBe(false);
+    for (const off of ["false", "FALSE", "False", " false ", "0", ""]) expect(isCi({ CI: off })).toBe(false);
+    for (const on of ["true", "TRUE", "1", "yes"]) expect(isCi({ CI: on })).toBe(true);
+    expect(defaultMode({ CI: "FALSE" })).toBe("auto");
     expect(requiredPasses({ pass_threshold: 0.8 }, 5)).toBe(4);
     expect(requiredPasses({ min_passes: 2 }, 5)).toBe(2);
     expect(requiredPasses({}, 3)).toBe(3);
@@ -356,5 +359,29 @@ describe("simulated users", () => {
       "refund please",
       "thanks",
     ]);
+  });
+});
+
+describe("the default fixture store", () => {
+  it("records inside the config's rootDir and refuses a fixtures directory symlinked out of it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "vpe-runner-contain-"));
+    try {
+      const project = join(root, "project");
+      const elsewhere = join(root, "elsewhere");
+      mkdirSync(join(project, "evals"), { recursive: true });
+      mkdirSync(elsewhere);
+      symlinkSync(elsewhere, join(project, "evals", "__fixtures__"), "dir");
+      const config = resolveConfig({ agent: () => (modelCall(), "ok") }, project);
+      const v = await runCase(lc({ id: "c", input: "x" }, join(project, "evals", "c.yaml")), {
+        mode: "record",
+        config,
+        ci: false,
+      });
+      expect(v.status).toBe("error");
+      expect(v.error?.message).toMatch(/not writing outside the project/);
+      expect(readdirSync(elsewhere)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

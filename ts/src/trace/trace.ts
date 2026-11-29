@@ -54,7 +54,7 @@ export interface TraceOptions {
   /** Assertion plugins for `use:` in `meets` (the same shape as config `assertions`). */
   assertions?: Readonly<Record<string, AssertionPlugin>>;
   replay?: ReplayOptions;
-  /** Allow `called()` on a trace that captured nothing. */
+  /** Allow `called()`, `upholds()` and `violations()` on a trace that captured nothing. */
   allowEmpty?: boolean;
   /** Timestamps and waits follow this clock. A `simulatedClock()` also auto-advances while `fn` waits on it. */
   clock?: Clock;

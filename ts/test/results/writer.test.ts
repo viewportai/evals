@@ -313,6 +313,7 @@ describe("results directory", () => {
     expect((await cli(["run", "--results", "--no-results"], dir)).err).toMatch(/contradict/);
     expect(resultsEnabled(undefined, {})).toBe(true);
     expect(resultsEnabled(undefined, { CI: "1" })).toBe(false);
+    expect(resultsEnabled(undefined, { CI: "False" })).toBe(true);
     expect(resultsEnabled(true, { CI: "1" })).toBe(true);
   });
 

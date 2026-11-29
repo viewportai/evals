@@ -305,6 +305,100 @@ describe("dedupeToolCalls", () => {
     expect(out[0]).toMatchObject({ call_id: "c1", result: 1, latency_ms: 5, attributes: src("framework") });
     expect(out[1]).toMatchObject({ call_id: "c2" });
   });
+
+  it("merges a core-recorded tool called from inside a framework function tool of the same name", async () => {
+    const { dedupeEvents } = await import("../src/trace/index.js");
+    const fw = { "viewport.evals.source": "framework" };
+    const out = dedupeEvents([
+      { type: "world_change", world: "w", changes: [], parent_id: "core1", tool_call_id: "core1" },
+      { type: "tool_call", id: "core1", tool_name: "x", args: { a: 1 }, started_at: "2026-01-01T00:00:00.000Z" },
+      {
+        type: "tool_call",
+        id: "oai1",
+        parent_id: "agent",
+        call_id: "c1",
+        tool_name: "x",
+        args: { a: 1 },
+        attributes: fw,
+      },
+      { type: "agent", id: "agent", name: "a", attributes: fw },
+    ] as never);
+    expect(out.map((e) => e.type)).toEqual(["world_change", "tool_call", "agent"]);
+    expect(out[1]).toEqual({
+      type: "tool_call",
+      id: "core1",
+      parent_id: "agent",
+      call_id: "c1",
+      tool_name: "x",
+      args: { a: 1 },
+      started_at: "2026-01-01T00:00:00.000Z",
+    });
+    expect(out[0]).toMatchObject({ parent_id: "core1", tool_call_id: "core1" });
+  });
+
+  it("matches by nesting and by time when the arguments differ, and repoints children of the dropped call", async () => {
+    const { dedupeEvents } = await import("../src/trace/index.js");
+    const fw = { "viewport.evals.source": "framework" };
+    const nested = dedupeEvents([
+      { type: "tool_call", id: "f1", tool_name: "x", args: { raw: "1" }, attributes: fw },
+      { type: "tool_call", id: "m1", parent_id: "f1", tool_name: "x", args: { n: 1 } },
+      { type: "world_change", world: "w", changes: [], parent_id: "m1" },
+    ] as never);
+    expect(nested).toHaveLength(2);
+    expect(nested[0]).toMatchObject({ id: "m1", args: { n: 1 } });
+    expect(nested[0]).not.toHaveProperty("parent_id");
+    const timed = dedupeEvents([
+      {
+        type: "tool_call",
+        id: "m1",
+        tool_name: "x",
+        args: { n: 1 },
+        started_at: "2026-01-01T00:00:00.002Z",
+        latency_ms: 3,
+      },
+      {
+        type: "tool_call",
+        id: "f1",
+        tool_name: "x",
+        args: { raw: "1" },
+        started_at: "2026-01-01T00:00:00.001Z",
+        latency_ms: 5,
+        attributes: fw,
+      },
+      { type: "note", parent_id: "f1" },
+    ] as never);
+    expect(timed.map((e) => (e as { id?: string }).id ?? (e as { parent_id?: string }).parent_id)).toEqual([
+      "m1",
+      "m1",
+    ]);
+  });
+
+  it("never merges calls of different tools, with different call ids, or from one source", async () => {
+    const { dedupeEvents } = await import("../src/trace/index.js");
+    const fw = { "viewport.evals.source": "framework" };
+    const events = [
+      { type: "tool_call", id: "m1", tool_name: "inner", args: {} },
+      { type: "tool_call", id: "f1", tool_name: "outer", args: {}, attributes: fw },
+      { type: "tool_call", id: "m2", call_id: "a", tool_name: "x", args: {} },
+      { type: "tool_call", id: "f2", call_id: "b", tool_name: "x", args: {}, attributes: fw },
+      { type: "tool_call", id: "m3", tool_name: "y", args: {} },
+      { type: "tool_call", id: "m4", tool_name: "y", args: {} },
+    ];
+    expect(dedupeEvents(events as never)).toHaveLength(6);
+  });
+
+  it("pairs repeated calls with equal arguments one to one, in order", async () => {
+    const { dedupeEvents } = await import("../src/trace/index.js");
+    const fw = { "viewport.evals.source": "framework" };
+    const out = dedupeEvents([
+      { type: "tool_call", id: "m1", tool_name: "x", args: { a: 1 } },
+      { type: "tool_call", id: "f1", tool_name: "x", args: { a: 1 }, attributes: fw },
+      { type: "tool_call", id: "m2", tool_name: "x", args: { a: 1 } },
+      { type: "tool_call", id: "f2", tool_name: "x", args: { a: 1 }, attributes: fw },
+      { type: "tool_call", id: "f3", tool_name: "x", args: { a: 2 }, attributes: fw },
+    ] as never);
+    expect(out.map((e) => (e as { id: string }).id)).toEqual(["m1", "m2", "f3"]);
+  });
 });
 
 describe("approvals and gated actions", () => {

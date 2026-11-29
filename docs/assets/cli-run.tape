@@ -1,11 +1,11 @@
-# docs/assets/cli-run.gif: `viewport-evals run` on the approval-gate case, failing on the invariant.
+# docs/assets/cli-run.gif: `viewport-evals run` on the approval-gate case, failing on the world end state and the invariant.
 # Run through scripts/capture-visuals.mjs, which sets VPE_DEMO to the demo project in a fresh temp HOME, USER=demo.
 Output docs/assets/cli-run.gif
 
 Set Shell bash
 Set FontSize 15
 Set Width 1400
-Set Height 460
+Set Height 600
 Set Padding 24
 Set Theme "Builtin Dark"
 Set TypingSpeed 35ms

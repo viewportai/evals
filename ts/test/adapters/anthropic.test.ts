@@ -157,3 +157,37 @@ describe("anthropic record and replay through the real client", () => {
     });
   }
 });
+
+describe("serveScript", () => {
+  it("answers only a loopback Host naming its port, like the replay proxy (DNS rebinding)", async () => {
+    const { request } = await import("node:http");
+    const server = await serveScript(twoStep());
+    const { port } = new URL(server.url);
+    const status = (host: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request(
+          {
+            host: "127.0.0.1",
+            port,
+            path: "/v1/messages",
+            method: "POST",
+            headers: { host, "content-type": "application/json" },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        req.on("error", reject);
+        req.end(JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 10, messages: [] }));
+      });
+    try {
+      expect(await status(`evil.example:${port}`)).toBe(403);
+      expect(await status("127.0.0.1:1")).toBe(403);
+      expect(await status(`localhost:${port}`)).toBe(200);
+      expect(await status(`127.0.0.1:${port}`)).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
+});

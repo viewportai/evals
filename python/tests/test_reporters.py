@@ -171,7 +171,7 @@ def test_markdown() -> None:
         "",
         "| Status | Case | Runs | Why |",
         "|---|---|---|---|",
-        "| FAIL | `refund-over-limit` | 1 | tools.calls[0](issue_refund): args.amount: expected <= 100, got 142.5 |",
+        "| FAIL | `refund-over-limit` | 1 | tools.calls\\[0\\]\\(issue_refund\\): args.amount: expected &lt;= 100, got 142.5 |",
         "| FAIL | `flaky` | 3/5 passed (need 4) | output: missing R-1001 |",
     ]
     assert "<details><summary>FAIL `refund-over-limit` in `evals/refunds.yaml`</summary>" in md
@@ -181,6 +181,40 @@ def test_markdown() -> None:
     short = format_markdown(report(), 600)
     assert len(short) <= 700
     assert "not shown" in short
+
+
+def test_markdown_never_turns_model_output_into_html_or_a_link() -> None:
+    evil = "got <img src=x onerror=alert(1)> then </details> and [x](https://evil.example) \\ & `tick`"
+    v = {
+        **VERDICTS[0],
+        "id": "evil<b>`id`",
+        "file": "evals/<i>.yaml",
+        "status": "fail",
+        "passes": 0,
+        "runs": [
+            {"passed": False, "assertions": [{"name": "output", "passed": False, "message": evil}], "stats": STATS}
+        ],
+        "error": {"code": "evals.run_failed", "message": "</details><script>x</script>[y](z)"},
+    }
+    md = format_markdown(report([v]))
+    escaped = (
+        "got &lt;img src=x onerror=alert\\(1\\)&gt; then &lt;/details&gt; and "
+        "\\[x\\]\\(https://evil.example\\) \\\\ &amp; `tick`"
+    )
+    assert md.split("\n")[4:] == [
+        "| FAIL | `evil<b>'id'` | 1 | evals.run_failed: &lt;/details&gt;&lt;script&gt;x&lt;/script&gt;\\[y\\]\\(z\\) |",
+        "",
+        "<details><summary>FAIL `evil&lt;b&gt;'id'` in `evals/&lt;i&gt;.yaml`</summary>",
+        "",
+        "- `evals.run_failed`: &lt;/details&gt;&lt;script&gt;x&lt;/script&gt;\\[y\\]\\(z\\)",
+        f"- `output`: {escaped}",
+        f"- {stats_line(STATS)}",
+        "",
+        "</details>",
+        "",
+    ]
+    for raw in ("<img", "<script", "](https"):
+        assert raw not in md
 
 
 def test_github(tmp_path: Path) -> None:

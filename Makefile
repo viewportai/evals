@@ -1,5 +1,6 @@
 # One task interface for both languages. `make check` runs everything CI runs, in order.
-PNPM := corepack pnpm
+# Node 25 and later ship without corepack: fall back to the pinned pnpm through npm.
+PNPM := $(shell command -v corepack >/dev/null 2>&1 && echo "corepack pnpm" || echo "npm exec --yes pnpm@10.34.9 --")
 UV := uv
 .PHONY: build-dist setup setup-ts setup-py codegen fix lint lint-ts lint-py types types-ts types-py test test-ts test-py \
         conformance build build-viewer build-ts build-py pack-check wheel-check examples docs check

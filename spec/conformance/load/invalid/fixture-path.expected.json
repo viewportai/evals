@@ -1,0 +1,39 @@
+{
+  "issues": [
+    {
+      "code": "fixture_path",
+      "column": 41,
+      "line": 2,
+      "message": "must be relative to the case file; got absolute path \"/etc/viewport.fixture.json\"",
+      "path": "cases[0].fixture"
+    },
+    {
+      "code": "fixture_path",
+      "column": 38,
+      "line": 3,
+      "message": "must be relative to the case file; got absolute path \"C:\\\\fixtures\\\\a.fixture.json\"",
+      "path": "cases[1].fixture"
+    },
+    {
+      "code": "fixture_path",
+      "column": 39,
+      "line": 4,
+      "message": "must stay inside the case file's directory (no .. segment); got \"../../outside.fixture.json\"",
+      "path": "cases[2].fixture"
+    },
+    {
+      "code": "fixture_path",
+      "column": 46,
+      "line": 5,
+      "message": "must stay inside the case file's directory (no .. segment); got \"__fixtures__/../../b.fixture.json\"",
+      "path": "cases[3].fixture"
+    },
+    {
+      "code": "min_length",
+      "column": 38,
+      "line": 6,
+      "message": "must not be empty",
+      "path": "cases[4].fixture"
+    }
+  ]
+}

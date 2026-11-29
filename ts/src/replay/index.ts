@@ -15,7 +15,16 @@ export { matchKey, stableJson } from "./key.js";
 export { DEFAULT_HOSTS, DEFAULT_IGNORE, maskSecrets } from "./normalize.js";
 export type { ReplayProxy, ReplayProxyOptions } from "./proxy.js";
 export { startReplayProxy, UPSTREAM_HEADER } from "./proxy.js";
-export { blockedTargets, maskedPaths, maskedWarning, maskTrajectory, redactPayload, warnMasked } from "./redact.js";
+export {
+  blockedTargets,
+  maskEvent,
+  maskedPaths,
+  maskedWarning,
+  maskHeader,
+  maskTrajectory,
+  redactPayload,
+  warnMasked,
+} from "./redact.js";
 export { isTransientStatus, ReplaySession } from "./session.js";
 export type {
   Exchange,

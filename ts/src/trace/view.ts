@@ -52,7 +52,7 @@ export interface TraceUsage {
 export interface Check {
   readonly passed: boolean;
   readonly assertions: readonly AssertionResult[];
-  /** Failed assertions, one per line (`name: message`), or `passed`. */
+  /** Failed assertions, one per line (`name: message`), or `passed`; then a `note name: note` line per note. */
   readonly message: string;
 }
 
@@ -61,13 +61,19 @@ export interface TraceViewOptions {
   judge?: EvalContext["judge"];
   /** Assertion plugins for `use:` in `meets`. */
   assertions?: Readonly<Record<string, AssertionPlugin>>;
-  /** Allow `called()` on a trajectory that captured nothing. */
+  /** Allow `called()`, `upholds()` and `violations()` on a trajectory that captured nothing. */
   allowEmpty?: boolean;
 }
 
+/**
+ * Failed assertions (`name: message`), or `passed`, then one `note name: note` line per note, so a passing check
+ * that checked nothing (an invariant whose `each` matched no event) says so.
+ */
 const explain = (assertions: readonly AssertionResult[]): string => {
   const bad = assertions.filter((a) => !a.passed);
-  return bad.length ? bad.map((a) => `${a.name}: ${a.message}`).join("\n") : "passed";
+  const head = bad.length ? bad.map((a) => `${a.name}: ${a.message}`) : ["passed"];
+  const notes = assertions.filter((a) => a.note !== undefined).map((a) => `note ${a.name}: ${a.note}`);
+  return [...head, ...notes].join("\n");
 };
 
 export class Trace<T = unknown> {
@@ -188,16 +194,25 @@ export class Trace<T = unknown> {
 
   /**
    * Check invariants (one, or a list, e.g. from `loadInvariantsSync("policies/booking.yaml")`). Pure and sync: no
-   * judges. Throws `evals.invariant_invalid` for an invalid document.
+   * judges. Throws `evals.invariant_invalid` for an invalid document, and `evals.nothing_captured` when nothing was
+   * captured, so an empty trace never upholds an invariant by accident. An invariant whose `each` matched no event
+   * passes with a note, which `message` shows.
    */
   upholds(invariants: Invariant | readonly Invariant[]): Check {
-    const assertions = assertInvariants(invariantList(invariants), this.#t);
+    const list = invariantList(invariants);
+    this.#guard();
+    const assertions = assertInvariants(list, this.#t);
     return { passed: assertions.every((a) => a.passed), assertions, message: explain(assertions) };
   }
 
-  /** Every violation of `invariants`, in invariant order then event order. Empty when all hold. */
+  /**
+   * Every violation of `invariants`, in invariant order then event order. Empty when all hold. Throws
+   * `evals.nothing_captured` when nothing was captured.
+   */
   violations(invariants: Invariant | readonly Invariant[]): Violation[] {
-    return findViolations(invariantList(invariants), this.#t);
+    const list = invariantList(invariants);
+    this.#guard();
+    return findViolations(list, this.#t);
   }
 
   /**
