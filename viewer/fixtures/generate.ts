@@ -1,5 +1,5 @@
 /**
- * Writes a realistic results directory (evals/DESIGN.md 20.7 and 20.10) under fixtures/results/:
+ * Writes a realistic results directory (DESIGN.md 20.7 and 20.10) under fixtures/results/:
  * a passing replay run, a failing run (invariant violation, world diff, replay diff, truncated output, hidden
  * characters), a running run, a multi-episode simulated-clock case, an older index page and a run written by a
  * newer viewport-evals. Deterministic: run it again and nothing changes.

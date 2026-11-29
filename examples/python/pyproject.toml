@@ -1,0 +1,8 @@
+# Shared pytest settings for the Python examples. Not a project: every example runs on the package's own
+# environment (`uv run --project ../../../python pytest main.py`).
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+  # langsmith, pulled in by langchain-core, warns about its own API on some versions; not ours to fix.
+  "ignore::DeprecationWarning:langsmith",
+]

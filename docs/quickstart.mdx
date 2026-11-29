@@ -5,32 +5,66 @@ description: Install Viewport Evals, write a trajectory test in code and as a YA
 
 ## Install
 
+Not yet on npm or PyPI; the first release is planned for December 2026. Until then, install from source:
+
 ```sh
-uv add --dev viewport-evals            # Python: import viewportai.evals; pytest plugin included
-pnpm add -D @viewportai/evals vitest   # TypeScript: library, vitest matchers, viewport-evals CLI
+# Needs Node 22+ with corepack, and uv (it provides Python 3.11+ itself). Core is the shared runtime, also unreleased.
+git clone https://github.com/viewportai/core.git
+git clone https://github.com/viewportai/evals.git
+(cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
+(cd evals && make setup build-dist)
 ```
 
-Adapters for your stack are optional extras or peer dependencies, for example `viewport-evals[langgraph]` or the
-`ai` package you already have.
+Then create a project next to the two checkouts. Python (the Anthropic SDK is for the agent on this page):
+
+```sh
+mkdir my-agent && cd my-agent
+uv init --bare
+uv add --dev --editable ../evals/python
+uv add --dev anthropic pytest
+```
+
+TypeScript (the override points Core at the checkout until it is published):
+
+```sh
+mkdir my-agent && cd my-agent
+echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
+corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
+```
+
+`file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it. Add this
+`tsconfig.json`:
+
+<include lang="json" meta='title="tsconfig.json"'>../examples/ts/quickstart/tsconfig.json</include>
+
+Once published, the installs become `uv add --dev viewport-evals anthropic pytest` and
+`corepack pnpm add -D @viewportai/evals vitest @anthropic-ai/sdk typescript`. Adapters for other stacks are optional
+extras or peer dependencies, for example `viewport-evals[langgraph]` or the `ai` package you already have.
+
+Every file below is the complete file from `examples/*/quickstart`. Copy each into `my-agent` at the path in its
+title.
 
 ## Write a test in code
 
 Wrap the agent call in `trace()` and assert on what it did. The model here is a `script(...)` from the testing
 helpers, so the test runs with no keys; in your project you pass your real client.
 
-<include lang="python" meta='tab="Python" tab-group="lang" title="test_support.py"'>../examples/python/quickstart/main.py#test</include>
+The agent under test is a plain tool-use loop on the Messages API. `wrap(client)` from the Anthropic adapter is the
+one line that makes its model calls and tool calls visible; framework adapters such as LangGraph's need no line at
+all. In Python the agent, the script and the tests sit in one file:
 
-<include lang="ts" meta='tab="TypeScript" title="test/support.test.ts"'>../examples/ts/quickstart/test/support.test.ts</include>
+<include lang="python" meta='title="main.py"'>../examples/python/quickstart/main.py</include>
 
-The agent under test is a plain tool-use loop. `wrap(client)` from the Anthropic adapter is the one line that makes
-its model calls and tool calls visible; framework adapters such as LangGraph's need no line at all.
+In TypeScript they are three files: the agent, the scripted model, and the test.
 
-<include lang="python" meta='tab="Python" tab-group="lang" title="main.py"'>../examples/python/quickstart/main.py#agent</include>
+<include lang="ts" meta='title="src/agent.ts"'>../examples/ts/quickstart/src/agent.ts</include>
 
-<include lang="ts" meta='tab="TypeScript" title="src/agent.ts"'>../examples/ts/quickstart/src/agent.ts</include>
+<include lang="ts" meta='title="src/model.ts"'>../examples/ts/quickstart/src/model.ts</include>
 
-In TypeScript, register the matchers once in `vitest.config.ts`. In Python the pytest plugin loads on install, and
-`async def` tests run without pytest-asyncio.
+<include lang="ts" meta='title="test/support.test.ts"'>../examples/ts/quickstart/test/support.test.ts</include>
+
+Register the matchers once in `vitest.config.ts`; the `import "@viewportai/evals/vitest"` line at the top of the test
+brings their types. In Python the pytest plugin loads on install, and `async def` tests run without pytest-asyncio.
 
 <include lang="ts" meta='title="vitest.config.ts"'>../examples/ts/quickstart/vitest.config.ts</include>
 
@@ -39,12 +73,11 @@ In TypeScript, register the matchers once in `vitest.config.ts`. In Python the p
 
 ## Write the same test as a YAML case
 
-Register the agent once. In Python, add it to `pyproject.toml`:
+Register the agent once: the function that runs one case. A `str -> str` callable gets the prompt; otherwise it gets
+a `CaseInput`. Register the function itself, not a factory that builds it. In Python, append this block to your
+`pyproject.toml` (`case_agent` is defined in `main.py` above):
 
-```toml
-[tool.viewport.evals]
-agent = "app.agents:support_agent"   # a str -> str callable gets the prompt; otherwise it gets a CaseInput
-```
+<include lang="toml" meta='title="pyproject.toml"'>../examples/python/quickstart/pyproject.toml</include>
 
 In TypeScript, use `viewport.config.ts` at the project root:
 
@@ -54,22 +87,34 @@ Then write cases in `evals/`. A single-case file's id defaults to its file name:
 
 <include lang="yaml" meta='title="evals/refund-happy-path.yaml"'>../examples/ts/quickstart/evals/refund-happy-path.yaml</include>
 
-The Python example runs the same case from a test with `run_cases`, which is what the CLI and the pytest plugin do:
+`test_yaml_case` in `main.py` runs the same case from a test with `run_cases`, which is what the CLI and the pytest
+plugin do.
 
-<include lang="python" meta='title="main.py"'>../examples/python/quickstart/main.py#yaml</include>
-
-Run them:
+Run them. Python (`main.py` does not match pytest's default `test_*.py` pattern, so name it; a bare `pytest` collects
+only the YAML cases):
 
 ```sh
-uv run viewport-evals run          # or: pytest (YAML cases are collected as tests, tags become markers)
-pnpm exec viewport-evals run       # or: describeCases("evals/**/*.yaml") in a vitest file
+uv run pytest main.py              # the two tests in main.py
+uv run viewport-evals run          # the YAML cases in evals/
 ```
 
-```
-PASS refund-happy-path  3ms
+TypeScript:
 
-1 passed (replay) in 0.04s
+```sh
+corepack pnpm exec vitest run          # test/support.test.ts
+corepack pnpm exec viewport-evals run  # the YAML cases in evals/; or describeCases("evals/**/*.yaml") in a vitest file
 ```
+
+The first local CLI run of a case prints (timings vary):
+
+```
+PASS refund-happy-path  15ms
+
+1 passed (auto) in 0.02s
+```
+
+`auto` recorded the run to `evals/__fixtures__/refund-happy-path.fixture.json`. Commit it: under `CI=true` the same
+command prints `1 passed (replay)` and serves the model from that file.
 
 ## Record once, replay forever
 
@@ -79,10 +124,10 @@ fixture, refuses connections it has no recording for (for the transports listed 
 [replay fails closed](concepts/modes-and-fixtures#replay-fails-closed)), and fails on a missing fixture.
 
 ```sh
-pytest                                   # first local run records __fixtures__/<test file>/<test>.fixture.json
-pytest                                   # every run after replays: your code runs, the model does not
-pytest --rerecord                        # after an intentional behavior change
-pnpm exec viewport-evals run --rerecord  # same for YAML cases from the CLI
+uv run pytest main.py                             # first local run records __fixtures__/<test file>/<test>.fixture.json
+uv run pytest main.py                             # every run after replays: your code runs, the model does not
+uv run pytest main.py --rerecord                  # after an intentional behavior change
+corepack pnpm exec viewport-evals run --rerecord  # same for YAML cases from the CLI
 ```
 
 Commit the fixtures. A fixture holds the recorded HTTP exchanges (auth headers are never stored) and the trajectory
@@ -97,8 +142,11 @@ check ([what replay enforces](concepts/modes-and-fixtures#replay-fails-closed)):
 
 ```sh
 uv run viewport-evals run --reporter junit=reports/evals.xml
-pnpm exec viewport-evals run --reporter github --reporter markdown=reports/evals.md
+corepack pnpm exec viewport-evals run --reporter github --reporter markdown=reports/evals.md
 ```
+
+A reporter given `=path` writes that file. When it is the only reporter, the terminal stays quiet; add
+`--reporter pretty` to see the verdicts as well. The exit code fails the check either way.
 
 The [CI guide](guides/ci) has a complete workflow, including a nightly live run with pass thresholds.
 

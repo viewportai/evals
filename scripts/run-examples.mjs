@@ -1,8 +1,8 @@
 // Runs every example with no API keys and CI=true (strict replay), the way a new user's CI would.
 //
 //   examples/ts/<name>/      needs package.json with a "test" script; run with `corepack pnpm run test`
-//   examples/python/<name>/  with pyproject.toml: `uv run --project <dir> pytest`. With only main.py: it runs on the
-//                            package's own environment (`uv run --project python`), under pytest when it defines
+//   examples/python/<name>/  with a pyproject.toml that has [project]: `uv run --project <dir> pytest`. Otherwise
+//                            main.py runs on the package's own environment (`uv run --project python`), under pytest when it defines
 //                            `test_` functions, else as a script
 //
 // Usage: node scripts/run-examples.mjs [--allow-missing] [name...]
@@ -29,6 +29,7 @@ const dirs = (lang) => {
   const base = join(root, "examples", lang);
   if (!existsSync(base)) return [];
   return readdirSync(base)
+    .filter((n) => !n.startsWith(".") && !n.startsWith("__")) // caches such as .pytest_cache are not examples
     .map((n) => join(base, n))
     .filter((p) => statSync(p).isDirectory() && (only.length === 0 || only.includes(p.split(/[\\/]/).pop())))
     .sort();
@@ -53,7 +54,10 @@ const languages = [
     name: "python",
     toolchain: () => has("uv", ["--version"]),
     command: (dir) => {
-      if (existsSync(join(dir, "pyproject.toml")))
+      // A pyproject.toml with a [project] table makes the example its own project; one without (config only,
+      // such as [tool.viewport.evals]) runs on the package's environment like the rest.
+      const pyproject = join(dir, "pyproject.toml");
+      if (existsSync(pyproject) && /^\[project\]/m.test(readFileSync(pyproject, "utf8")))
         return { cmd: "uv", args: ["run", "--project", dir, "pytest", "-q"] };
       const main = join(dir, "main.py");
       if (!existsSync(main)) return { error: "no pyproject.toml or main.py" };

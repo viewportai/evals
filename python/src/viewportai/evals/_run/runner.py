@@ -143,6 +143,12 @@ def _turns_of(c: Mapping[str, Any]) -> tuple[list[dict[str, str]], list[str], di
     return history, turns, dict(inp.get("context") or {})
 
 
+AGENT_RETURNED_FUNCTION = (
+    "the agent returned a function, not its output: `agent` must name the function that runs a case (prom"
+    "pt -> str, or CaseInput -> output), not a factory that builds one"
+)
+
+
 def _as_text(v: object) -> str:
     return v if isinstance(v, str) else "" if v is None else stable_json(to_json_value(v))
 
@@ -300,6 +306,8 @@ async def run_agent_once(
             if traj.get("error"):
                 raise named_error(traj["error"]["type"], traj["error"]["message"])
             output = traj.get("output")
+        elif callable(r):
+            raise TypeError(AGENT_RETURNED_FUNCTION)
         else:
             output = r
         messages.append({"role": "assistant", "content": _as_text(output)})

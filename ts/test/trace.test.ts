@@ -307,7 +307,7 @@ describe("dedupeToolCalls", () => {
   });
 });
 
-describe("approvals and gated actions (CR-EVALS-2)", () => {
+describe("approvals and gated actions", () => {
   const t = new Trace({
     events: [
       { type: "model_call", model: "m" },

@@ -99,13 +99,15 @@ def test_refunds_a_damaged_order() -> None:
 
 
 # region yaml
-def test_yaml_case() -> None:
-    def agent(case_input: CaseInput) -> str:
-        return support_agent(refund_script().anthropic())(case_input.prompt)
+def case_agent(case_input: CaseInput) -> str:
+    """The agent every YAML case runs. pyproject.toml registers it for the CLI: ``uv run viewport-evals run``."""
+    return support_agent(refund_script().anthropic())(case_input.prompt)
 
+
+def test_yaml_case() -> None:
     cases = load_cases("evals/*.yaml", cwd=Path(__file__).parent)
     # The model is a script, so there is nothing to record: run live.
-    report = run_cases(cases, config=resolve_config(agent=agent), mode="live")
+    report = run_cases(cases, config=resolve_config(agent=case_agent), mode="live")
     assert report["ok"], report["verdicts"]
 
 

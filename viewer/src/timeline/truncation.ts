@@ -1,5 +1,5 @@
 /**
- * Truncated events (console/DESIGN.md 5.3, approved additive amendment). An event that would pass 48 KiB arrives with:
+ * Truncated events (an additive trajectory/v1 field). An event that would pass 48 KiB arrives with:
  *
  *   truncated: true
  *   truncated_digests: { "<dotted path>": "sha256:<hex>", ... }     e.g. "args", "result", "content", "error.message"

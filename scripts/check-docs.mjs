@@ -1,4 +1,4 @@
-// Docs gate (FOUNDATIONS 11): every Python and TypeScript block in README.md and docs/**/*.mdx runs with no API
+// Docs gate: every Python and TypeScript block in README.md and docs/**/*.mdx runs with no API
 // keys, no em dashes, relative links resolve, frontmatter has a title and a description. A block whose fence says
 // `norun` is shown only.
 //
@@ -20,7 +20,7 @@ import { dirname, join, relative, sep } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 const filter = process.argv[2];
-const files = ["README.md"];
+const files = ["README.md", "ts/README.md", "python/README.md"]; // the repo page, the npm page and the PyPI page
 const walk = (dir) => {
   for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
     if (e.isDirectory()) walk(join(dir, e.name));
@@ -129,7 +129,15 @@ for (const file of files) {
     if (![base, `${base}.mdx`, join(base, "index.mdx")].some((c) => existsSync(c)))
       fail(`${file}: broken link ${m[1]}`);
   }
-  // Docs pull code from examples/ by reference (FOUNDATIONS 11, workspace convention): no copied ts/python.
+  // Local images (<img src>, <picture> <source srcset>) must exist, and every <img> needs alt text.
+  for (const m of prose.matchAll(/<(img|source)\b[^>]*>/g)) {
+    if (m[1] === "img" && !/\balt="[^"]+"/.test(m[0])) fail(`${file}: <img> without alt text: ${m[0].slice(0, 80)}`);
+    for (const s of m[0].matchAll(/\b(?:src|srcset)="([^"]+)"/g)) {
+      if (/^(https?:|data:)/.test(s[1])) continue;
+      if (!existsSync(join(dirname(join(root, file)), s[1].split(/\s/)[0]))) fail(`${file}: missing image ${s[1]}`);
+    }
+  }
+  // Docs pull code from examples/ by reference: no copied ts/python.
   if (file.startsWith("docs")) {
     for (const m of text.matchAll(fence)) {
       if (["python", "py", "ts", "tsx", "typescript", "js", "javascript"].includes(m[1]))

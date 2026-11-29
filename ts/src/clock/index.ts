@@ -101,17 +101,20 @@ export class SimulatedClock implements Clock {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (ms === 0) return new Promise((r) => realImmediate(r));
     return new Promise<void>((resolve, reject) => {
-      const s: Sleeper = { due: this.ms + ms, seq: this.seq++, resolve, done: false };
+      const onAbort = () => {
+        if (s.done) return;
+        s.done = true;
+        reject(signal?.reason);
+      };
+      // Detach the abort listener when the sleep resolves, so a long-lived signal (a repeating interval's) does not
+      // collect one listener per tick.
+      const settle = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const s: Sleeper = { due: this.ms + ms, seq: this.seq++, resolve: settle, done: false };
       this.sleepers.push(s);
-      signal?.addEventListener(
-        "abort",
-        () => {
-          if (s.done) return;
-          s.done = true;
-          reject(signal.reason);
-        },
-        { once: true },
-      );
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 

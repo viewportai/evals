@@ -1,5 +1,5 @@
 /**
- * Serves a results directory read-only by the rules in console/DESIGN.md 7.2 and evals/DESIGN.md 20.10. Reference
+ * Serves a results directory read-only by the rules in DESIGN.md 20.7 and 20.10. Reference
  * for `viewport-evals ui` (TS and Python) and Console:
  *   - GET and HEAD only; only `*.json` and `*.jsonl`; no dotfiles or dot segments
  *   - each path resolved with realpath and refused if outside the dir (no symlink escape)

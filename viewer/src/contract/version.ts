@@ -1,6 +1,6 @@
 import { SCHEMAS, type SchemaKind } from "./types.js";
 
-/** A parsed `$schema` id: `https://getviewport.com/schemas/<path>/v<N>.json` (FOUNDATIONS 2.4). */
+/** A parsed `$schema` id: `https://getviewport.com/schemas/<path>/v<N>.json`. */
 export interface SchemaId {
   path: string;
   major: number;

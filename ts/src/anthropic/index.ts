@@ -13,7 +13,7 @@
  * built on `create`. The SDK's `APIPromise` is kept, so `.withResponse()` and `.asResponse()` still work. Tool calls
  * are recorded when their `tool_result` comes back in the next request (with `is_error` as the failure flag).
  *
- * Usage is normalized to FOUNDATIONS 2.3: `input_tokens` includes cache reads and writes.
+ * Usage is normalized to trajectory/v1: `input_tokens` includes cache reads and writes.
  */
 import type { SinkLike, Usage } from "@viewportai/core";
 import {

@@ -25,6 +25,7 @@ export {
   type LinkComponent,
   type LinkProps,
   useViewer,
+  type ViewerChrome,
   type ViewerConfig,
   ViewerProvider,
   type ViewerProviderProps,

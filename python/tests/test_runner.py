@@ -22,7 +22,7 @@ from viewportai.evals import (
 )
 from viewportai.evals._case.files import find_case_files
 from viewportai.evals._errors import CaseLoadError
-from viewportai.evals._run.runner import default_mode, is_ci, required_passes
+from viewportai.evals._run.runner import AGENT_RETURNED_FUNCTION, default_mode, is_ci, required_passes
 
 
 def model_call(model: str = "m") -> dict[str, Any]:
@@ -284,6 +284,26 @@ def test_an_unannotated_agent_gets_a_case_input_that_reads_as_its_prompt() -> No
     v = run_case(case(expect={"output": "echo hi"}), RunOptions(config=config, mode="live"))
     assert v["status"] == "pass", v
     assert isinstance(seen[0], CaseInput)
+
+
+def test_a_registered_factory_fails_with_a_message_that_names_the_mistake() -> None:
+    # A common slip: `agent = "app:support_agent"` where support_agent(client) builds the runner instead of running it.
+    def factory(_inp: CaseInput) -> object:
+        def run(prompt: str) -> str:
+            return prompt
+
+        return run
+
+    v = run_case(case(), RunOptions(config=resolve_config(agent=factory), mode="live"))
+    assert v["status"] == "fail", v
+    messages = [a["message"] for a in v["runs"][0]["assertions"] if not a["passed"]]
+    assert any(AGENT_RETURNED_FUNCTION in m for m in messages), messages
+
+    def prompt_agent(prompt: str) -> str:
+        return f"echo {prompt}"
+
+    v = run_case(case(expect={"output": "echo hi"}), RunOptions(config=resolve_config(agent=prompt_agent), mode="live"))
+    assert v["status"] == "pass", v
 
 
 def test_model_matrix_runs_each_case_per_model_with_its_own_fixture_and_when_blocks() -> None:

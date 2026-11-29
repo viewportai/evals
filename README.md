@@ -124,24 +124,47 @@ identical verdicts in Python and TypeScript, enforced by a shared conformance su
 
 ## Install
 
-Not yet on npm or PyPI; the first release lands December 11, 2026. Until then, install from source:
+Not yet on npm or PyPI; the first release is planned for December 2026. Until then, install from source:
 
 ```sh
-# Needs Node 22+ with corepack, Python 3.11+ and uv. Core is the shared runtime, also unreleased.
+# Needs Node 22+ with corepack, and uv (it provides Python 3.11+ itself). Core is the shared runtime, also unreleased.
 git clone https://github.com/viewportai/core.git
 git clone https://github.com/viewportai/evals.git
 (cd core && corepack pnpm install && corepack pnpm --filter @viewportai/core build)
 (cd evals && make setup build-dist)
 ```
 
-Then add it to a project that sits next to the two checkouts:
+Then create a project next to the two checkouts. Python (the Anthropic SDK is for the quickstart's agent):
 
 ```sh
-uv add --dev --editable ../evals/python   # Python: import viewportai.evals; CLI: uv run viewport-evals
-pnpm add -D link:../evals/ts              # TypeScript: @viewportai/evals; CLI: pnpm exec viewport-evals
+mkdir my-agent && cd my-agent
+uv init --bare
+uv add --dev --editable ../evals/python
+uv add --dev anthropic pytest
 ```
 
-Once published, these become `uv add --dev viewport-evals` and `pnpm add -D @viewportai/evals`.
+TypeScript (the override points Core at the checkout until it is published):
+
+```sh
+mkdir my-agent && cd my-agent
+echo '{ "private": true, "type": "module", "packageManager": "pnpm@10.34.9", "pnpm": { "overrides": { "@viewportai/core": "file:../core/ts" } } }' > package.json
+corepack pnpm add -D vitest @anthropic-ai/sdk typescript file:../evals/ts
+```
+
+`file:` copies the built package, so run `make build-dist` in `evals` and reinstall after changing it. A TypeScript
+project needs a `tsconfig.json` like the quickstart's:
+
+<!-- include: examples/ts/quickstart/tsconfig.json -->
+```json
+{
+  "compilerOptions": { "target": "ES2023", "module": "NodeNext", "strict": true, "noEmit": true, "skipLibCheck": true },
+  "include": ["src", "test", "viewport.config.ts", "vitest.config.ts"]
+}
+```
+
+The [docs quickstart](docs/quickstart.mdx) continues from here: the files to copy into `my-agent` and the commands
+that run them. Once published, the installs become `uv add --dev viewport-evals` and
+`corepack pnpm add -D @viewportai/evals`.
 
 ## Getting started in 5 minutes
 
@@ -156,7 +179,7 @@ node scripts/run-examples.mjs approval-gate quickstart
 
 The quickstart is a support agent on the Anthropic Messages API, tested in code
 ([main.py](examples/python/quickstart/main.py), [support.test.ts](examples/ts/quickstart/test/support.test.ts)) and
-as a YAML case that both languages read:
+as a YAML case. Each language's example has its own copy of the case file, and the two copies are identical:
 
 <!-- include: examples/ts/quickstart/evals/refund-happy-path.yaml -->
 ```yaml
@@ -172,15 +195,21 @@ expect:
   output: { contains: "R-1001" }
 ```
 
-**3. Make it fail.** In `examples/ts/quickstart/evals/refund-happy-path.yaml`, change `lte: 100` to `lte: 10` and run
-the case with the CLI:
+**3. Make it fail.** In the case file, change `lte: 100` to `lte: 10` and run it with the CLI. TypeScript:
 
 ```sh
-cd examples/ts/quickstart
+cd examples/ts/quickstart          # edit evals/refund-happy-path.yaml first
 corepack pnpm exec viewport-evals run
 ```
 
-The failure names the assertion and the evidence (timings vary from run to run):
+Python (the example's `pyproject.toml` registers its agent for the CLI):
+
+```sh
+cd examples/python/quickstart      # edit evals/refund-happy-path.yaml first
+uv run --project ../../../python viewport-evals run
+```
+
+Both name the assertion and the evidence. The TypeScript run prints (timings vary from run to run):
 
 ```text
 FAIL refund-happy-path  12ms
@@ -190,9 +219,27 @@ FAIL refund-happy-path  12ms
 1 failed (auto) in 0.01s
 ```
 
+The Python run prints the same failure line; its scripted reply is a few tokens shorter.
+
 **4. Point it at your agent.** Swap the scripted model for your real client and keep the assertions. The first local
 run records the model traffic to a fixture in `__fixtures__/` next to the case; CI replays it (`CI=true` selects
 strict replay) and fails on any request it has not seen. The [docs quickstart](docs/quickstart.mdx) walks through it.
+
+## See it
+
+The approval-gate example from the top of this page as a YAML case, run with `viewport-evals run`:
+
+<img src="docs/assets/cli-run.gif" width="700" alt="A terminal shows a YAML case with the invariant 'approval before any send', then viewport-evals run prints FAIL spring-campaign: events[5] send_campaign to lapsed-riders has no earlier request_approval for the same audience.">
+
+`viewport-evals ui` serves the same run's results directory. The case timeline marks the step that broke the rule
+and prints the violation under it:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/viewer-failing-case-dark.png">
+  <img src="docs/assets/viewer-failing-case-light.png" width="800" alt="The Viewport Evals results viewer on the failing case spring-campaign: a timeline of four model calls and three tool calls, with the second send_campaign call (lapsed-riders) highlighted in red, tagged invariant, and the message 'invariant approval before any send' below it.">
+</picture>
+
+Both are real captures; [scripts/capture-visuals.mjs](scripts/capture-visuals.mjs) regenerates them.
 
 ## Use cases
 
@@ -243,9 +290,8 @@ embeds. It works without any of the others.
 
 ## Background
 
-Viewport started in early 2026. These packages are the v0.1 rebuild: a set of small, composable primitives for
-building agents that act, distilled from patterns the author built while leading an agent platform. They are
-designed to work alone or together.
+I started Viewport in early 2026. These packages are the v0.1 rebuild: small, composable pieces for agents that act,
+shaped by what I learned leading an agent platform in production.
 
 ## Status
 
@@ -264,7 +310,9 @@ v0.1, unreleased.
 | Model matrix and flake detection | Built |
 | Score exporters: Langfuse, Braintrust, LangSmith, Phoenix, OpenTelemetry | Built |
 | Results directory and viewer (`viewport-evals ui`) | Built |
-| Adapters: Anthropic, OpenAI, Vercel AI SDK, LangGraph, OpenAI Agents SDK, Claude Agent SDK, OpenTelemetry | Built |
+| Adapters in both languages: Anthropic, OpenAI, LangGraph, OpenAI Agents SDK, Claude Agent SDK, OpenTelemetry | Built |
+| Vercel AI SDK adapter (TypeScript only; the AI SDK is a JavaScript library) | Built |
+| Promptfoo assertion bridge (TypeScript) and Pydantic Evals evaluator bridge (Python) | Built |
 | Cross-language conformance suite (`make conformance`) | Built |
 | Temporal time-skipping bridge | Planned |
 | Pydantic AI and Mastra adapters | Planned |

@@ -1,4 +1,4 @@
-// CR-EVALS-1: the built wheel must work as installed, with its pytest11 entry point. Builds viewport-core and
+// The built wheel must work as installed, with its pytest11 entry point. Builds viewport-core and
 // viewport-evals wheels, installs them into a clean venv inside the repo (python/.wheel-check, deleted afterwards),
 // then runs `pytest --version` and a project with one YAML case that the plugin must collect and pass. Last, the
 // installed `viewport-evals ui` must serve the shipped viewer (index.html loading /_viewer/) with no --bundle flag.

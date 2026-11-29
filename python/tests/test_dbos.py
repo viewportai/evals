@@ -130,7 +130,7 @@ expect:
 
 
 async def test_inquiry_to_paid_booking_to_reminder_is_one_yaml_case(dbos: Any) -> None:
-    """CR-EVALS-4 acceptance: the episodes of a booking (inquiry, owner approval, payment webhook, a durable 24-hour
+    """Multi-episode acceptance: the episodes of a booking (inquiry, staff approval, payment webhook, a durable 24-hour
     reminder) as one case file, on a per-run simulated clock, in milliseconds of wall time."""
     from viewportai.core import emit
 

@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 // @ts-expect-error plain ESM module without types
 import { createHandler } from "./scripts/handler.mjs";
 
-/** The prebuilt static app. Served at BUNDLE_PATH, separate from the results files (console/DESIGN.md 7.2). */
+/** The prebuilt static app. Served at BUNDLE_PATH, separate from the results files. */
 export const BUNDLE_PATH = "/_viewer/";
 
 export default defineConfig({

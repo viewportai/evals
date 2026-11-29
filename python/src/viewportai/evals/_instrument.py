@@ -38,7 +38,7 @@ def _install(slug: str) -> bool:
             return False
         hook()
     except Exception as err:
-        # CR-EVALS-3: the framework is there but its adapter did not install, so this run would capture nothing.
+        # The framework is there but its adapter did not install, so this run would capture nothing.
         _log.warning(
             "viewport-evals: %s is installed but its capture adapter failed to install (%s: %s); "
             "this run will not capture %s events",

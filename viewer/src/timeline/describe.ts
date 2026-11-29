@@ -15,6 +15,56 @@ import { formatCost, formatTokens, preview } from "../text/format.js";
 import type { Category } from "./build.js";
 import { isTruncated, truncationsOf } from "./truncation.js";
 
+/**
+ * What the policy decided before anyone was asked, as a reader-facing label. The vocabulary is `allow`, `ask` and
+ * `deny`; any other value is shown as given.
+ */
+export function policyLabel(decision: string | undefined): string {
+  if (!decision) return "";
+  switch (decision) {
+    case "ask":
+      return "Policy: ask a human";
+    case "allow":
+      return "Policy: allowed";
+    case "deny":
+      return "Policy: denied";
+    default:
+      return `Policy: ${decision}`;
+  }
+}
+
+/**
+ * The approval's outcome: `pending`, `approved` (a human said yes), `allowed (no human)` (policy allowed it, nobody
+ * was asked), `denied`, `expired` or `cancelled`; other values pass through.
+ */
+export function approvalStatus(status: string | undefined): string {
+  if (!status) return "";
+  switch (status.toLowerCase()) {
+    case "allowed":
+    case "allow":
+      return ALLOWED_NO_HUMAN;
+    case "deny":
+    case "rejected":
+      return "denied";
+    case "timeout":
+    case "timed_out":
+      return "expired";
+    case "canceled":
+    case "cancel":
+      return "cancelled";
+    default:
+      return status.toLowerCase();
+  }
+}
+
+export const ALLOWED_NO_HUMAN = "allowed (no human)";
+
+/** True when the approval let the action run, by a human (`approved`) or by policy (`allowed`). */
+export const approvalLetThrough = (status: string | undefined): boolean => {
+  const s = approvalStatus(status);
+  return s === "approved" || s === ALLOWED_NO_HUMAN;
+};
+
 export interface RowText {
   /** Small kind label before the name: `tool`, `model call`, `world`. */
   kind: string;
@@ -100,17 +150,17 @@ function describeInner(e: TrajectoryEvent, category: Category, cut: Map<string, 
     }
     case "approval": {
       const a = e as ApprovalEvent;
-      const status = a.status ?? a.decision ?? "";
-      const tone =
-        status === "approved" || status === "allowed"
-          ? "success"
-          : status === "denied" || status === "expired"
-            ? "danger"
-            : status === "pending"
-              ? "warning"
-              : "default";
+      const status = approvalStatus(a.status);
+      const tone = approvalLetThrough(status)
+        ? "success"
+        : status === "denied" || status === "expired"
+          ? "danger"
+          : status === "pending"
+            ? "warning"
+            : "default";
+      const policy = policyLabel(a.decision);
       const by = a.decided_by ? `by ${a.decided_by}` : "";
-      const detail = [a.decision ? `decision ${a.decision}` : "", by, a.reason ? `"${a.reason}"` : ""]
+      const detail = [policy, status ? [status, by].filter(Boolean).join(" ") : by, a.reason ? `"${a.reason}"` : ""]
         .filter(Boolean)
         .join(" · ");
       const out: RowText = {

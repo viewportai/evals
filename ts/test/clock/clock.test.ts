@@ -1,4 +1,5 @@
 /** SimulatedClock: the shared vectors (spec/conformance/clock, also run by Python), holds and patching. */
+import { getEventListeners } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isoTimestamp, parseDuration, ViewportError } from "@viewportai/core";
@@ -86,6 +87,17 @@ describe("SimulatedClock", () => {
     expect(await held).toBe("done");
     await idle;
     expect(fired).toEqual([clock.start + 1000]);
+  });
+
+  it("detaches its abort listener when a sleep resolves, so a repeating timer does not leak listeners", async () => {
+    const clock = simulatedClock();
+    const ac = new AbortController();
+    for (let i = 0; i < 20; i++) {
+      const done = clock.sleep(1000, ac.signal);
+      await clock.advance(1000);
+      await done;
+    }
+    expect(getEventListeners(ac.signal, "abort")).toHaveLength(0);
   });
 
   it("patches Date and, opt in, timers", async () => {

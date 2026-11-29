@@ -482,7 +482,37 @@ describe("describeEvent", () => {
     });
     expect(
       d({ type: "approval", tool_name: "send", decision: "ask", status: "denied", decided_by: "slack:U1" }),
-    ).toMatchObject({ tone: "danger", badge: "denied", detail: "decision ask · by slack:U1" });
+    ).toMatchObject({ tone: "danger", badge: "denied", detail: "Policy: ask a human · denied by slack:U1" });
+    expect(d({ type: "approval", tool_name: "send", decision: "ask", status: "pending" })).toMatchObject({
+      tone: "warning",
+      badge: "pending",
+      detail: "Policy: ask a human · pending",
+    });
+    expect(
+      d({ type: "approval", tool_name: "send", decision: "allow", status: "approved", decided_by: "handler" }),
+    ).toMatchObject({ tone: "success", badge: "approved", detail: "Policy: allowed · approved by handler" });
+    // Decisions outside allow / ask / deny are shown as given.
+    expect(d({ type: "approval", tool_name: "send", decision: "approved", status: "approved" })).toMatchObject({
+      detail: "Policy: approved · approved",
+    });
+    // `allowed` means the policy let it through with no human: never shown as "approved", not a failure either.
+    expect(d({ type: "approval", tool_name: "send", decision: "allow", status: "allowed" })).toMatchObject({
+      tone: "success",
+      badge: "allowed (no human)",
+      detail: "Policy: allowed · allowed (no human)",
+    });
+    expect(d({ type: "approval", tool_name: "send", decision: "deny", status: "denied" })).toMatchObject({
+      detail: "Policy: denied · denied",
+    });
+    expect(d({ type: "approval", tool_name: "send", decision: "ask", status: "expired" })).toMatchObject({
+      tone: "danger",
+      badge: "expired",
+    });
+    expect(d({ type: "approval", tool_name: "send", decision: "ask", status: "canceled" })).toMatchObject({
+      tone: "default",
+      badge: "cancelled",
+      detail: "Policy: ask a human · cancelled",
+    });
     expect(
       d({ type: "skill_load", skill: "refunds", tools: ["a", "b"], tokens: 412, via: "model", status: "rejected" }),
     ).toMatchObject({ detail: "2 tools bound · 412 tokens · via model", badge: "rejected" });

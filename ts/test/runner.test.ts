@@ -16,7 +16,15 @@ import {
   parseFixture,
 } from "../src/fixture.js";
 import { toPosix } from "../src/paths.js";
-import { defaultMode, isCi, requiredPasses, runAgentOnce, runCase, runCases } from "../src/run/runner.js";
+import {
+  AGENT_RETURNED_FUNCTION,
+  defaultMode,
+  isCi,
+  requiredPasses,
+  runAgentOnce,
+  runCase,
+  runCases,
+} from "../src/run/runner.js";
 
 const modelCall = () => emit({ type: "model_call", model: "m" });
 const lc = (c: LoadedCase["case"], file = "/virtual/evals/c.yaml"): LoadedCase => ({ case: c, file, index: 0 });
@@ -194,6 +202,14 @@ describe("runner", () => {
     expect(f?.case_hash).toBe(caseHash(c));
     expect(f?.recorded_at).toBe("2026-01-01T00:00:00.000Z");
     expect(f?.recorder).toMatchObject({ package: "@viewportai/evals", language: "typescript" });
+  });
+
+  it("names the mistake when the registered agent is a factory that returns a function", async () => {
+    const config = resolveConfig({ agent: () => (prompt: string) => prompt });
+    const v = await runCase(lc({ id: "v", input: "hi" }), { mode: "live", config, ci: false });
+    expect(v.status).toBe("fail");
+    const failed = v.runs[0]?.assertions.filter((a) => !a.passed).map((a) => a.message) ?? [];
+    expect(failed.some((m) => m.includes(AGENT_RETURNED_FUNCTION))).toBe(true);
   });
 
   it("turns an unexpected internal failure into an error verdict", async () => {

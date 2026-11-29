@@ -41,11 +41,13 @@ uv run viewport-evals ui            # or: pnpm exec viewport-evals ui
 
 `viewport-evals ui [dir] [--port 7073] [--open]` serves the results directory on `http://127.0.0.1:7073/`: read-only,
 reachable from this machine only, results under `/results/` as JSON and JSONL with `nosniff`, never HTML or scripts
-from the results directory, no symlinks out and no dotfiles. Without a viewer build it serves a page listing recent
-runs, with links to their files. `--bundle <dir>` serves a viewer build at the same address.
+from the results directory, no symlinks out and no dotfiles.
 
-The interactive viewer (`@viewportai/evals-viewer`, with timelines for multi-episode and simulated-time runs) is built
-separately and is not bundled in 0.1; point `--bundle` at its build to use it. Because the results directory is the read API, any tool can read it today:
+The interactive viewer (`@viewportai/evals-viewer`: runs, cases, a timeline of every attempt including multi-episode
+and simulated-time runs, world diffs, invariants, replay diffs and assertions) ships prebuilt inside both packages, so
+`viewport-evals ui` opens it with no extra install. `--bundle <dir>` serves a different viewer build instead. A source
+checkout that has not run `make build` has no bundle, and `ui` falls back to a page listing recent runs with links to
+their files. Because the results directory is the read API, any tool can read it too:
 `jq '.counts' .viewport/evals/runs/<run id>/run.json` works as well as a viewer does.
 
 For hosts with their own server, `@viewportai/evals/results` exports the same serving rules (`resultsHandler`,

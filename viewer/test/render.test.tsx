@@ -346,6 +346,96 @@ describe("CaseTimeline on its own (Console sessions)", () => {
     expect(screen.getAllByRole("button").filter((b) => b.hasAttribute("data-row-button"))).toHaveLength(1);
   });
 
+  it("shows started_at as time since the run start, and the position only for events without one", () => {
+    // The shape Console gets from a daemon session: timestamps on messages, tools and models, none on approvals.
+    render(
+      <CaseTimeline
+        trajectory={{
+          started_at: "2026-11-27T10:00:00.000Z",
+          events: [
+            { type: "message", role: "user", content: "refund it", started_at: "2026-11-27T10:00:00.400Z" },
+            {
+              type: "tool_call",
+              call_id: "c1",
+              tool_name: "refund",
+              args: {},
+              started_at: "2026-11-27T10:00:02.000Z",
+              latency_ms: 300,
+            },
+            { type: "approval", approval_id: "a1", tool_name: "refund", decision: "ask", status: "approved" },
+            { type: "message", role: "assistant", content: "done", started_at: "2026-11-27T10:01:05.000Z" },
+          ],
+        }}
+      />,
+    );
+    const events = screen.getByRole("list", { name: "Events" });
+    expect(within(events).getByText("0.4s")).toBeTruthy();
+    expect(within(events).getByText("2.0s")).toBeTruthy();
+    expect(within(events).getByText("1m 5s")).toBeTruthy();
+    expect(within(events).queryByText("#0")).toBeNull();
+    expect(within(events).queryByText("#1")).toBeNull();
+    expect(within(events).getByText("#2").getAttribute("title")).toBe("events[2], no recorded time");
+    expect(within(events).getByText("Policy: ask a human · approved")).toBeTruthy();
+  });
+
+  it("shows a policy-allowed wait as allowed with no human, in the success tone", () => {
+    const at = (s: number): string => new Date(Date.UTC(2026, 10, 27, 10, 0, s)).toISOString();
+    const gap = (status: string, by: string) => {
+      const { unmount } = render(
+        <CaseTimeline
+          trajectory={{
+            started_at: at(0),
+            events: [
+              { type: "suspend", wait_id: "a1", reason: "approval", started_at: at(1) },
+              { type: "approval", approval_id: "a1", decision: "allow", status, decided_by: by, started_at: at(2) },
+              { type: "resume", wait_id: "a1", started_at: at(3) },
+            ],
+          }}
+        />,
+      );
+      return { unmount };
+    };
+    const allowed = gap("allowed", "policy");
+    const label = screen.getAllByText("allowed (no human)").find((el) => el.closest("[class*='text-success-ink']"));
+    expect(label).toBeTruthy();
+    expect(screen.queryByText("approved")).toBeNull();
+    allowed.unmount();
+    gap("denied", "slack:U1");
+    expect(screen.getAllByText("denied").some((el) => el.closest("[class*='text-danger-ink']"))).toBe(true);
+  });
+
+  it("scrolls the case tabs inside their own row at phone width", async () => {
+    view(`/runs/${FAIL}/cases/refund-over-limit?attempt=2`);
+    const list = await screen.findByRole("tablist", { name: "Case views" });
+    const tabs = within(list).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent?.replace(/\d.*$/, ""))).toEqual([
+      "Timeline",
+      "World",
+      "Invariants",
+      "Diff",
+      "Assertions",
+    ]);
+    // The row owns its overflow (scrolls sideways, never widens the page) and tabs never shrink or wrap.
+    expect(list.className).toMatch(/\boverflow-x-auto\b/);
+    expect(list.className).toMatch(/\bmin-w-0\b/);
+    expect(list.className).toMatch(/\bmax-w-full\b/);
+    for (const t of tabs) expect(t.className).toMatch(/\bshrink-0\b.*\bwhitespace-nowrap\b/);
+    // At 390 px the row is narrower than its tabs: the hidden end fades, and the fade moves as it scrolls.
+    Object.defineProperty(list, "clientWidth", { configurable: true, value: 358 });
+    Object.defineProperty(list, "scrollWidth", { configurable: true, value: 600 });
+    fireEvent.scroll(list);
+    expect(list.getAttribute("data-overflow-end")).toBe("true");
+    expect(list.hasAttribute("data-overflow-start")).toBe(false);
+    list.scrollLeft = 242;
+    fireEvent.scroll(list);
+    expect(list.getAttribute("data-overflow-start")).toBe("true");
+    expect(list.hasAttribute("data-overflow-end")).toBe(false);
+    // Arrow keys still move along the row, including to tabs scrolled out of view.
+    tabs[0]?.focus();
+    fireEvent.keyDown(tabs[0] as HTMLElement, { key: "End" });
+    expect(document.activeElement).toBe(tabs[4]);
+  });
+
   it("says when a live session has no events yet", () => {
     render(<CaseTimeline trajectory={{ events: [] }} live />);
     expect(screen.getByText("Waiting for the first event")).toBeTruthy();
@@ -381,5 +471,55 @@ describe("TrajectoryDiff on its own", () => {
     );
     expect(screen.getByText("1 added")).toBeTruthy();
     expect(screen.getByText("Output unchanged")).toBeTruthy();
+  });
+});
+
+describe("chrome", () => {
+  it("draws its own page header by default and leaves it to the host when embedded", async () => {
+    const full = view(`/runs/${FAIL}/cases/refund-over-limit?attempt=2`);
+    await screen.findByRole("tablist", { name: "Case views" });
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
+    full.unmount();
+
+    render(
+      <EvalsViewer
+        baseUrl="/results/"
+        basePath="/"
+        location={`/runs/${FAIL}/cases/refund-over-limit?attempt=2`}
+        fetch={dirFetch(FIXTURES)}
+        navigate={vi.fn()}
+        chrome="embedded"
+      />,
+    );
+    await screen.findByRole("tablist", { name: "Case views" });
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    // Content under the title stays: the status pill, the attempt switcher and the tabs.
+    expect(await screen.findByRole("navigation", { name: "Attempts" })).toBeTruthy();
+    expect(await screen.findByText(/^FAIL/)).toBeTruthy();
+  });
+
+  it("drops the run list title when embedded", async () => {
+    render(<EvalsViewer baseUrl="/results/" basePath="/" location="/" fetch={dirFetch(FIXTURES)} chrome="embedded" />);
+    await screen.findByRole("list", { name: "Runs" });
+    expect(screen.queryByRole("heading", { name: "Eval runs" })).toBeNull();
+    // The aside stays: the running count.
+    expect(screen.getByText("1 running")).toBeTruthy();
+  });
+
+  it("keeps a live run's status and polling notice when embedded", async () => {
+    render(
+      <EvalsViewer
+        baseUrl="/results/"
+        basePath="/"
+        location={`/runs/${LIVE}`}
+        fetch={dirFetch(FIXTURES)}
+        chrome="embedded"
+      />,
+    );
+    expect(await screen.findByText("updating every 2 s")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
   });
 });

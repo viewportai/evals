@@ -1,5 +1,5 @@
 /**
- * Small primitives in the Viewport visual language (console/DESIGN.md 9.3): warm paper, ink as primary, semantic
+ * Small primitives in the Viewport visual language: warm paper, ink as primary, semantic
  * tones with soft and line variants, 4px radius, Inter for UI and JetBrains Mono for ids and args. Every class is a
  * literal string so a host's Tailwind content scan over dist finds it.
  */
@@ -13,7 +13,7 @@ import {
   RiLoader4Line,
 } from "@remixicon/react";
 import { type ClassValue, clsx } from "clsx";
-import { type KeyboardEvent, type ReactNode, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { twMerge } from "tailwind-merge";
 import { segments } from "../text/visible.js";
 
@@ -239,7 +239,9 @@ export interface TabItem<T extends string> {
 
 /**
  * ARIA tabs with RunPreview's keyboard model: arrows move and select, Home and End jump. Selection is controlled
- * by the host route, so each tab change goes through `onSelect` (which navigates).
+ * by the host route, so each tab change goes through `onSelect` (which navigates). On narrow screens the row scrolls
+ * sideways inside its own box (never the page): edges fade where more tabs are hidden, and the selected tab is
+ * scrolled into view.
  */
 export function Tabs<T extends string>({
   items,
@@ -257,6 +259,41 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [edges, setEdges] = useState<{ start: boolean; end: boolean }>({ start: false, end: false });
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const update = (): void => {
+      const start = el.scrollLeft > 1;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges((e) => (e.start === start && e.end === end ? e : { start, end }));
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    // Watch the row and each tab: a badge that grows or shrinks changes the overflow without resizing the row.
+    const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    ro?.observe(el);
+    for (const tab of refs.current.slice(0, items.length)) if (tab) ro?.observe(tab);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, [items]);
+  const selectedIndex = items.findIndex((t) => t.id === selected);
+  useEffect(() => {
+    const tab = refs.current[selectedIndex];
+    const list = listRef.current;
+    if (!tab || !list || list.scrollWidth <= list.clientWidth) return;
+    // Scroll only the tab row, never the page: set scrollLeft rather than calling scrollIntoView. Rect differences
+    // plus scrollLeft give the tab's place in the row's content, whatever the row's positioning.
+    const rowRect = list.getBoundingClientRect();
+    const tabRect = tab.getBoundingClientRect();
+    const left = tabRect.left - rowRect.left + list.scrollLeft;
+    const right = left + tabRect.width;
+    if (left < list.scrollLeft) list.scrollLeft = Math.max(0, left - 16);
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth + 16;
+  }, [selectedIndex]);
   const onKey = (e: KeyboardEvent, i: number): void => {
     const n = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     const j =
@@ -266,13 +303,26 @@ export function Tabs<T extends string>({
     const item = items[j];
     if (!item) return;
     onSelect(item.id);
-    refs.current[j]?.focus();
+    refs.current[j]?.focus({ preventScroll: true });
   };
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={label}
-      className={cn("-mb-px flex gap-5 overflow-x-auto border-b border-border [scrollbar-width:none]", className)}
+      data-overflow-start={edges.start || undefined}
+      data-overflow-end={edges.end || undefined}
+      className={cn(
+        "-mb-px flex w-full min-w-0 max-w-full gap-4 overflow-x-auto overscroll-x-contain border-b border-border [scrollbar-width:none] sm:gap-5 [&::-webkit-scrollbar]:hidden",
+        edges.start && edges.end
+          ? "[mask-image:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-24px),transparent)]"
+          : edges.end
+            ? "[mask-image:linear-gradient(to_right,#000_calc(100%-24px),transparent)]"
+            : edges.start
+              ? "[mask-image:linear-gradient(to_right,transparent,#000_24px)]"
+              : "",
+        className,
+      )}
     >
       {items.map((t, i) => {
         const on = t.id === selected;

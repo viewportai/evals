@@ -1,8 +1,8 @@
 /**
- * Reading `attempt-<n>.trajectory.jsonl` (FOUNDATIONS 2.3): the first line is the header without `events`, then one
+ * Reading `attempt-<n>.trajectory.jsonl`: the first line is the header without `events`, then one
  * event per line. While a run is live the file grows, so the reader keeps the byte offset of the last complete line
- * and asks for the rest with an HTTP Range (console/DESIGN.md 7.2). A partial last line is left for the next read.
- * Events are deduplicated by `id`, because writers are at-least-once (evals/DESIGN.md 20.12).
+ * and asks for the rest with an HTTP Range. A partial last line is left for the next read.
+ * Events are deduplicated by `id`, because writers are at-least-once (DESIGN.md 20.12).
  */
 
 import type { Trajectory, TrajectoryEvent } from "../contract/types.js";

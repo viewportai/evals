@@ -76,6 +76,10 @@ import { isPlainObject } from "../util.js";
 import { rebuildState } from "../world/expect.js";
 import type { AnyWorld, WorldInstance } from "../world/world.js";
 
+/** A registered factory instead of the agent itself is the common mistake: say so instead of failing to serialize. */
+export const AGENT_RETURNED_FUNCTION =
+  "the agent returned a function, not its output: `agent` must name the function that runs a case (prompt -> str, or CaseInput -> output), not a factory that builds one";
+
 export type Mode = "auto" | "replay" | "record" | "rescore" | "live";
 export const MODES: readonly Mode[] = ["auto", "replay", "record", "rescore", "live"];
 export type Status = "pass" | "fail" | "error" | "skip" | "xfail" | "xpass";
@@ -421,7 +425,8 @@ export async function runAgentOnce(
       for (const e of r.events) sink.emit(e);
       if (r.error) throw named(r.error.type, r.error.message);
       output = r.output;
-    } else output = r;
+    } else if (typeof r === "function") throw new TypeError(AGENT_RETURNED_FUNCTION);
+    else output = r;
     messages.push({ role: "assistant", content: asText(output) });
   };
 

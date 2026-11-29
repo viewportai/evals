@@ -1,4 +1,4 @@
-# One task interface (FOUNDATIONS 10.2). `make check` runs everything in order.
+# One task interface for both languages. `make check` runs everything CI runs, in order.
 PNPM := corepack pnpm
 UV := uv
 .PHONY: build-dist setup setup-ts setup-py codegen fix lint lint-ts lint-py types types-ts types-py test test-ts test-py \
@@ -6,6 +6,8 @@ UV := uv
 
 setup: setup-ts setup-py
 setup-ts:
+	# A placeholder CLI so pnpm can link the viewport-evals bin before the first build (build-dist replaces it).
+	node -e "const f='ts/dist/cli/bin.js',fs=require('fs');if(!fs.existsSync(f)){fs.mkdirSync('ts/dist/cli',{recursive:true});fs.writeFileSync(f,'#!/usr/bin/env node\\nconsole.error(\"viewport-evals: run make build-dist first\");process.exit(1);\\n')}"
 	$(PNPM) install
 setup-py:
 	cd python && $(UV) sync --all-extras

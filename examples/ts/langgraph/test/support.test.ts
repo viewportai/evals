@@ -23,3 +23,21 @@ test("the ReAct agent looks up the order and refunds it", async () => {
   expect(t.output).toContain("R-1001");
   model.assertConsumed();
 });
+
+test("concurrent traces keep each graph's tools in its own trajectory", async () => {
+  const orders = ["A-1001", "A-1002"];
+  const traces = await Promise.all(
+    orders.map(async (order_id) => {
+      const model = script(toolCall("lookup_order", { order_id }), reply(order_id));
+      const run = supportAgent(model.langgraph());
+      const captured = await trace(() => run(order_id), { fixture: false });
+      model.assertConsumed();
+      return captured;
+    }),
+  );
+  for (const [index, captured] of traces.entries()) {
+    expect(captured.agents.map((agent) => agent.name)).toEqual(["support"]);
+    expect(captured.toolCalls.map((call) => call.args)).toEqual([{ order_id: orders[index] }]);
+    expect(captured.output).toBe(orders[index]);
+  }
+});

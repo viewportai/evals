@@ -1,5 +1,5 @@
 /**
- * Reading the results directory over HTTP. The directory is the API (console/DESIGN.md 7.2): every read is a static
+ * Reading the results directory over HTTP. The directory is the API (DESIGN.md 20.10): every read is a static
  * file relative to `baseUrl`, and every outcome is a value, never a throw, so screens can render each state.
  */
 import type { SchemaKind } from "../contract/types.js";

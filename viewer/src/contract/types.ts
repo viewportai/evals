@@ -1,5 +1,5 @@
 /**
- * The results directory contract (evals/DESIGN.md 20.7 and 20.10, console/DESIGN.md 7.1 and 7.2) as TypeScript,
+ * The results directory contract (DESIGN.md 20.7 and 20.10) as TypeScript,
  * hand-written from the evals repo's JSON Schemas: spec/schemas/evals/{run,index,verdict,report,world,invariants,
  * trajectory_diff}/v1.json (evals be508bc and later). This is the only module that declares contract shapes; when
  * the evals package ships generated types, re-export them here and keep the names.
@@ -343,7 +343,7 @@ export interface TrajectoryDiffFile {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// trajectory/v1 (FOUNDATIONS 2.3)
+// trajectory/v1
 
 export interface Usage {
   input_tokens?: number;
@@ -484,7 +484,7 @@ export interface Trajectory {
   events: TrajectoryEvent[];
 }
 
-/** Trajectory attributes and event attributes the viewer reads (evals/DESIGN.md 20.7). */
+/** Trajectory attributes and event attributes the viewer reads (DESIGN.md 20.7). */
 export const ATTR = {
   clock: "viewport.evals.clock",
   wallMs: "viewport.evals.wall_ms",

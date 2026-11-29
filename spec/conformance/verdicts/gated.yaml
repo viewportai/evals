@@ -1,4 +1,4 @@
-description: approvals are human decisions (decision ask, once per approval_id); gated is every policy outcome (CR-EVALS-2)
+description: approvals are human decisions (decision ask, once per approval_id); gated is every policy outcome
 trajectories:
   - events:
       - { type: model_call, model: m }

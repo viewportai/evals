@@ -35,7 +35,7 @@ import type { ReplayMode } from "../replay/types.js";
 import { defaultMode, type Mode } from "../run/runner.js";
 import { currentTraceFixture, nextRunIndex, slug } from "./context.js";
 import { dedupeEvents } from "./dedupe.js";
-import { type InstrumentOption, instrument } from "./instrument.js";
+import { type InstrumentOption, instrument, withInstrumentation } from "./instrument.js";
 import { Trace } from "./view.js";
 
 export interface TraceOptions {
@@ -83,7 +83,7 @@ const fixtureTarget = (path: string) => ({
  * error propagates unchanged; recording still happens first.
  */
 export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions = {}): Promise<Trace<Awaited<T>>> {
-  await instrument(options.instrument ?? "auto");
+  const adapters = await instrument(options.instrument ?? "auto");
   const mode = options.mode ?? defaultMode();
   const store = options.store ?? fileFixtureStore;
   const target =
@@ -111,7 +111,8 @@ export async function trace<T>(fn: () => T | Promise<T>, options: TraceOptions =
   const simulated = isSimulatedClock(options.clock) ? options.clock : undefined;
   const wallStart = performance.now();
   const wall: number[] = [];
-  const user = (): T | Promise<T> => (options.sink ? withSink(options.sink, fn) : fn());
+  const user = (): T | Promise<T> =>
+    withInstrumentation(adapters, () => (options.sink ? withSink(options.sink, fn) : fn()));
   const body = async (): Promise<T | undefined> => {
     try {
       if (!simulated) return await user();

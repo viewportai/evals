@@ -67,6 +67,16 @@ export function PageHeader({
   aside?: ReactNode;
   children?: ReactNode;
 }) {
+  const { chrome } = useViewer();
+  // Embedded: the host's header names the page, so drop the breadcrumb and the h1; status (`aside`) and the content
+  // under the title stay.
+  if (chrome === "embedded")
+    return aside || children ? (
+      <div className="mb-5 [&>:first-child]:mt-0">
+        {aside ? <div className="mb-2 flex flex-wrap items-center justify-end gap-2">{aside}</div> : null}
+        {children}
+      </div>
+    ) : null;
   return (
     <header className="mb-5">
       {crumbs.length ? (

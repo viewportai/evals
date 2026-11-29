@@ -1,5 +1,5 @@
 /**
- * The shared timeline (console/DESIGN.md 5.5 and 7.3). Takes a `Trajectory` value, not a URL, so Console renders
+ * The shared timeline, used by `viewport-evals ui` and Console. Takes a `Trajectory` value, not a URL, so Console renders
  * daemon sessions, stored runs and eval attempts with the same component.
  */
 import {
@@ -50,7 +50,14 @@ import {
   type TimeMode,
   type ViolationRow,
 } from "../timeline/build.js";
-import { describeChange, describeEvent, violationMessage } from "../timeline/describe.js";
+import {
+  approvalLetThrough,
+  approvalStatus,
+  describeChange,
+  describeEvent,
+  policyLabel,
+  violationMessage,
+} from "../timeline/describe.js";
 import { isTruncated, type Truncation, truncationsOf } from "../timeline/truncation.js";
 import { JsonView } from "./JsonView.js";
 import { TruncatedNote, TruncatedValue } from "./Truncated.js";
@@ -65,7 +72,7 @@ export interface CaseTimelineProps {
   focusEvent?: number;
   /** Shows the live marker; the host keeps passing a growing trajectory. */
   live?: boolean;
-  /** Initial time mode for simulated runs. Virtual by default (console/DESIGN.md 7.4). */
+  /** Initial time mode for simulated runs. Virtual by default. */
   defaultTimeMode?: TimeMode;
   /** Builds a link for an invariant failure (to the Invariants tab). Plain text when absent. */
   renderInvariantLink?: (name: string, children: ReactNode) => ReactNode;
@@ -571,8 +578,13 @@ function GapBand({ row }: { row: GapRow }) {
   const resumeReason = g.resume?.reason;
   // Human decisions live on the approval event that ended the wait, not on the resume.
   const decision = g.approval;
-  const decisionTone =
-    decision?.status === "approved" || decision?.status === "allowed" ? "text-success-ink" : "text-danger-ink";
+  const outcome = approvalStatus(decision?.status);
+  // Approved by a human or allowed by policy both let the action run; only denied and expired read as failures.
+  const decisionTone = approvalLetThrough(decision?.status)
+    ? "text-success-ink"
+    : outcome === "denied" || outcome === "expired"
+      ? "text-danger-ink"
+      : "text-muted";
   return (
     <li className="px-2 py-1.5 sm:px-3">
       <div className="grid grid-cols-[44px_minmax(0,1fr)] gap-x-2 sm:grid-cols-[64px_minmax(0,1fr)] sm:gap-x-3">
@@ -620,7 +632,7 @@ function GapBand({ row }: { row: GapRow }) {
           )}
           {decision ? (
             <span className={cn("basis-full text-xs sm:basis-auto", decisionTone)}>
-              {decision.status}
+              {outcome}
               {decision.decided_by ? (
                 <>
                   {" by "}
@@ -750,11 +762,11 @@ export function EventDetail({
     for (const [k, v] of [
       ["Approval", a.approval_id],
       ["Tool call", a.tool_call_id],
-      ["Decision", a.decision],
-      ["Status", a.status],
-      ["Decided by", a.decided_by],
     ] as Array<[string, string | undefined]>)
       if (v) meta.push([k, mono(v)]);
+    if (a.decision) meta.push(["Policy", <Visible key="p" text={policyLabel(a.decision).replace(/^Policy: /, "")} />]);
+    if (a.status) meta.push(["Status", <Visible key="s" text={approvalStatus(a.status)} />]);
+    if (a.decided_by) meta.push(["Decided by", mono(a.decided_by)]);
     if (a.reason) meta.push(["Reason", <Visible key="r" text={a.reason} multiline />]);
   } else if (category === "world" && event.type === "world_change") {
     const w = event as WorldChangeEvent;

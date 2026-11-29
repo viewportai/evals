@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://getviewport.com/schemas/evals/pricing/v1.json",
+  "title": "Viewport Evals price table",
+  "description": "List prices in USD per million tokens, per provider and model (spec/pricing/v1.json). Both languages read the same file, so cost assertions agree. Config `pricing` overrides merge on top.",
+  "type": "object",
+  "required": ["$schema", "providers"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "const": "https://getviewport.com/schemas/evals/pricing/v1.json" },
+    "description": { "type": "string" },
+    "providers": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/provider" }
+    }
+  },
+  "$defs": {
+    "provider": {
+      "type": "object",
+      "required": ["as_of", "source", "models"],
+      "additionalProperties": false,
+      "properties": {
+        "as_of": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The date the prices were checked." },
+        "source": { "type": "string", "format": "uri", "description": "Where the prices come from." },
+        "note": { "type": "string" },
+        "models": { "type": "object", "additionalProperties": { "$ref": "#/$defs/price" } }
+      }
+    },
+    "price": {
+      "type": "object",
+      "required": ["input", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "input": { "$ref": "#/$defs/usd" },
+        "output": { "$ref": "#/$defs/usd" },
+        "cache_read": { "$ref": "#/$defs/usd", "description": "Missing: the input price is used, and the cost message says so." },
+        "cache_write": { "$ref": "#/$defs/usd", "description": "Missing: the input price is used, and the cost message says so." }
+      }
+    },
+    "usd": { "type": "number", "minimum": 0, "description": "USD per million tokens." }
+  }
+}

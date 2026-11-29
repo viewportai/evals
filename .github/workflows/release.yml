@@ -1,7 +1,7 @@
 name: release
-# Written and committed, never run without the owner's yes (FOUNDATIONS 10.6).
+# Release automation, written ahead of the first release.
 on:
-  # Manual only until the owner approves releases.
+  # Manual only until the first release is approved.
   workflow_dispatch:
 permissions:
   contents: read

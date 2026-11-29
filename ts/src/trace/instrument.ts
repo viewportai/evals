@@ -11,7 +11,11 @@ import { join } from "node:path";
 /** Slugs whose adapters install themselves when their framework is present. */
 export const AUTO_INSTRUMENT: readonly string[] = ["langgraph", "openai-agents", "ai-sdk"];
 
-type AdapterModule = { autoInstrument?: () => void | Promise<void> };
+type AdapterModule = {
+  autoInstrument?: () => void | Promise<void>;
+  /** Framework hooks held in async-local state must be entered in the agent's own execution scope. */
+  enterTrace?: () => void;
+};
 type Loader = () => Promise<AdapterModule>;
 
 /**
@@ -26,6 +30,12 @@ const selfLoader =
 const LOADERS: Readonly<Record<string, Loader>> = Object.fromEntries(AUTO_INSTRUMENT.map((s) => [s, selfLoader(s)]));
 
 const KEY = Symbol.for("viewportai.evals.instrumented");
+const SCOPES = Symbol.for("viewportai.evals.instrumentation-scopes");
+const scopes = (): Map<string, () => void> => {
+  const g = globalThis as { [SCOPES]?: Map<string, () => void> };
+  g[SCOPES] ??= new Map();
+  return g[SCOPES];
+};
 type Registry = Map<string, Promise<boolean>>;
 const registry = (): Registry => {
   const g = globalThis as { [KEY]?: Registry };
@@ -81,9 +91,10 @@ export async function instrument(
           const mod = await load();
           if (typeof mod.autoInstrument !== "function") return false;
           await mod.autoInstrument();
+          if (mod.enterTrace) scopes().set(slug, mod.enterTrace);
           return true;
         } catch (err) {
-          // CR-EVALS-3: the framework is there but its adapter did not install, so this run would capture nothing.
+          // The framework is there but its adapter did not install, so this run would capture nothing.
           process.emitWarning(
             `viewport-evals: ${framework ?? slug} is installed but its capture adapter failed to install (${err instanceof Error ? err.message : String(err)}); this run will not capture ${slug} events`,
             { code: "VIEWPORT_EVALS_INSTRUMENT" },
@@ -98,5 +109,14 @@ export async function instrument(
   return active;
 }
 
+/** Enter async-local hooks synchronously with the agent, after asynchronous module loading has finished. */
+export function withInstrumentation<T>(active: readonly string[], fn: () => T): T {
+  for (const slug of active) scopes().get(slug)?.();
+  return fn();
+}
+
 /** Forget what was installed (tests). */
-export const resetInstrumentation = (): void => registry().clear();
+export const resetInstrumentation = (): void => {
+  registry().clear();
+  scopes().clear();
+};

@@ -54,7 +54,7 @@ describe("anthropic wrap", () => {
         ["fake_1", "anthropic", "tool_use"],
         ["fake_2", "anthropic", "end_turn"],
       ]);
-      // input_tokens includes cache reads and writes (FOUNDATIONS 2.3); fake events are deduped away.
+      // input_tokens includes cache reads and writes (trajectory/v1); fake events are deduped away.
       expect(t.modelCalls[0]?.usage).toMatchObject({
         input_tokens: 100,
         cache_read_tokens: 40,

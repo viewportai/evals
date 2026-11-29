@@ -1,3 +1,4 @@
+import "@viewportai/evals/vitest"; // types for the matchers that vitest.config.ts registers
 import { lte, trace } from "@viewportai/evals";
 import { expect, test } from "vitest";
 import { supportAgent } from "../src/agent.js";

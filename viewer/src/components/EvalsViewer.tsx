@@ -3,7 +3,7 @@
  * `basePath`. It reads static files relative to `baseUrl` (the directory is the API) and polls while a run is live.
  */
 import { type ReactNode, useMemo } from "react";
-import { type LinkComponent, useHref, useViewer, ViewerProvider } from "../context.js";
+import { type LinkComponent, useHref, useViewer, type ViewerChrome, ViewerProvider } from "../context.js";
 import type {
   AttemptSummary,
   AttemptsIndex,
@@ -44,6 +44,11 @@ export interface EvalsViewerProps {
   /** What to tell the reader when files are newer than this viewer. */
   upgradeHint?: string;
   pollMs?: number;
+  /**
+   * `full` (default) draws the viewer's own page header: breadcrumb, title and status. `embedded` drops it so the
+   * host's header names the page; the run metadata, attempt switcher and case tabs stay.
+   */
+  chrome?: ViewerChrome;
   className?: string;
 }
 
@@ -56,6 +61,7 @@ export function EvalsViewer({
   fetch,
   upgradeHint,
   pollMs,
+  chrome,
   className,
 }: EvalsViewerProps) {
   const browser = useBrowserLocation();
@@ -69,6 +75,7 @@ export function EvalsViewer({
       {...(fetch ? { fetch } : {})}
       {...(upgradeHint ? { upgradeHint } : {})}
       {...(pollMs ? { pollMs } : {})}
+      {...(chrome ? { chrome } : {})}
     >
       <div className={cn("min-w-0 font-sans text-[14px] text-ink antialiased", className)}>
         <Screen route={route} />

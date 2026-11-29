@@ -1,4 +1,4 @@
-"""Test helpers (FOUNDATIONS 9): scripted model fakes, fake tools and judges, deterministic clocks and ids.
+"""Test helpers: scripted model fakes, fake tools and judges, deterministic clocks and ids.
 
 Normative semantics for ``script`` live in spec/testing/usage.md and are identical in TypeScript::
 

@@ -11,7 +11,7 @@
 call is recorded whatever helper made it: ``messages.create`` (streaming or not), ``messages.stream()``,
 ``messages.parse``, ``beta.messages`` and the tool runner. One ``model_call`` per round trip; tool calls are recorded
 when their ``tool_result`` comes back in the next request (``is_error`` marks a failure). Works for ``Anthropic``
-and ``AsyncAnthropic``; wrapping twice is harmless. Usage follows FOUNDATIONS 2.3 (``input_tokens`` includes cache).
+and ``AsyncAnthropic``; wrapping twice is harmless. Usage follows trajectory/v1 (``input_tokens`` includes cache).
 """
 
 from __future__ import annotations

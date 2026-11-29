@@ -240,7 +240,7 @@ function migrateEvent(e: Json): Json {
     const { input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, stop_reason, ...rest } = e;
     const read = typeof cache_read_tokens === "number" ? cache_read_tokens : 0;
     const write = typeof cache_write_tokens === "number" ? cache_write_tokens : 0;
-    // v0 input_tokens excluded cache tokens; v1 includes them (FOUNDATIONS 2.3).
+    // v0 input_tokens excluded cache tokens; v1 includes them (trajectory/v1).
     const usage: Json = {
       input_tokens: (typeof input_tokens === "number" ? input_tokens : 0) + read + write,
       output_tokens: output_tokens ?? 0,

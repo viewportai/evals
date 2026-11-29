@@ -1,6 +1,6 @@
 /**
  * Invariants over a finished trajectory: a pure function of (invariants, trajectory), byte-identical in Python
- * (`_invariants/evaluate.py`). Semantics are `invariant/v1` as agreed with HITL (`_work/core-requests.md`), so the
+ * (`_invariants/evaluate.py`). Semantics are `invariant/v1`, shared with Viewport HITL, so the
  * first violation Evals reports is exactly the event where HITL, replaying the trajectory, would refuse.
  *
  * - Guarded events: every event the `each` selector does not rule out (a matcher that cannot decide, `unknown`,

@@ -25,13 +25,17 @@ export interface ViewerConfig {
   link: LinkComponent;
   navigate: (href: string) => void;
   fetch: FetchLike;
-  /** Poll interval for live runs, ms. 2000 by contract (console/DESIGN.md 7.2). */
+  /** Poll interval for live runs, ms. 2000 by contract (DESIGN.md 20.10). */
   pollMs: number;
   /** Shown in the "newer version" state: what the reader should update. */
   upgradeHint: string;
   /** Clock for relative times; tests pin it. */
   now: () => number;
+  /** `full` draws the viewer's page header (breadcrumb, title, status); `embedded` leaves it to the host. */
+  chrome: ViewerChrome;
 }
+
+export type ViewerChrome = "full" | "embedded";
 
 /** Default navigation for hosts that pass none: push history and tell listeners. */
 export function defaultNavigate(href: string): void {
@@ -74,6 +78,7 @@ const DEFAULTS: ViewerConfig = {
   pollMs: 2000,
   upgradeHint: "Update the viewer to read it.",
   now: () => Date.now(),
+  chrome: "full",
 };
 
 const ViewerContext = createContext<ViewerConfig>(DEFAULTS);
@@ -83,7 +88,7 @@ export type ViewerProviderProps = Partial<ViewerConfig> & { children?: ReactNode
 /** Supplies config to the viewer's components. `EvalsViewer` sets it up; use it directly to render pieces alone. */
 export function ViewerProvider({ children, ...props }: ViewerProviderProps) {
   const parent = useContext(ViewerContext);
-  const { baseUrl, basePath, link, navigate, fetch, pollMs, upgradeHint, now } = props;
+  const { baseUrl, basePath, link, navigate, fetch, pollMs, upgradeHint, now, chrome } = props;
   const value = useMemo<ViewerConfig>(() => {
     const nav = navigate ?? parent.navigate;
     return {
@@ -95,8 +100,9 @@ export function ViewerProvider({ children, ...props }: ViewerProviderProps) {
       pollMs: pollMs ?? parent.pollMs,
       upgradeHint: upgradeHint ?? parent.upgradeHint,
       now: now ?? parent.now,
+      chrome: chrome ?? parent.chrome,
     };
-  }, [parent, baseUrl, basePath, link, navigate, fetch, pollMs, upgradeHint, now]);
+  }, [parent, baseUrl, basePath, link, navigate, fetch, pollMs, upgradeHint, now, chrome]);
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;
 }
 

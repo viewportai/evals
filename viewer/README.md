@@ -25,6 +25,7 @@ import { EvalsViewer } from "@viewportai/evals-viewer";
   location={location}
   navigate={navigate}
   link={HostLink}
+  chrome="embedded"
   upgradeHint="Update Console to read them."
 />;
 ```
@@ -41,14 +42,15 @@ export default {
 };
 ```
 
-| Prop                    |                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------- |
-| `baseUrl`               | URL of the results directory: the one holding `index.json` and one dir per run        |
-| `basePath`              | Where the viewer's routes start (`/evals/src_1`)                                      |
-| `link`, `navigate`      | The host's link component and navigation. Default: an anchor plus `history.pushState` |
-| `location`              | Current path and query. Default: `window.location`, kept in sync on `popstate`        |
-| `fetch`                 | For auth headers or tests. Default: `globalThis.fetch`                                |
-| `upgradeHint`, `pollMs` | Text for the "newer version" state; poll interval (2000 by contract)                  |
+| Prop                    |                                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `baseUrl`               | URL of the results directory: the one holding `index.json` and one dir per run                                                       |
+| `basePath`              | Where the viewer's routes start (`/evals/src_1`)                                                                                     |
+| `link`, `navigate`      | The host's link component and navigation. Default: an anchor plus `history.pushState`                                                |
+| `location`              | Current path and query. Default: `window.location`, kept in sync on `popstate`                                                       |
+| `fetch`                 | For auth headers or tests. Default: `globalThis.fetch`                                                                               |
+| `chrome`                | `full` (default) shows the page header; `embedded` leaves the title and breadcrumbs to the host, keeping metadata, attempts and tabs |
+| `upgradeHint`, `pollMs` | Text for the "newer version" state; poll interval (2000 by contract)                                                                 |
 
 Routes under `basePath`: `/` (runs, `?page=index-<k>.json`), `/runs/<run>` (`?status=failing|passing&tag=`),
 `/runs/<run>/cases/<case>` (`?attempt=<n>&tab=timeline|world|invariants|diff|assertions&event=<position>`).
@@ -83,7 +85,7 @@ Data helpers for hosts: `TrajectoryReader` (JSONL with HTTP Range resume), `pars
 | `/results/*`  | the results directory, read-only, by the rules below           |
 | anything else | `dist/app/index.html` (deep links)                             |
 
-Results rules (console/DESIGN.md 7.2): GET and HEAD only; `*.json` and `*.jsonl` only; no dotfiles; `realpath` must
+Results rules (the results directory contract, DESIGN.md 20.7): GET and HEAD only; `*.json` and `*.jsonl` only; no dotfiles; `realpath` must
 stay inside the dir; `application/json` or `application/x-ndjson`; `X-Content-Type-Options: nosniff`; `Range`
 with 206 and 416. `scripts/handler.mjs` is a stdlib reference implementation and `scripts/serve.mjs` the whole
 server (127.0.0.1, Host-header check, CSP `default-src 'none'; script-src 'self'; style-src 'self'; ...`).

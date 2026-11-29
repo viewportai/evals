@@ -1,5 +1,5 @@
 /**
- * Case spec v1 (`evals/case/v1`) as TypeScript types. Wire keys are snake_case (FOUNDATIONS 4: a case written
+ * Case spec v1 (`evals/case/v1`) as TypeScript types. Wire keys are snake_case (a case written
  * inline in TypeScript is still the same document). The JSON Schema in spec/schemas/evals/case/v1.json is the
  * published contract; `validateCaseFile` enforces it with better messages, and a test keeps the two in sync.
  */

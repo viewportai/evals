@@ -1,6 +1,6 @@
 /**
  * Internal helpers shared by the capture adapters: event construction with a capture source, usage normalization
- * (FOUNDATIONS 2.3: `input_tokens` includes cache reads and writes), timing from core's ambient clock, and the
+ * (`input_tokens` includes cache reads and writes, as in trajectory/v1), timing from core's ambient clock, and the
  * pairing of model-issued tool calls with the results that come back in the next request.
  *
  * Not a public entry point. Every adapter emits through core's ambient sink (a no-op outside a `trace()` scope) or

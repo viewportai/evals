@@ -3,7 +3,7 @@
  *
  * - Events keep their file position (0-based index in `trajectory.events`); result files point at events by it.
  *   Repeated ids (at-least-once writers) are dropped, and their positions map to the first occurrence.
- * - Nesting is by `parent_id`, never by position (FOUNDATIONS 2.3). A missing parent or a cycle makes a root.
+ * - Nesting is by `parent_id`, never by position. A missing parent or a cycle makes a root.
  * - `world_change` events nest under the tool call that caused them (`parent_id`, else `tool_call_id`).
  * - Failed invariants are pinned under each violation's event; failures that name no event are `unpinned`.
  * - `suspend` / `resume` pairs (same `wait_id`) collapse into one gap row; active and elapsed time are separate.

@@ -104,7 +104,7 @@ def test_explicit_handler_and_usage() -> None:
 
 
 def test_hand_emitted_model_call_span_around_a_framework_call_counts_once() -> None:
-    """Harrison's pattern: a core span({"type": "model_call"}) around MODEL.invoke inside a LangGraph run, with the
+    """A common pattern: a core span({"type": "model_call"}) around MODEL.invoke inside a LangGraph run, with the
     LangGraph adapter installed by trace(). The hand-written span is what the user meant; the adapter's copy goes."""
     from viewportai.core import span
 

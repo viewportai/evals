@@ -36,7 +36,16 @@ make check        # everything CI runs, in order
 
 ## Examples
 
-Examples are the docs: every page includes its code from `examples/`, and each example exists in both languages.
+Examples are the docs: every page includes its code from `examples/`. An example exists in both languages under the
+same name unless its subject exists in only one:
+
+| Example | Language | Why |
+|---|---|---|
+| `ai-sdk` | TypeScript | the Vercel AI SDK is a JavaScript library |
+| `claude-agent-sdk` | TypeScript | the TypeScript adapter's standalone example; Python covers the same adapter in `coding-agent` |
+| `vitest-repeat` | TypeScript | `repeat(...)` for vitest; Python's counterpart is `pytest-marker` |
+| `dbos` | Python | the DBOS durable-workflow bridge is Python only |
+| `pytest-marker` | Python | `@pytest.mark.viewport(runs=..., pass_threshold=...)`; TypeScript's counterpart is `vitest-repeat` |
 
 ```sh
 node scripts/run-examples.mjs                         # all of them (what make examples runs, after build-dist)
@@ -46,6 +55,7 @@ node scripts/run-examples.mjs marketing-send booking  # only these, both languag
 Inside one example: `corepack pnpm test` in `examples/ts/<name>`, or
 `uv run --project ../../../python pytest main.py` in `examples/python/<name>`. Run `make build-dist` first on a fresh
 checkout; examples import the built TypeScript package. Examples use scripted models or recorded fixtures, never keys.
+Python examples share pytest settings from `examples/python/pyproject.toml`; it is config only, not a project.
 
 ## Docs
 

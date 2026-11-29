@@ -1,5 +1,5 @@
 """Internal helpers shared by the capture adapters: events tagged with a capture source, usage normalization
-(FOUNDATIONS 2.3: ``input_tokens`` includes cache reads and writes), timing on core's ambient clock, pairing of
+(``input_tokens`` includes cache reads and writes, as in trajectory/v1), timing on core's ambient clock, pairing of
 model-issued tool calls with the results sent back in the next request, and an httpx transport that observes a
 provider client's traffic. Same conventions as ts/src/capture.
 

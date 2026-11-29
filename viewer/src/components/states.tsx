@@ -3,7 +3,7 @@ import { useViewer } from "../context.js";
 import type { Load } from "../data/client.js";
 import { Loading, Notice } from "./ui.js";
 
-/** The "newer version" state (console/DESIGN.md 7.4). */
+/** The "newer version" state. */
 export function Unsupported({
   found,
   supported,

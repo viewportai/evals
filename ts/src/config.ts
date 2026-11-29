@@ -1,5 +1,5 @@
 /**
- * Configuration: `viewport.config.ts` at the project root, key `evals` (FOUNDATIONS 7).
+ * Configuration: `viewport.config.ts` at the project root, key `evals`.
  *
  * Precedence, highest first: explicit options (CLI flags, function arguments) > environment (`VIEWPORT_EVALS_*`) >
  * config file > defaults. `loadConfig` reads the environment; `resolveConfig` reads it only when you pass `env`, so

@@ -16,7 +16,7 @@
  * Pass `viewportCallbacks()` in `config.callbacks` to capture without the global hook.
  */
 import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
-import { registerConfigureHook } from "@langchain/core/context";
+import { getContextVariable, registerConfigureHook, setContextVariable } from "@langchain/core/context";
 import type { Event, Usage } from "@viewportai/core";
 import {
   type CaptureOptions,
@@ -303,11 +303,14 @@ export const viewportCallbacks = (options: CaptureOptions = {}): ViewportCallbac
 
 const INSTALLED = Symbol.for("viewportai.evals.langgraph.hook");
 
-/** Attach the handler to every LangChain run. Idempotent across duplicate copies of this package. */
+/** Attach the handler in the current LangChain context. Idempotent across inherited and duplicate scopes. */
 export function autoInstrument(): void {
-  const g = globalThis as { [INSTALLED]?: boolean };
-  if (g[INSTALLED]) return;
+  if (getContextVariable<boolean>(INSTALLED)) return;
   registerConfigureHook({ handlerClass: ViewportCallbackHandler, envVar: ENV_VAR, inheritable: true });
   if (process.env[ENV_VAR] === undefined) process.env[ENV_VAR] = "true";
-  g[INSTALLED] = true;
+  setContextVariable(INSTALLED, true);
 }
+
+// LangChain stores configure hooks in AsyncLocalStorage, not a process-global registry. Registration during a
+// dynamic import may not reach the awaiting caller (notably on Node 24); trace enters it beside the agent call.
+export const enterTrace = autoInstrument;

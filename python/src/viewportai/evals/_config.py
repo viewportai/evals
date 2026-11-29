@@ -1,4 +1,4 @@
-"""Configuration: ``[tool.viewport.evals]`` in pyproject.toml (FOUNDATIONS 7). Precedence: explicit arguments >
+"""Configuration: ``[tool.viewport.evals]`` in pyproject.toml. Precedence: explicit arguments >
 environment (``VIEWPORT_EVALS_*``) > config file > defaults."""
 
 from __future__ import annotations

@@ -29,12 +29,17 @@ First release of `@viewportai/evals` (npm) and `viewport-evals` (PyPI), built on
 - Reporters (pretty, json, junit, github, markdown) and score exporters (Langfuse, Braintrust, LangSmith, Phoenix,
   OpenTelemetry).
 - Results directory and the results viewer, served by `viewport-evals ui` and shipped inside both packages.
-- Adapters: Anthropic and OpenAI SDKs, Vercel AI SDK, LangGraph, OpenAI Agents SDK, Claude Agent SDK and
-  OpenTelemetry, plus scripted model fakes (`script(...)`) for each, so tests need no keys.
-- The `viewport-evals` CLI in both languages: `run`, `validate`, `show`, `schema`, `init`, `import`, `diff`,
-  `migrate` (pre-v1 cases and fixtures), `ui` and `results reindex`.
+- Adapters in both languages: Anthropic and OpenAI SDKs, LangGraph, OpenAI Agents SDK, Claude Agent SDK and
+  OpenTelemetry; the Vercel AI SDK in TypeScript. Scripted model fakes (`script(...)`) for each, so tests need no
+  keys.
+- Bridges: a Promptfoo assertion (TypeScript) and a Pydantic Evals evaluator (Python) that run Viewport `expect`
+  blocks inside those tools.
+- The `viewport-evals` CLI in both languages: `run`, `validate`, `show`, `schema`, `init`, `import`, `diff`, `ui` and
+  `results reindex`. `migrate` (pre-v1 cases and fixtures) is TypeScript only, because the pre-v1 format was; the
+  Python CLI points to it.
 - A shared message catalog and a cross-language conformance suite: both languages give identical verdicts.
-- Keyless examples in both languages and docs that include their code from them.
+- Keyless examples (most in both languages) and docs that include their code from them.
+- A JSON Schema for the shared price table (`evals/pricing/v1`).
 
 ### Not in this release
 

@@ -1,6 +1,6 @@
 /**
  * `@viewportai/evals/testing`: scripted model fakes for every stack, fake tools, fake judges and in-memory fixture
- * stores (FOUNDATIONS 9, DESIGN 12). Test-only; never imported by the main entry.
+ * stores (DESIGN 12). Test-only; never imported by the main entry.
  *
  * ```ts
  * import { script, toolCall, reply } from "@viewportai/evals/testing";
