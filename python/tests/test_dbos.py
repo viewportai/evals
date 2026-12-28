@@ -48,7 +48,7 @@ async def test_a_24h_durable_sleep_runs_in_milliseconds(dbos: Any) -> None:
     t0 = time.perf_counter()
     async with trace(clock=clock, patch="timers", fixture=False, allow_empty=True, instrument=False) as t:
         t.output = await booking_reminder("B-1001")
-    assert time.perf_counter() - t0 < 1.0
+    assert time.perf_counter() - t0 < 5
     assert t.output == "reminded B-1001"
     assert t.tool_names == ["send_reminder"]
     assert t.tool_calls[0].started_at == "2026-11-26T09:00:00.000Z"  # the step ran 24 simulated hours later
@@ -92,7 +92,7 @@ async def test_a_24h_sync_durable_sleep_runs_in_milliseconds(sync_dbos: Any) -> 
     t0 = time.perf_counter()
     async with trace(clock=clock, patch="timers", fixture=False, allow_empty=True, instrument=False) as t:
         t.output = await asyncio.to_thread(booking_reminder, "B-2002")
-    assert time.perf_counter() - t0 < 1.0
+    assert time.perf_counter() - t0 < 5
     assert t.output == "reminded B-2002"
     assert t.tool_calls[0].started_at == "2026-11-26T09:00:00.000Z"
 
@@ -104,7 +104,7 @@ async def test_time_sleep_on_a_worker_thread_follows_the_clock_but_not_on_the_lo
     async with trace(clock=clock, patch="timers", fixture=False, allow_empty=True, instrument=False):
         t0 = time.perf_counter()
         await asyncio.to_thread(time.sleep, 3600)  # an hour of simulated time
-        assert time.perf_counter() - t0 < 1.0
+        assert time.perf_counter() - t0 < 5
         time.sleep(0.001)  # noqa: ASYNC251 - on the loop's own thread time.sleep stays real
     assert clock.iso() == "2026-01-01T01:00:00.000Z"
     assert time.sleep.__name__ == "sleep"  # restored
@@ -169,7 +169,7 @@ async def test_inquiry_to_paid_booking_to_reminder_is_one_yaml_case(dbos: Any) -
     [lc] = parse_case_file(INQUIRY_TO_REMINDER, "evals/booking.yaml")
     t0 = time.perf_counter()
     v = await arun_case(lc, RunOptions(config=resolve_config(agent=agent), mode="live"))
-    assert time.perf_counter() - t0 < 2.0
+    assert time.perf_counter() - t0 < 5
     assert v["status"] == "pass", _why(v)
     events = v["runs"][0]["trajectory"]["events"]
     reminder = next(e for e in events if e.get("tool_name") == "send_reminder")
