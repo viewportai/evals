@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   # Nightly re-run against the pinned core (0.1.0); move the pin when core releases.
-  # Linux and Windows only: GitHub often has no free macOS runner and drops the job after 15 minutes.
-  # macOS runs on every push and pull request.
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
@@ -14,6 +12,7 @@ permissions:
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
+# macOS runs on Intel: GitHub often has no free Apple Silicon runner and fails the job after 15 minutes.
 # Until @viewportai/core is published, core is checked out next to this repo (../core), as in local development.
 jobs:
   ts:
@@ -22,14 +21,12 @@ jobs:
     strategy:
       fail-fast: false # one job's failure must not cancel the rest
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [22, 24, latest] # no corepack on Node 25+: latest exercises the Makefile fallback
-        exclude: # macOS and Windows run one version each
-          - { os: macos-latest, node: 24 }
-          - { os: macos-latest, node: latest }
-          - { os: windows-latest, node: 24 }
-          - { os: windows-latest, node: latest }
-          - { os: "${{ github.event_name == 'schedule' && 'macos-latest' || 'none' }}" }
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: ubuntu-latest, node: latest } # no corepack on Node 25+: exercises the Makefile fallback
+          - { os: macos-26-intel, node: 22 }
+          - { os: windows-latest, node: 22 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
@@ -53,16 +50,13 @@ jobs:
     strategy:
       fail-fast: false # one job's failure must not cancel the rest
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
-        exclude: # macOS and Windows run one version each
-          - { os: macos-latest, python: "3.11" }
-          - { os: macos-latest, python: "3.13" }
-          - { os: macos-latest, python: "3.14" }
-          - { os: windows-latest, python: "3.11" }
-          - { os: windows-latest, python: "3.13" }
-          - { os: windows-latest, python: "3.14" }
-          - { os: "${{ github.event_name == 'schedule' && 'macos-latest' || 'none' }}" }
+        include:
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: macos-26-intel, python: "3.12" }
+          - { os: windows-latest, python: "3.12" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
