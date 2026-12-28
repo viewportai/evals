@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   # Nightly re-run against the pinned core (0.1.0); move the pin when core releases.
-  # Linux and Windows only: GitHub often has no free macOS runner and drops the job after 15 minutes.
-  # macOS runs on every push and pull request.
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
@@ -14,6 +12,8 @@ permissions:
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
+# macOS runs on pull requests and on demand (workflow_dispatch), not on pushes or at night: GitHub often has
+# no free macOS runner and fails the job after 15 minutes.
 # Until @viewportai/core is published, core is checked out next to this repo (../core), as in local development.
 jobs:
   ts:
@@ -29,7 +29,7 @@ jobs:
           - { os: macos-latest, node: latest }
           - { os: windows-latest, node: 24 }
           - { os: windows-latest, node: latest }
-          - { os: "${{ github.event_name == 'schedule' && 'macos-latest' || 'none' }}" }
+          - os: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'macos-latest' || 'none' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
@@ -62,7 +62,7 @@ jobs:
           - { os: windows-latest, python: "3.11" }
           - { os: windows-latest, python: "3.13" }
           - { os: windows-latest, python: "3.14" }
-          - { os: "${{ github.event_name == 'schedule' && 'macos-latest' || 'none' }}" }
+          - os: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'macos-latest' || 'none' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: evals }
